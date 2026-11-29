@@ -189,6 +189,7 @@ In a partial run, each `Survived` and `NoCoverage` mutant gets a `statusReason` 
 | `--concurrency <N>` | The number of mutation runner processes (default: half the logical cores) |
 | `--runtime <PATH>` | The JavaScript runtime: a name on PATH such as `node`, or a file path (default from PATH: `node` for node:test, `bun` for bun test, and `node`, then `bun`, for Vitest) |
 | `--allow-dirty` | Run in a dirty git worktree. The run still reports the paths that it changed |
+| `--reach-selection <MODE>` | Select the dry-run test files by recorded function reach (off by default). `on` records in the cache which functions each test file enters, and leaves a test file out of a later dry run when its record proves that it cannot run a mutant. Values: `off`, `on`, `check`. |
 | `--setup-timeout <DURATION>` | Wait this long for each runner process to start, finish its dry run or reload, for example `5m` on a slow or busy host (default: `2m`) |
 | `--runner-config <PATH>` | The config file of the test runner, for example `vitest.integration.config.mjs` (default: the `mutation.runnerConfig` key, else the runner's own discovery). The file must be inside the project root. |
 | `--runner-project <NAME>` | Use only this Vitest project, as the Vitest `--project` flag does. Repeat the flag for more projects. |
@@ -413,11 +414,11 @@ A survivor can get an advisory `equivalence_hint`. The status stays `survived`, 
 
 ### Result cache {#result-cache}
 
-A run stores the result of each `killed`, `not_killed_by_target` and confirmed `survived` mutant in `.fallow/mutation/results.json`, at most 20,000 entries. A later run reuses a result when its key is the same. The dry run always runs.
+A run stores the result of each `killed`, `not_killed_by_target` and confirmed `survived` mutant in `.fallow/mutation/results.json`, at most 20,000 entries. A later run reuses a result when its key is the same. It also reuses the dry run of each unchanged test file from `.fallow/mutation/dry-runs.json`, so a run with no change starts no dry run.
 
 - The key covers the mutant, its source file, the covering tests and the files that they import, the runner setup and config files at the root, the selected runner config and projects, the lockfile, the root `tsconfig.json` chain, and the runner, runtime and fallow versions.
 - The key does not cover dynamic imports that fallow cannot resolve, files that tests read, or config files below the root. Pass `--no-cache` when such a file changes.
-- A reused result has `"cached": true`. The `cache` object has `hits`, `stored` and `not_keyed`.
+- A reused result has `"cached": true`. The `cache` object has `hits`, `stored` and `not_keyed`, and `dry_run_hits`, `dry_run_misses`, `dry_run_stored` and `dry_run_miss_reasons` for the [dry-run cache](/reference/mutation#dry-run-cache).
 
 [Result cache](/reference/mutation#result-cache) lists each part of the key.
 
@@ -597,12 +598,12 @@ With `--format json`, the output has these top-level fields:
 | `kind` | `"mutation"`. `--plan` gives `"mutation-plan"`, `inspect` gives `"mutation-inspect"`, and `tasks` gives `"mutation-tasks"`. |
 | `schema_version`, `version`, `elapsed_ms` | The version of this output format, the fallow version and the run time. |
 | `completion` | `complete` or `partial`, with the reasons. |
-| `scope`, `runner` | The selected code, and the runner with its version. |
+| `scope`, `runner` | The selected code, and the runner with its version. With Vitest, `runner.worker_modes` gives the `runs` and `duration_ms` of the mutant runs in each worker mode: `isolated` (a new worker for each test file), `shared` (one new worker for the test files of the run) and `reused` (the kept worker of the runner process). |
 | `summary` | `counts` for each status, `score` and `coverage` as fractions from 0 to 1, and `sampled_out`. |
 | `mutants` | One object for each mutant: `mutant_id`, `file`, `line`, `column`, `operator`, `function`, `change` (`from` and `to`), `status`, `covering_tests`, `killing_tests`, `retried`. Each mutant also has `rank`, `span`, `function_line`, `duration_ms` and `cached`. A `no_coverage` mutant has `test_reach`. |
 | `functions` | The counts and the score of each function. |
 | `kill_matrix` | The evidence of `--kill-matrix`: `status`, `reasons`, `tests`, `candidates`. Without the option, `status` is `unavailable`. |
-| `cache` | `hits` and `stored` of the result cache. |
+| `cache` | `hits` and `stored` of the result cache, the `dry_run_*` counts of the dry-run cache, and `reach_selection`. |
 | `worktree` | The paths that the tests changed. |
 | `errors`, `baseline_failures` | The errors of the run, and the tests that fail without a mutant. |
 | `typecheck`, `resume`, `recheck`, `verdicts` | The result of `--typecheck`, `--resume`, `--recheck` and `--verdicts`. |
