@@ -224,9 +224,36 @@ Fallow does not report a `tainted-sink` value that goes through a sanitizer that
 | An HTML template in which each dynamic part is text and goes through an HTML sanitizer, also in `{ __html: ... }` | HTML |
 | A local helper with one parameter that wraps the value in `"` and doubles each `"` in it, in an identifier position of a SQL template | SQL identifiers |
 | `if (!allowed.has(url)) return` (or `includes`, or `throw`) with a literal allowlist | URLs |
+| A same-origin path check, inline or in a local helper (see below) | URLs |
 | `if (rel.startsWith("..") \|\| path.isAbsolute(rel)) return` (or `throw`) on a `path.relative()` result | Paths |
 
 A template with one unsanitized dynamic part stays a candidate. SQL identifier quoting does not make a value safe: it is not parameterization.
+
+The same-origin path check has three parts:
+
+1. `const url = new URL(value, origin)`. The origin must be trusted: `new URL(request.url).origin`, `request.nextUrl.origin`, `location.origin`, or a `const` bound to one of them. In a local helper, the origin can be a parameter. The call then must pass a trusted origin as that argument.
+2. An `if` without `else` that returns or throws when `url.origin !== origin || url.pathname.startsWith("//")`.
+3. A target that starts with `url.pathname` and adds only `url.search` and `url.hash`.
+
+```ts
+function getSafeReturnPath(value: string, origin: string) {
+  const url = new URL(value, origin);
+  if (url.origin !== origin || url.pathname.startsWith("//")) return "/";
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+export async function loader({ request }: { request: Request }) {
+  const next = new URL(request.url).searchParams.get("next") ?? "/";
+  return redirect(getSafeReturnPath(next, new URL(request.url).origin));
+}
+```
+
+Each part is necessary. Without the `//` test, `new URL("/.//evil.example", origin).pathname` is `//evil.example`, which a browser reads as another host. These forms stay candidates:
+
+- a check without the `//` test, or a check that joins the two tests with `&&`;
+- a target with `url.href`, `url.toString()`, or literal text around the path;
+- a `let` URL, or a URL that the code changes after the check;
+- a helper with a `return` of the raw value, or a call with an untrusted origin.
 
 ### Project functions with a shallow-safe body {#shallow-safe-callees}
 
