@@ -157,7 +157,7 @@ Without `--gate`, the diff options only narrow the report:
 
 - An import of a Server Action module: a `"use server"` module whose value exports are all async functions. The bundler replaces the import with an action reference, so the module and its imports stay on the server. A `"use server"` module with another value export, such as a top-level `const`, stays in the client code, because that export ships to the client.
 - An import that names only type exports, for example `import { Props } from "./x"` where `x` exports `interface Props`. The build removes it, the same as `import type`.
-- A type-only import of a server-only module, for example `import type { Stats } from "node:fs"` or `import { type Stats } from "node:fs"`. It loads no server-only code, so the file is not a `server-only-import` sink, and the import is never the `callee`.
+- A type-only import or re-export of a server-only module, for example `import type { Stats } from "node:fs"`, `import { type Stats } from "node:fs"` or `export type { Stats } from "node:fs"`. It loads no server-only code, so the file is not a `server-only-import` sink, and the import is never the `callee`.
 - An import that reaches a module only through `next/dynamic(() => import("./x"), { ssr: false })`, the client-only form of Next.js. The same module in a normal import stays in the client code.
 - An import that does not run its target: `require.resolve("./x")` gives only a path, and an asset loader request such as `raw-loader!./x.js` gives the text of the file.
 
@@ -193,10 +193,10 @@ A name with a build metadata word (`BRANCH`, `ENVIRONMENT`, `MODE`, `REF`, `SHA`
 
 ### Server-only modules {#server-only-import}
 
-Fallow also checks whether the client code reaches a server-only module. It reports such a candidate with the category `server-only-import`, and SARIF uses the rule id `security/server-only-import`. A module is server-only when it imports one of these:
+Fallow also checks whether the client code reaches a server-only module. It reports such a candidate with the category `server-only-import`, and SARIF uses the rule id `security/server-only-import`. A module is server-only when it loads one of these with a static import, a re-export (`export { x } from`, `export * from` or `export * as ns from`) or an `import()` expression:
 
 - the `server-only` package, `next/server`, `fs`, `fs/promises`, `child_process`, or the `node:` form of the last three;
-- `cookies`, `headers` or `draftMode` from `next/headers`, or a namespace import of `next/headers`;
+- `cookies`, `headers` or `draftMode` from `next/headers`, a namespace import or a star re-export of `next/headers`, or an `import("next/headers")` that does not destructure only other names;
 - in the [React Router mode](#react-router-framework-mode): any `.server` module.
 
 A `"use server"` directive alone does not make a module server-only. The set is narrow, to keep false positives low. The secret check and the server-only check are independent. Client code that reads a secret and also reaches server-only code gives one candidate for each check.
@@ -479,10 +479,10 @@ These diagnostics are not candidates. They follow the same `--file`, `--workspac
 
 A `client-server-leak` candidate is in the client root. Its `path`, `line`, `col` and `candidate.sink` point at one of these places:
 
-- the first secret read, or the first server-only import, when the client root has it itself;
+- the first secret read, or the first server-only import, re-export or `import()`, when the client root has it itself;
 - else the import in the client root that starts the trace.
 
-Each hop of `trace` has `path`, `line`, `col` and `role`. A hop on the path points at the import of the next file. The last hop points at the first secret read (role `secret-source`) or at the first server-only import (role `sink`). A React Router `.server` module has no such import, so its hop points at line 1.
+Each hop of `trace` has `path`, `line`, `col` and `role`. A hop on the path points at the import of the next file. The last hop points at the first secret read (role `secret-source`) or at the first server-only import, re-export or `import()` (role `sink`). A React Router `.server` module has no such import, so its hop points at line 1.
 
 A `secret-source` hop also has `secret_reads`: each non-public env read of that module, in source order. Each entry has `name` (for example `process.env.API_SECRET_KEY`), `line` and `col`. The `line` and `col` of the hop are those of the first entry. Other hops have no `secret_reads` field. `--gate new` checks each line of `secret_reads`.
 
@@ -490,7 +490,7 @@ A `secret-source` hop also has `secret_reads`: each non-public env read of that 
 
 `candidate.sink.callee` is the callee that the catalogue matched, for example `el.innerHTML`. For a named import or a destructured `require()` of `node:child_process`, `node:fs`, `node:fs/promises` or `node:vm`, the callee names the module: `const { execSync } = require("child_process"); execSync(cmd)` gives `node:child_process.execSync`. A default or a namespace import keeps the callee as the code writes it, for example `fs.readFile`.
 
-For a `server-only-import` candidate, `candidate.sink.callee` is the server-only module that the sink module imports, for example `node:fs`, `server-only` or `next/headers`. For a direct import, the client file is the sink module. When the module has more than one server-only import, the callee is the first one. A React Router `.server` module is a sink by its file name, so its candidate has no `callee`.
+For a `server-only-import` candidate, `candidate.sink.callee` is the server-only module that the sink module imports, re-exports or loads with `import()`, for example `node:fs`, `server-only` or `next/headers`. For a direct import, the client file is the sink module. When the module has more than one server-only load, the callee is the first one in the source. A React Router `.server` module is a sink by its file name, so its candidate has no `callee`.
 
 An `ssrf` or an `open-redirect` candidate can have `candidate.sink.url_shape` when fallow can read the start of the URL:
 
