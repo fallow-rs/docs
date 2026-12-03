@@ -1719,7 +1719,7 @@ export const CONFIG_AREAS = [
     title: "Dead code and dependencies",
     keys: ["ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
   },
-  { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "regression", "audit", "showCascade"] },
+  { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "baselines", "regression", "audit", "showCascade"] },
   { slug: "duplication", title: "Duplication", keys: ["duplicates", "similarCode"] },
   { slug: "health", title: "Health, tests and type-aware analysis", keys: ["health", "mutation", "typeAware"] },
   { slug: "architecture", title: "Boundaries and architecture", keys: ["boundaries", "circularDependencies"] },
