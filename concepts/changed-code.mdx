@@ -1,40 +1,40 @@
 ---
 title: "Changed code and baselines"
-description: "Learn three ways to stop new findings in a project that has old ones: a changed-since filter, the changed-code check of fallow audit, and a baseline."
+description: "Separate new findings from existing ones with changed-file filtering, fallow audit's changed-code check, and baselines."
 keywords: ["changed code", "changed-since", "audit", "verdict", "baseline", "save-baseline", "new findings", "pull request"]
 icon: "code-compare"
 ---
 
-A team that adds fallow to CI in an existing project starts with old findings, and it cannot fix them all first. A CI job that runs `fallow` then fails on each pull request, also on a change that adds nothing wrong. Fallow has three tools that separate new findings from old ones, so CI can block new problems from the first day.
+When you add fallow to CI in an existing repository, you usually start with a backlog of existing findings you can't clean up all at once. A CI job running plain `fallow` would then fail on every pull request, even when the change itself introduces no new findings. Fallow provides three ways to separate new findings from existing ones so CI can catch regressions from day one.
 
 ## Which tool do I use?
 
-Pick the tool by the question that you ask. The sections after this one show how each tool works on one pull request.
+Choose the option that matches how you run CI. The sections below walk through how each one behaves on the same pull request.
 
 | Situation | Use |
 |:--|:--|
-| You want to block a pull request only on the problems that it adds. | [`fallow audit`](#the-changed-code-check) |
-| You want to show a developer the findings in the files that they changed. | [`--changed-since`](#scope-a-report-to-changed-files) |
-| You run the full project on a schedule or without git history, and only new findings must fail. | [A baseline](#baselines) |
-| You want each finding in a changed file to count, but not the findings that you accepted. | `fallow audit --gate all`, with a baseline in `--dead-code-baseline` |
+| Block a pull request only on findings that it introduces. | [`fallow audit`](#the-changed-code-check) |
+| Show developers all findings in the files they touched. | [`--changed-since`](#scope-a-report-to-changed-files) |
+| Run the full project on a schedule or without git history, failing only on new findings. | [A baseline](#baselines) |
+| Count every finding in changed files while ignoring findings you already accepted. | `fallow audit --gate all`, with a baseline in `--dead-code-baseline` |
 
 ## A pull request in a project with old findings
 
-The demo project has six [findings](/concepts/findings) at `error` in its dead code report, so each run exits with code 1. A pull request adds `src/services/cart-report.ts`, with one new unused export and a copy of a function that exists in two other files.
+The demo project already has six [findings](/concepts/findings) at `error` severity in its dead code report, so every full run exits with code 1. Suppose a pull request adds `src/services/cart-report.ts` with one new unused export and a copy of a function that already exists in two other files.
 
-A CI job that runs `fallow` fails for this pull request. It also fails for each other pull request, because of the old findings, and the author cannot see which findings the change added.
+A CI job running plain `fallow` fails on this pull request, just as it fails on every other pull request because of the existing backlog. Worse, the author can't easily tell which findings came from their change.
 
 ## Scope a report to changed files
 
-The first tool only makes the report smaller. `--changed-since <ref>` keeps the findings of the files that changed since a git ref. These are the files of the commits since the merge base with the ref, plus the changes in the working tree and new files. The merge base is the last commit that your branch and the ref share: the commit where your branch left `main`.
+The first option narrows the report without comparing git revisions. `--changed-since <ref>` filters the output to files modified since a git ref, covering commits since the merge base with that ref plus any unstaged changes and untracked files in your working tree. (The merge base is the last commit your branch and the target ref share, where your branch diverged from `main`.)
 
-Fallow still analyzes the full project, so a used export stays used. Only the report changes:
+Fallow still analyzes the entire project so exports used elsewhere remain used. Only the reported findings are filtered:
 
 | Analysis | What `--changed-since` keeps |
 |:--|:--|
-| Dead code | The findings in changed files. Unused dependencies stay in the report, because a dependency is unused for the whole project. |
-| Duplication | Each clone group with at least one instance in a changed file. |
-| Health | The findings and file scores of changed files. |
+| Dead code | Findings in changed files. Unused dependencies remain in the report because a dependency is unused across the whole project. |
+| Duplication | Any clone group with at least one instance in a changed file. |
+| Health | Findings and file scores for changed files. |
 
 ```bash
 npx fallow dead-code --changed-since main
@@ -51,25 +51,25 @@ npx fallow dead-code --changed-since main
   Listed in dependencies but never imported
 ```
 
-So `--changed-since` shows the findings of a changed file, old and new: it does not compare with the old state of the code. To judge only what the change added, fallow must compare two versions of the code.
+`--changed-since` reports every finding in a touched file, both old and new, because it doesn't compare against the base revision. To judge only what a change added, fallow needs to compare both versions of the codebase.
 
 ## The changed-code check
 
-A **changed-code check** is a run of `fallow audit`. It runs the dead code, duplication and health analyses on the files that a change touches, and gives one verdict. The **verdict** is the result of the check:
+A **changed-code check** runs `fallow audit`, executing the dead code, duplication, and health analyses on the files a change touches and returning a single verdict. The **verdict** summarizes the result:
 
 | Verdict | Meaning |
 |:--|:--|
-| `pass` | The change adds no finding. |
-| `warn` | The change adds only findings at `warn`. |
-| `fail` | The change adds a finding at `error`. |
+| `pass` | The change introduces no findings. |
+| `warn` | The change introduces only `warn`-severity findings. |
+| `fail` | The change introduces at least one `error`-severity finding. |
 
-The verdict `fail` is a [gate](/concepts/findings#gates): `fallow audit` then exits with code 1.
+A `fail` verdict is a [gate](/concepts/findings#gates), causing `fallow audit` to exit with code 1.
 
-By default, only the findings that the change introduced decide the verdict. To find them, fallow also analyzes the base of the change and compares the two results. A finding is introduced when the base does not have it. The other findings are inherited: fallow reports them, and they do not change the verdict.
+By default, only newly introduced findings affect the verdict. Fallow analyzes the base revision as well and compares the two results: any finding absent from the base is marked as introduced, while findings already present in the base are reported as inherited without affecting the verdict.
 
-An introduced finding can be outside the changed files. When a change removes the last import of an export, that export becomes unused in a file that the change did not touch. The check reports it. [`fallow audit`](/cli/audit#how-it-works) describes how fallow matches the findings of the two versions.
+An introduced finding can even appear in an untouched file. If your change removes the last import of an export, that export becomes unused in the file that declares it, and `fallow audit` catches it. See [`fallow audit`](/cli/audit#how-it-works) for how fallow matches findings across the two revisions.
 
-On the example change, the new unused export is at `error`, so the verdict is `fail`:
+On the example pull request, the new unused export has `error` severity, so the verdict is `fail`:
 
 ```bash
 npx fallow audit --base main
@@ -90,7 +90,7 @@ npx fallow audit --base main
 ✗ dead code: 1 issue · duplication: 1 clone group · 2 changed files (0.20s)
 ```
 
-The new copy joins a [clone group](/analysis/duplication) that existed before with two instances. That finding is at `warn`, so without the unused export the verdict is `warn`. In the diagram, the base is at the top and the head of the branch is below it. Only the findings that the base does not have lead to the verdict:
+The copied function joins an existing [clone group](/analysis/duplication) that already had two instances. Because duplication defaults to `warn`, removing the unused export would drop the verdict to `warn`. In the diagram below, the base is at the top and your branch head is below it; only findings absent from the base feed into the verdict:
 
 ```mermaid
 flowchart TD
@@ -114,18 +114,18 @@ flowchart TD
   newDup --> verdict
 ```
 
-The `--gate` option sets the **audit gate**: the findings that count for the verdict. The default, `new-only`, counts only the introduced findings. With `--gate all`, each finding in the changed files decides the verdict, introduced or not, and fallow does not analyze the base. [`fallow audit`](/cli/audit) has the options.
+The `--gate` flag configures the **audit gate**, which decides which findings count toward the verdict. The default (`new-only`) counts only introduced findings. Passing `--gate all` counts every finding in the changed files, whether introduced or inherited, and skips analyzing the base. See [`fallow audit`](/cli/audit) for all available options.
 
 ## Baselines
 
-`fallow audit` needs git and a change to compare. For a full run without a change, for example a nightly job, use a baseline. A **baseline** is a saved file of the current findings. With it, fallow reports only the findings that the file does not hold. A baseline works for the full project, also without git.
+`fallow audit` requires git and a base revision to compare against. For full-project runs without a diff, such as a nightly CI job, use a baseline instead. A **baseline** is a saved file of current findings; when you pass it to fallow, only findings absent from that file are reported. Baselines work across the entire project, even without git.
 
 ```bash
 npx fallow dead-code --save-baseline fallow-baseline.json
 npx fallow dead-code --baseline fallow-baseline.json
 ```
 
-The dead code baseline identifies a finding by its file and its name. It does not use the line, so a finding stays known when lines move inside the file. A finding becomes new when its file moves or when its name changes. In the example, a move of `legacy-currency.ts` to `src/old/` makes it a new unused file:
+The dead code baseline matches findings by file path and symbol name, ignoring line numbers so edits that shift lines inside a file don't invalidate saved entries. Moving a file or renaming an export treats it as a new finding. In the example below, moving `legacy-currency.ts` into `src/old/` reports it as a new unused file:
 
 ```text
 Comparing against baseline: fallow-baseline.json
@@ -137,18 +137,18 @@ Comparing against baseline: fallow-baseline.json
   src/old/legacy-currency.ts
 ```
 
-Dead code, duplication and health each have their own baseline file. An entry for a finding that you fixed stays in the file. Save the baseline again after a cleanup, or remove the old entries with `fallow baselines prune`. Do not save it again for each merge, because a new finding then becomes a known finding.
+Dead code, duplication, and health each use their own baseline file. Entries for findings you fix stay in the file until you clean them up, so re-save the baseline after cleanup or strip resolved entries with `fallow baselines prune`. Avoid regenerating the baseline automatically on every merge, or new findings will be accepted into it without review.
 
 ## What these tools cannot do
 
-None of the three tools removes old findings. They stay in the code until you fix them.
+None of these three options deletes existing findings. That backlog stays in the codebase until you clean it up.
 
-`--changed-since` and `fallow audit` need git. The base ref must exist in the clone, also in a shallow CI clone.
+Both `--changed-since` and `fallow audit` require git, and the base ref must be present locally, even in a shallow CI clone.
 
-The base ref must name one commit. Use a branch, a tag, a commit SHA, or a form such as `HEAD~3` or `main@{upstream}`. `--changed-since` and `--base` refuse a ref that searches commit messages, such as `:/fix` or `main^{/fix}`, a range such as `main...HEAD`, and a ref with nested braces. Fallow compares the ref with `HEAD` itself.
+The base ref must resolve to a single commit: a branch, a tag, a commit SHA, or a revision such as `HEAD~3` or `main@{upstream}`. `--changed-since` and `--base` reject commit-message searches like `:/fix` or `main^{/fix}`, ranges like `main...HEAD`, and refs with nested braces. Fallow handles the comparison between that ref and `HEAD` itself.
 
 ## Next
 
-- Next: [Evidence levels](/concepts/evidence). Read it before you delete code that fallow reports as unused.
-- [Changed code](/analysis/changed-code): run the changed-code check in a project and in CI.
-- [Start with a baseline](/guides/baselines): save, use and update a baseline step by step.
+- Next: [Evidence levels](/concepts/evidence). Read this before deleting code that fallow reports as unused.
+- [Changed code](/analysis/changed-code): run the changed-code check locally and in CI.
+- [Start with a baseline](/guides/baselines): save, apply, and update a baseline step by step.

@@ -1,24 +1,22 @@
 ---
 title: "Find why fallow reports a finding"
 sidebarTitle: "Trace a finding"
-description: "Use the trace commands of fallow to see why it reports an export, a file, a dependency or a clone, or why it does not."
+description: "Use fallow's trace commands to inspect why an export, file, dependency, or clone group is reported or kept."
 keywords: ["trace", "debugging", "why unused", "trace-file", "trace-dependency", "trace path", "entry points", "false positive"]
 icon: "bug"
 ---
 
-Fallow reports `cancelOrder` as unused, and before you delete it, you want to see why. Or fallow reports nothing for a file that you think nothing uses. At the end of this guide, you know why fallow reports one [finding](/concepts/findings), or why it does not report one.
-
-Each trace command shows the facts that fallow used for one decision: the entry points, the imports, the files that use a name. Each numbered step below answers one question. Do step 1, then go to the step of your question.
+Before deleting `cancelOrder` because fallow flagged it as unused, you want proof. Or maybe fallow stayed silent on a file you expected it to catch. Fallow's trace commands print the exact evidence behind a decision: entry points, import chains, and every file referencing a symbol. Start with step 1, then jump to the step that matches your [finding](/concepts/findings).
 
 ## Before you start
 
-- Read [Entry points and reachability](/concepts/entry-points). Each trace shows a part of that walk.
-- Install the dependencies of the project. Without `node_modules`, fallow cannot read the exports of packages, and a trace can differ from the real run.
-- Run each command from the project root. Each path is relative to the root.
+- Read [Entry points and reachability](/concepts/entry-points): each trace inspects one part of that walk.
+- Install your project's dependencies. Without `node_modules`, fallow can't read package exports and trace results may differ from a real run.
+- Run every command from the project root, using root-relative paths.
 
 ## 1. Where does fallow start?
 
-Start here when many findings look wrong, because one missing entry point makes each file behind it unused.
+Check entry points first whenever several findings look wrong; a single missing entry point makes everything behind it look unused.
 
 ```bash
 npx fallow list --entry-points
@@ -31,7 +29,7 @@ src/index.ts (package.json main)
 src/math.test.ts (vitest)
 ```
 
-Each line gives a file and the source that made it an entry point. A framework adds its entry points through a [plugin](/concepts/plugins), so check the active plugins too:
+Each line prints a file and what registered it. Because frameworks register entry points through [plugins](/concepts/plugins), check which plugins are active too:
 
 ```bash
 npx fallow list --plugins
@@ -43,11 +41,11 @@ Active plugins:
   - typescript
 ```
 
-A framework that you use and that is not in this list adds no entry points. The plugins page explains when fallow turns a plugin on.
+If a framework you use isn't listed here, none of its convention-based entry points are registered. See [Plugins](/concepts/plugins) for how fallow activates plugins.
 
 ## 2. Why is this export unused?
 
-When the entry points are right, look at the finding itself. Give the file and the export name to `--trace`:
+Once your entry points look right, inspect the export itself by passing `<file>:<name>` to `--trace`:
 
 ```bash
 npx fallow dead-code --trace src/services/orders.ts:cancelOrder
@@ -61,7 +59,7 @@ npx fallow dead-code --trace src/services/orders.ts:cancelOrder
   Reason: No references found, export is unused
 ```
 
-`File: reachable` tells you that an entry point reaches the file, so only the export is unused. `Namespace: value` tells you that `cancelOrder` is a value. For a type, the trace says `Namespace: type`. For an export that a [barrel file](/concepts/entry-points#barrel-files) exports again, the trace also lists the barrel:
+`File: reachable` confirms an entry point reaches `orders.ts`, so only the export is unused. `Namespace: value` means `cancelOrder` is a runtime value (`Namespace: type` appears for types). When an export passes through a [barrel file](/concepts/entry-points#barrel-files), the trace includes the re-export chain:
 
 ```bash
 npx fallow dead-code --trace src/lib/format.ts:formatPercent
@@ -78,11 +76,11 @@ npx fallow dead-code --trace src/lib/format.ts:formatPercent
     -> src/lib/index.ts as 'formatPercent' (0 ref(s))
 ```
 
-For a used export, the status is `USED`, and the trace lists each file that imports the name.
+For a used export, the status reads `USED` and lists every file that imports it.
 
 ## 3. Why is this file unused?
 
-A file-level finding needs a trace of the whole file:
+For a file-level finding, trace the entire file:
 
 ```bash
 npx fallow dead-code --trace-file src/utils/legacy-currency.ts
@@ -96,13 +94,13 @@ npx fallow dead-code --trace-file src/utils/legacy-currency.ts
     export fromGuilders [unused]
 ```
 
-`UNREACHABLE` means that no path of imports goes from an entry point to the file. The trace does not name the missing link. Use step 4 to look for it.
+`UNREACHABLE` means no static import path connects an entry point to this file. The file trace won't tell you where the chain broke; jump to step 4 to inspect the path.
 
-For each file, reachable or not, the trace lists its exports, its imports (`Imports from`) and the files that import it (`Imported by`). A list that is empty does not show. For an entry point, the first line ends with `(entry point)`. `fallow list --entry-points` names the source of each entry point.
+For any file (reachable or not), `--trace-file` lists its exports, its outgoing imports (`Imports from`), and its importers (`Imported by`), omitting empty sections. Entry points show `(entry point)` on the first line; run `fallow list --entry-points` to see what registered them.
 
 ## 4. Which import path connects two files?
 
-The file trace tells you that no path exists, but not where the path breaks. `fallow trace --path` shows the chain of imports from one file to another. For a reachable file, it lists each hop:
+A file trace tells you whether a file is reachable, while `fallow trace --path` shows the hop-by-hop chain between two files:
 
 ```bash
 npx fallow trace --path src/index.ts src/services/catalog.ts
@@ -122,11 +120,11 @@ Shortest import path (syntactic; OFF the ranked path)
 src/index.ts reaches src/services/catalog.ts in 2 hops
 ```
 
-Each hop gives the file and the line of the import. For the unused file, `npx fallow trace --path src/index.ts src/utils/legacy-currency.ts` prints `reachable: no` and `hops: 0`. Then find the file that you expect to import it, and check that import. Often the import has a wrong path, or the code builds the path at run time.
+Each hop prints the file and line of the import. For the unused file, `npx fallow trace --path src/index.ts src/utils/legacy-currency.ts` outputs `reachable: no` and `hops: 0`. Check the file you expected to import it: usually the path has a typo, or the code constructs the import path dynamically at runtime.
 
 ## 5. Where does the code use this package?
 
-Dependency findings are about `package.json`, so their trace starts from the package name:
+Dependency findings point back to `package.json`, so trace them by package name:
 
 ```bash
 npx fallow dead-code --trace-dependency zod
@@ -139,7 +137,7 @@ npx fallow dead-code --trace-dependency zod
     -> src/index.ts
 ```
 
-For an unused dependency, the trace names the `package.json` that lists it:
+For an unused dependency, the trace names the `package.json` declaring it:
 
 ```bash
 npx fallow dead-code --trace-dependency left-pad
@@ -153,11 +151,11 @@ npx fallow dead-code --trace-dependency left-pad
   Each manifest is checked on its own. An import credits the nearest manifest that installs the package.
 ```
 
-The trace also reports a binary of the package that a `package.json` script or a CI file runs. To see which names of a package the code uses, run [`fallow trace --dependency`](/cli/trace).
+The trace also catches package binaries invoked in `package.json` scripts or CI files. To see which specific exports of a package your code imports, run [`fallow trace --dependency`](/cli/trace).
 
 ## 6. Why is this block a clone?
 
-The last kind of finding is a copied block. Give the [handle](/analysis/duplication) that the report prints, or a `FILE:LINE` inside the block, to `fallow dupes --trace`:
+For duplication findings, pass the [handle](/analysis/duplication) from the report (or any `FILE:LINE` inside the block) to `fallow dupes --trace`:
 
 ```bash
 npx fallow dupes --trace dup:f42424e8
@@ -172,25 +170,25 @@ npx fallow dupes --trace dup:f42424e8
     -> src/utils/summary.ts:7-23
 ```
 
-The output continues with a proposed refactor and the code of the block. [Duplication](/analysis/duplication) explains when a copy is worth a merge.
+The rest of the output prints a suggested refactor and the duplicated source lines. See [Duplication](/analysis/duplication) for deciding whether a clone group is worth extracting.
 
 ## Check the result
 
-You have the cause when the trace shows the missing link: an entry point that is not in the list, an import that is not in the file, or a plugin that is not active. Fix that link, and run the trace again. The status changes, for example from `UNREACHABLE` to `REACHABLE`.
+You've found the root cause once the trace exposes the missing link: an unlisted entry point, a broken or dynamic import, or an inactive plugin. Fix that link and re-run the trace to confirm the status flips (for example, from `UNREACHABLE` to `REACHABLE`).
 
 ## If it fails
 
-Most findings that surprise you have one of two causes, and each cause leaves a sign in the trace:
+Unexpected findings almost always come down to one of two causes, and each leaves a clear signature in the trace:
 
 | Cause | What you see | Fix |
 |:--|:--|:--|
-| A missing entry point. Something outside your source code runs the file: a framework, a script, a worker. | The file is `UNREACHABLE`, and `list --entry-points` does not show the file that starts it. | Turn on the plugin, or add the file to [`entry`](/reference/config-files#entry). |
-| A dynamic load. The code builds the path of an import at run time. | The files of one directory are unused, and a variable in the code names them. | Add the files to [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded). |
+| A missing entry point. Something outside your source code runs the file (a framework, script, or worker). | The file is `UNREACHABLE`, and `list --entry-points` doesn't list the file that starts it. | Activate the plugin, or add the file to [`entry`](/reference/config-files#entry). |
+| A dynamic load. Your code builds the import path at runtime. | Files in a directory show as unused, and a variable in the code references them. | Add the files to [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded). |
 
-When the trace says that fallow is wrong, follow [Fix a false positive](/guides/false-positives).
+If the trace proves fallow missed a valid static import, follow [Fix a false positive](/guides/false-positives).
 
 ## Related
 
-- [Fix a false positive](/guides/false-positives): match the cause to the fix.
-- [`fallow trace`](/cli/trace): the call chain of a symbol and the path between two files.
-- [`fallow dead-code`](/cli/dead-code): each trace option.
+- [Fix a false positive](/guides/false-positives): match the root cause to the right fix.
+- [`fallow trace`](/cli/trace): symbol call chains and shortest paths between files.
+- [`fallow dead-code`](/cli/dead-code): all dead-code trace options.

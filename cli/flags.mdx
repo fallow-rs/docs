@@ -1,13 +1,13 @@
 ---
 title: "fallow flags"
-description: "Find the options, flag-state file, output fields and exit codes of fallow flags, which finds feature flags and the flags that you can retire."
+description: "Options, vendor flag-state schema, output fields, and exit codes for fallow flags, which detects feature flags and retirement candidates."
 keywords: ["fallow flags", "feature flags", "flag retirement", "stale flags", "flag-state", "cli reference"]
 icon: "terminal"
 ---
 
-`fallow flags` lists the feature flags in the code, and with `--retirement`, the flags that you can remove.
+`fallow flags` lists feature flags in your codebase and, with `--retirement`, identifies flags that can be retired.
 
-For the concepts and the workflow, read [Feature flags](/analysis/feature-flags).
+For concepts and workflow, see [Feature flags](/analysis/feature-flags).
 
 ## Synopsis
 
@@ -57,100 +57,100 @@ The [global options](/cli/global-flags) are in these groups: [Project](/cli/glob
 
 `fallow flags` also accepts the [global options](/cli/global-flags), with these exceptions:
 
-- `--ci`, `--fail-on-issues`, `--sarif-file` and `--output-file` exit with code 2. For a SARIF file, use `--format sarif` and redirect the output.
-- `--baseline`, `--save-baseline`, `--summary`, `--group-by` and `--performance` have no effect.
-- `--reason`, `--sort`, `--flag-age`, `--min-age`, `--flag-state` and `--max-flag-age` need `--retirement`.
+- `--ci`, `--fail-on-issues`, `--sarif-file`, and `--output-file` exit with code 2. To write a SARIF file, pass `--format sarif` and redirect stdout.
+- `--baseline`, `--save-baseline`, `--summary`, `--group-by`, and `--performance` have no effect.
+- `--reason`, `--sort`, `--flag-age`, `--min-age`, `--flag-state`, and `--max-flag-age` require `--retirement`.
 
 ## Option details {#option-details}
 
 ### Detection {#detection}
 
-Each flag site has a `confidence`:
+Each flag site has a `confidence` level:
 
-| Confidence | When fallow uses it |
+| Confidence | When fallow assigns it |
 |:--|:--|
-| `high` | An environment variable flag, or an SDK call to a name of one provider, such as `useFlag()` or `checkGate()`. |
-| `medium` | An SDK call to a generic name in a file that imports no flag SDK and no flag module. The generic names are `isEnabled()`, `getValue()`, `useFeature()`, `isOn()`, `isOff()`, `useConfig()`, `variation()`, `getVariant()` and `hasFeature()`. Other code, such as form libraries, uses the same names. |
-| `low` | A config object match. |
+| `high` | Environment variable flags, or provider-specific SDK calls such as `useFlag()` or `checkGate()`. |
+| `medium` | Generic SDK call names in a file that imports no flag SDK or flag module: `isEnabled()`, `getValue()`, `useFeature()`, `isOn()`, `isOff()`, `useConfig()`, `variation()`, `getVariant()`, and `hasFeature()` (other libraries such as form libraries share these names). |
+| `low` | Config-object matches. |
 
-A flag SDK or a flag module is an import or a top-level `require()` with a path segment that names a flag provider or flags. Examples are `@unleash/proxy-client-react`, `flags/next`, `@/lib/flags`, `./featureFlags` and `./flags.server`. `country-flag-icons`, `@/features/checkout/api` and `./ThemeToggle` are not flag modules. In a file with a flag import, a generic name gets `high`. To give your own `isEnabled()` `high` in each file, add it to `sdkPatterns`.
+A flag SDK or flag module is any import or top-level `require()` with a path segment naming a flag provider or flags (for example `@unleash/proxy-client-react`, `flags/next`, `@/lib/flags`, `./featureFlags`, or `./flags.server`). Paths like `country-flag-icons`, `@/features/checkout/api`, and `./ThemeToggle` do not count. Inside a file with a flag import, generic names are promoted to `high`. To give your own `isEnabled()` wrapper `high` confidence everywhere, add it to `sdkPatterns`.
 
-In a file without a flag import, fallow does not report a call to a generic name that the file declares, or that the file imports from a project module, such as `getVariant("oak-30x40")` from `./product`. A project module with a name such as `./featureGate`, `@/lib/features` or `./experiments` can be a flag module, so a call from it stays a flag with `medium`.
+In files without a flag import, fallow ignores calls to generic names declared locally or imported from ordinary project modules (such as `getVariant("oak-30x40")` from `./product`). Project modules with flag-related paths such as `./featureGate`, `@/lib/features`, or `./experiments` still count as potential flag modules, keeping calls from them at `medium`.
 
-An SDK call can name its flag through a registry of keys, such as `useFlag(FLAGS.NewCheckout)` or `useFlag(FLAGS["NewCheckout"])`. Fallow reports the key that the registry member holds. The registry is a module-level `as const` object with string values, or an enum with string values. It can be local or imported:
+SDK calls can also reference keys through a flag registry, such as `useFlag(FLAGS.NewCheckout)` or `useFlag(FLAGS["NewCheckout"])`. Fallow resolves and reports the underlying string key. Supported registries are module-level `as const` objects or string enums, either local or imported:
 
-- A relative import names the file that declares the registry.
-- An import through a path alias or a barrel file resolves when exactly one registry in the project has the imported name.
-- An import from a dependency does not resolve.
+- Relative imports resolve directly to the declaring file.
+- Path aliases and barrel re-exports resolve when exactly one registry in the project defines that name.
+- Imports from external packages are not resolved.
 
-Fallow does not report a call that it cannot resolve.
+Unresolvable calls are not reported.
 
-A flag read that controls a block of code is a guard. Fallow uses the guarded lines to find unused exports in them, and reports each match in `dead_code_overlap`. These shapes are guards:
+A flag read that controls a block of code acts as a guard. Fallow checks guarded blocks for unused exports and reports matches in `dead_code_overlap`. Recognized guard patterns:
 
-- The test of an `if` statement or a ternary, for example `if (useFlag("beta"))`.
-- `flag && <Component />` in JSX.
-- `if (!flag) return`. It guards the rest of the block.
-- A `const` that holds one flag read, such as `const enabled = useFlag("beta")`. The first `if`, ternary or JSX `&&` that tests the `const` is its guard.
+- `if` or ternary conditions, such as `if (useFlag("beta"))`.
+- JSX conditional rendering: `flag && <Component />`.
+- Early returns (`if (!flag) return`), which guard the remainder of the block.
+- A `const` bound to a single flag read (`const enabled = useFlag("beta")`), guarded at its first `if`, ternary, or JSX `&&`.
 
 ### Regression gate {#regression}
 
-With `--retirement`, the regression options compare the flag counts with a saved file:
+With `--retirement`, the regression flags compare current counts against a saved baseline:
 
-- `--save-regression-baseline <PATH>` writes `total_flags`, `distinct_flags` and `by_reason` (a count for each reason) under `flags`, with `schema_version`, `fallow_version`, `timestamp` and `git_sha`. The path is required.
-- `--fail-on-regression` with `--regression-baseline <PATH>` exits with code 1 when `distinct_flags` grows by more than `--tolerance`. Each `--reason` adds the count of that reason to the gate.
-- A run with `--changed-since` or `--workspace` skips the gate and saves no file, because its counts do not compare with a whole-project file.
-- Without `--retirement`, the regression options have no effect and the command prints a warning.
-- The verdict is in `retirement.regression`. Each output format also prints the verdict of each gate on stderr, so a run that exits with code 1 tells you why.
+- `--save-regression-baseline <PATH>` writes `total_flags`, `distinct_flags`, and `by_reason` (per-reason counts) under `flags`, alongside `schema_version`, `fallow_version`, `timestamp`, and `git_sha`. `<PATH>` is required.
+- `--fail-on-regression` with `--regression-baseline <PATH>` exits with code 1 if `distinct_flags` grows by more than `--tolerance`. Passing `--reason` also gates on each specified reason's count.
+- Runs with `--changed-since` or `--workspace` skip the gate and save no file, since scoped counts cannot compare against a whole-project baseline.
+- Without `--retirement`, regression flags have no effect and fallow prints a warning.
+- The verdict appears in `retirement.regression`, and every output format prints gate verdicts to stderr so exit code 1 explains why it failed.
 
 ### Retirement report {#retirement-report}
 
-`--retirement` puts all sites of one flag in one row and lists the reasons why the flag can go. The report is advisory: fallow removes no code, and each action has `auto_fixable: false`. The identity of a flag is its kind, its SDK provider and its name. In a monorepo, the workspace root is also part of the identity, so each workspace gets its own row. These are the values of `--reason`:
+`--retirement` groups all sites for each flag into a single row and lists why it may be ready for removal. The report is advisory: fallow edits no code and every action sets `auto_fixable: false`. Flag identity combines kind, SDK provider, and name (plus workspace root in monorepos, so each workspace gets its own row). Valid `--reason` values:
 
 | Reason | Meaning |
 |:--|:--|
-| `single-read-site` | The flag has one read site in the project. |
-| `test-only` | Each read site is in a test, story or mock file. |
-| `literal-constant` | The flag is a module-level `const` with a flag prefix and a literal value, such as `const FEATURE_NEW_UI = true`, and a guard in the same module tests it. |
-| `identical-branches` | Both branches of the guard have the same code. Whitespace and comments do not count. |
-| `empty-branch` | No branch of the guard has code, for example `if (flag) {}` or `flag ? null : <></>`. An empty branch is `{}`, `;`, `null`, `undefined`, `void` of a literal or of `undefined` (`void 0`), `<></>`, or `false` next to JSX. `void track()` is not empty, because the call runs. A missing `else` is also empty. `flag ? <New /> : null` is normal gating and does not count. |
-| `guards-dead-code` | The guarded block holds unused exports. |
-| `defined-never-read` | The flag is defined, but no code reads it: a Vercel `flag()` definition whose export is unused, or an unused member of an exported flag registry enum. |
-| `fully-rolled-out` | With `--flag-state`: the state is `rolled_out`, or the flag serves one variation. |
-| `archived-in-vendor` | With `--flag-state`: the state is `archived`. |
-| `missing-in-vendor` | With `--flag-state`: the code reads the flag, but the export does not have its key. |
-| `vendor-only` | With `--flag-state`: the export has the key, but no code reads it. Only a whole-project run adds these rows. |
+| `single-read-site` | The flag has only one read site in the project. |
+| `test-only` | Every read site is in a test, story, or mock file. |
+| `literal-constant` | A module-level `const` with a flag prefix and literal value (such as `const FEATURE_NEW_UI = true`) tested by a guard in the same module. |
+| `identical-branches` | Both guard branches contain identical code (ignoring whitespace and comments). |
+| `empty-branch` | No guard branch executes code (for example `if (flag) {}` or `flag ? null : <></>`). Empty branches include `{}`, `;`, `null`, `undefined`, `void` of a literal or `undefined` (`void 0`), `<></>`, `false` in JSX, and a missing `else`. `void track()` is not empty because the call executes, and normal gating like `flag ? <New /> : null` is excluded. |
+| `guards-dead-code` | The guarded block contains unused exports. |
+| `defined-never-read` | Flag is defined but never read (an unused Vercel `flag()` export, or an unused member of an exported flag registry enum). |
+| `fully-rolled-out` | With `--flag-state`: vendor state is `rolled_out` or the flag serves a single variation. |
+| `archived-in-vendor` | With `--flag-state`: vendor state is `archived`. |
+| `missing-in-vendor` | With `--flag-state`: code reads the flag, but the vendor export omits its key. |
+| `vendor-only` | With `--flag-state`: vendor export contains the key, but no code reads it (whole-project runs only). |
 
-`single-read-site`, `test-only` and `defined-never-read` count each read in the project, also the reads in other workspaces and outside `--changed-since` or `--workspace`.
+`single-read-site`, `test-only`, and `defined-never-read` always count reads across the entire project, including other workspaces and files outside `--changed-since` or `--workspace`.
 
-A literal `const` flag has the kind `constant`. It shows only in the retirement report, not in `feature_flags`. The `const` must be the value of the test, as in `if (FEATURE_X)` or `if (FEATURE_X === "on")`.
+Literal `const` flags have `kind: "constant"` and appear only in the retirement report (not in `feature_flags`). The `const` must appear directly in the guard test, such as `if (FEATURE_X)` or `if (FEATURE_X === "on")`.
 
 ### Flag age {#flag-age}
 
-These are the values of `--flag-age`:
+`--flag-age` modes:
 
 | Mode | Effect |
 |:--|:--|
-| `blame` | The default. `git blame` on the flag sites. The age counts from the oldest line that still holds the flag, so it is a lower bound. |
-| `pickaxe` | `git log -S<name>` for each flag. The age counts from the first commit that added the name. Slower on a long history. |
-| `off` | No age, and no git process. |
+| `blame` | Default. Runs `git blame` on flag sites, measuring age from the oldest surviving line (a lower bound). |
+| `pickaxe` | Runs `git log -S<name>` per flag to find the first commit adding the name. Slower on large histories. |
+| `off` | Disables age calculation and spawns no git processes. |
 
-The age counts in days to the commit time of `HEAD`, or to `FALLOW_CLOCK_EPOCH` when you set it. Thus two runs on one commit give the same ages. Fallow keeps the ages in its cache directory for the current `HEAD`, so a second run starts no `git blame`.
+Age is measured in days up to the `HEAD` commit timestamp (or `FALLOW_CLOCK_EPOCH` if set), so repeated runs on the same commit return identical ages. Fallow caches ages per `HEAD` in its cache directory, skipping `git blame` on repeat runs.
 
-When fallow has no git history, the age is `null`, and `generated_at_clock` is also `null`:
+Without git history, ages and `generated_at_clock` are `null`:
 
 | Case | `workspace_diagnostics` entry |
 |:--|:--|
-| A shallow clone. Run `git fetch --unshallow` for the full history. | `flag-age-shallow-clone` |
-| No git repository, or a branch without commits. | `flag-age-unavailable` |
+| Shallow clone (run `git fetch --unshallow` for full history). | `flag-age-shallow-clone` |
+| Not a git repository, or a branch with no commits. | `flag-age-unavailable` |
 
-`--min-age` and `--max-flag-age` need an age:
+`--min-age` and `--max-flag-age` require measured ages:
 
-- With `--flag-age off`, both options exit with code 2.
-- `--min-age` drops a flag without an age.
-- Without git history, `--max-flag-age` cannot check a flag. `retirement.max_flag_age.status` is then `skipped`, stderr shows `Flag age check skipped`, and the run does not fail.
-- `retirement.max_flag_age.unmeasured` counts the flags in scope without an age. The gate does not check them.
+- Combining either option with `--flag-age off` exits with code 2.
+- `--min-age` drops any flag without a measured age.
+- Without git history, `--max-flag-age` skips enforcement (`retirement.max_flag_age.status: "skipped"`), prints `Flag age check skipped` on stderr, and does not fail the run.
+- `retirement.max_flag_age.unmeasured` counts in-scope flags without an age; the gate skips them.
 
-The default checkout of GitHub Actions is a shallow clone with depth 1. Set `fetch-depth: 0` for the age gate:
+Because GitHub Actions defaults to a shallow clone (depth 1), set `fetch-depth: 0` when using `--max-flag-age`:
 
 ```yaml
 - uses: actions/checkout@v4
@@ -161,7 +161,7 @@ The default checkout of GitHub Actions is a shallow clone with depth 1. Set `fet
 
 ### Vendor flag state {#vendor-flag-state}
 
-`--flag-state <FILE>` reads a JSON export of the flag states from your flag provider. Fallow reads the file offline. It uses no credentials and no network.
+`--flag-state <FILE>` reads an offline JSON export of flag states from your provider, using no credentials or network calls:
 
 ```json
 // flag-state.json
@@ -178,34 +178,34 @@ The default checkout of GitHub Actions is a shallow clone with depth 1. Set `fet
 | Field | Required | Content |
 |:--|:--|:--|
 | `schema_version` | yes | `1` |
-| `source` | yes | The provider name, for example `launchdarkly`. When it names an SDK of the project, only the flags of that SDK match. |
-| `exported_at` | yes | The time of the export. It starts with a `YYYY-MM-DD` date. |
-| `flags[].key` | yes | The flag key. Each key occurs once. |
-| `flags[].state` | yes | `on`, `off`, `rolled_out`, `archived` or `experiment`. |
-| `flags[].serves_single_variation` | no | `true` when each user gets the same variation. |
-| `flags[].created_at`, `flags[].last_evaluated_at` | no | Dates as the provider gives them. |
+| `source` | yes | Provider name (for example `launchdarkly`). If it matches an SDK used in the project, only flags from that SDK match. |
+| `exported_at` | yes | Export timestamp starting with a `YYYY-MM-DD` date. |
+| `flags[].key` | yes | Unique flag key. |
+| `flags[].state` | yes | `on`, `off`, `rolled_out`, `archived`, or `experiment`. |
+| `flags[].serves_single_variation` | no | `true` if every user receives the same variation. |
+| `flags[].created_at`, `flags[].last_evaluated_at` | no | Timestamps as reported by the provider. |
 
-- Only the flags of an SDK match the export. Environment variable flags and config object flags do not.
-- When `source` names an SDK of the project, such as `launchdarkly` for `LaunchDarkly`, only the flags of that SDK match. Thus a LaunchDarkly export does not mark your Statsig flags as `missing-in-vendor`. Set `source` to a name that is not an SDK, such as `in-house`, to match each SDK flag.
-- The [`flags.vendorKeyPrefix`](/reference/config-other#flags-vendorkeyprefix) config key removes a prefix from each key before the match. For example, `"web."` makes `web.new-checkout` match the code flag `new-checkout`.
-- The SDK check reads each SDK site of the project. Thus a run with `--changed-since` or `--workspace` gives a flag the same vendor reasons as a full run.
-- `vendor-only` rows need a whole-project run. They do not count in `summary.distinct_flags`, so a key that only the export has does not change the flag count, and it does not trip the [regression gate](#regression).
-- When the export file is outside the project root, the evidence and the SARIF and CodeClimate locations show only its file name.
-- An unknown field, an unknown state, a duplicate key or a file larger than 16 MiB exits with code 2 and the error code `FALLOW_FLAG_STATE_INVALID`. So do two keys that name one flag after `vendorKeyPrefix` is removed, for example `checkout` and `web.checkout` with the prefix `web.`.
-- The human output warns when the export is more than 30 days old. The JSON output gives the age in `retirement.vendor_state.export_age_days`.
+- Only SDK flags match the vendor export; environment variable and config-object flags are excluded.
+- If `source` matches a project SDK (such as `launchdarkly` for `LaunchDarkly`), only that SDK's flags are compared, preventing a LaunchDarkly export from marking Statsig flags as `missing-in-vendor`. Use a non-SDK name such as `in-house` to match all SDK flags.
+- [`flags.vendorKeyPrefix`](/reference/config-other#flags-vendorkeyprefix) strips a prefix before matching (for example `"web."` matches `web.new-checkout` against `new-checkout`).
+- Matching inspects every SDK site across the project, so `--changed-since` and `--workspace` runs assign the same vendor reasons as full runs.
+- `vendor-only` rows appear only in whole-project runs. They are excluded from `summary.distinct_flags`, so vendor-only keys never change the flag count or trip the [regression gate](#regression).
+- If the export file sits outside the project root, evidence, SARIF, and CodeClimate output display only its filename.
+- Unknown fields, invalid states, duplicate keys (including collisions after stripping `vendorKeyPrefix`, such as `checkout` and `web.checkout` with prefix `web.`), or files over 16 MiB exit with code 2 and `FALLOW_FLAG_STATE_INVALID`.
+- Human output warns when an export is older than 30 days; JSON output reports the age in `retirement.vendor_state.export_age_days`.
 
 #### jq recipes {#jq-recipes}
 
-Each recipe turns the JSON of the REST API of one provider into the schema above. The field names follow the provider APIs at the time of writing, so compare them with your export. When your data shows that a flag serves one variation, set `state` to `rolled_out` or `serves_single_variation` to `true`. That gives the strongest reason.
+Each recipe below converts a provider's REST API JSON into the schema above. Verify field names against your actual API response. If your provider data shows a flag serving a single variation, set `state` to `rolled_out` or `serves_single_variation` to `true` for the strongest retirement signal.
 
 <Warning>
-Most list endpoints return one page of flags for each request. An export with only the first page marks each flag on the other pages as `missing-in-vendor`. Get each page before you run a recipe:
+Most provider list endpoints return only one page per request. Exporting only the first page marks every flag on later pages as `missing-in-vendor`. Fetch all pages before running a recipe:
 
-- LaunchDarkly returns 20 flags for each page by default. Set `limit`, and follow `_links.next` until it is absent. `totalCount` gives the number of flags.
-- GrowthBook pages with `limit` and `offset`. Request pages until `hasMore` is `false`.
-- PostHog returns about 100 flags for each page. Follow the `next` URL until it is `null`.
+- LaunchDarkly defaults to 20 flags per page. Increase `limit` and follow `_links.next` until absent (`totalCount` shows the total).
+- GrowthBook paginates via `limit` and `offset`. Keep requesting until `hasMore` is `false`.
+- PostHog returns roughly 100 flags per page. Follow `next` until `null`.
 
-Merge the pages into one file with the shape of one page, for example `jq -s '{items: [.[].items[]]}' page-*.json > launchdarkly-flags.json`. For GrowthBook, use `.features` instead of `.items`. For PostHog, use `.results`. Compare the number of keys in `flag-state.json` with the flag count of your provider before you trust `missing-in-vendor`.
+Merge all pages into one file matching a single page's shape, such as `jq -s '{items: [.[].items[]]}' page-*.json > launchdarkly-flags.json` (use `.features` for GrowthBook, `.results` for PostHog). Verify that the key count in `flag-state.json` matches your provider's total before acting on `missing-in-vendor`.
 </Warning>
 
 ```bash
@@ -275,11 +275,11 @@ jq '{
 }' posthog-flags.json > flag-state.json
 ```
 
-For another provider, or for an in-house flag service, write the same schema from its data.
+For other providers or an in-house flag service, map your export into the same schema.
 
 ### Configuration {#configuration}
 
-Fallow knows the common flag SDKs and environment variable prefixes. The `flags` section of the config file adds your own: [`sdkPatterns`](/reference/config-other#flags-sdkpatterns), [`envPrefixes`](/reference/config-other#flags-envprefixes), [`configObjectHeuristics`](/reference/config-other#flags-configobjectheuristics) and [`vendorKeyPrefix`](/reference/config-other#flags-vendorkeyprefix). Your patterns add to the built-in sets. When a run with the default config finds no flag, the human output lists the prefixes and the SDKs that fallow checked.
+Fallow recognizes common flag SDKs and environment variable prefixes out of the box. Extend the built-in sets under `flags` in your config file using [`sdkPatterns`](/reference/config-other#flags-sdkpatterns), [`envPrefixes`](/reference/config-other#flags-envprefixes), [`configObjectHeuristics`](/reference/config-other#flags-configobjectheuristics), and [`vendorKeyPrefix`](/reference/config-other#flags-vendorkeyprefix). When a default run finds no flags, human output lists the prefixes and SDKs checked.
 
 ## Output
 
@@ -299,29 +299,29 @@ Fallow knows the common flag SDKs and environment variable prefixes. The `flags`
   Fallow does not remove flags. Use --format json for the evidence of each reason.
 ```
 
-- The first section lists each flag site with its file, line, name and kind.
-- With `--retirement`, each candidate row gives the flag, its first site, its age, its read sites and its reasons.
+- The first section lists each flag site with its file, line, name, and kind.
+- With `--retirement`, each candidate row displays the flag, its first site, age, read-site count, and retirement reasons.
 
-With `--format json`, the output has these top-level fields:
+With `--format json`, the output includes these top-level fields:
 
 | Field | Content |
 |:--|:--|
 | `kind` | `"feature-flags"` |
-| `schema_version`, `version`, `elapsed_ms` | The version of this output format, the fallow version and the run time. |
-| `feature_flags` | One object for each flag site: `path`, `flag_name`, `kind`, `confidence`, `line`, `col`, `actions`. |
-| `total_flags` | The number of flag sites. |
-| `retirement` | Present only with `--retirement`: `generated_at_clock`, `age_mode`, `summary`, `flags`, and `vendor_state`, `regression` and `max_flag_age` when their option is set. |
-| `request_outcomes` | The result of `--changed-since`. See [Request outcomes](/cli/global-flags#request-outcomes). |
-| `workspace_diagnostics` | Problems with the project setup, for example `flag-age-shallow-clone`. |
-| `_meta` | Metadata of the run, for example `telemetry.analysis_run_id`. |
+| `schema_version`, `version`, `elapsed_ms` | Output schema version, fallow version, and run time. |
+| `feature_flags` | Per-site records: `path`, `flag_name`, `kind`, `confidence`, `line`, `col`, `actions`. |
+| `total_flags` | Total number of flag sites. |
+| `retirement` | Present only with `--retirement`: `generated_at_clock`, `age_mode`, `summary`, `flags`, plus `vendor_state`, `regression`, and `max_flag_age` when enabled. |
+| `request_outcomes` | Outcome of `--changed-since`. See [Request outcomes](/cli/global-flags#request-outcomes). |
+| `workspace_diagnostics` | Project setup diagnostics, such as `flag-age-shallow-clone`. |
+| `_meta` | Run metadata, such as `telemetry.analysis_run_id`. |
 
-A flag site has one of these `kind` values: `environment_variable` (for example `process.env.FEATURE_X`), `sdk_call` (for example `useFlag("name")`) or `config_object` (for example `config.features.newCheckout`). `confidence` is `high` for an environment variable or a specific SDK call, `medium` for a generic SDK name such as `isEnabled` in a file that imports no flag SDK, and `low` for a config object match.
+Each flag site's `kind` is `environment_variable` (`process.env.FEATURE_X`), `sdk_call` (`useFlag("name")`), or `config_object` (`config.features.newCheckout`). `confidence` is `high` for environment variables and provider-specific SDK calls, `medium` for generic SDK names like `isEnabled` without a flag SDK import, and `low` for config-object matches.
 
-Each row of `retirement.flags` has `flag_name`, `kind`, `sites`, `read_sites`, `test_only`, `age_days`, `first_seen`, `last_touched`, `oldest_surviving_site`, `reasons`, `evidence` and `actions`. The set of reasons is open: ignore a reason that you do not know. The [JSON output reference](/reference/json-output) has each field.
+Each row in `retirement.flags` contains `flag_name`, `kind`, `sites`, `read_sites`, `test_only`, `age_days`, `first_seen`, `last_touched`, `oldest_surviving_site`, `reasons`, `evidence`, and `actions`. The set of reasons is open; ignore any unrecognized reason. See the [JSON output reference](/reference/json-output) for all fields.
 
 ### Retirement fields {#retirement-fields}
 
-This is one row of `retirement.flags`, for a flag that only a test reads, in a project without git history:
+Example `retirement.flags` row for a test-only flag in a project without git history:
 
 ```json
 {
@@ -349,74 +349,74 @@ This is one row of `retirement.flags`, for a flag that only a test reads, in a p
 
 | Field | Content |
 |:--|:--|
-| `retirement.summary` | `distinct_flags`, `candidates` and `by_reason`, for each flag in scope, before `--reason` and `--min-age`. `distinct_flags` counts only the flags in the code. `by_reason["vendor-only"]` counts the keys that only the export has. |
-| `sites[].role` | `read`, or `definition` for a site that defines the flag. A definition is not a read site. |
-| `oldest_surviving_site`, `last_touched` | `commit` and `date` from git, or `null`. `first_seen` has a value only with `--flag-age pickaxe`. |
-| `workspace` | The workspace root of the flag, when the project has workspaces. |
-| `reasons` | The reason codes. A row with an empty array is not a candidate, and the other formats leave it out. |
-| `vendor` | With `--flag-state`: the `key`, the `state` and the optional fields of the flag in the export. |
-| `retirement.vendor_state` | With `--flag-state`: `source`, `exported_at`, `export_age_days` and the number of `flags` in the export. |
-| `retirement.regression` | With `--fail-on-regression`: `status` (`pass`, `exceeded` or `skipped`), `tolerance`, `tolerance_kind`, `metrics` (`metric`, `baseline`, `current`, `delta`, `exceeded`) and `exceeded`. |
-| `retirement.max_flag_age` | With `--max-flag-age`: `status` (`pass`, `exceeded` or `skipped`), `max_days`, `exceeded`, `unmeasured`, `reason` (only when `skipped`) and the older `flags`, oldest first. |
+| `retirement.summary` | `distinct_flags`, `candidates`, and `by_reason` for all in-scope flags before `--reason` and `--min-age`. `distinct_flags` counts flags in code only; `by_reason["vendor-only"]` counts vendor-only keys. |
+| `sites[].role` | `read`, or `definition` for a flag definition site (definitions do not count as read sites). |
+| `oldest_surviving_site`, `last_touched` | Git `commit` and `date`, or `null`. `first_seen` is populated only under `--flag-age pickaxe`. |
+| `workspace` | Workspace root of the flag in monorepos. |
+| `reasons` | Retirement reason codes. Rows with an empty array are not candidates and are omitted from non-JSON formats. |
+| `vendor` | With `--flag-state`: the flag's `key`, `state`, and optional metadata from the export. |
+| `retirement.vendor_state` | With `--flag-state`: `source`, `exported_at`, `export_age_days`, and exported `flags` count. |
+| `retirement.regression` | With `--fail-on-regression`: `status` (`pass`, `exceeded`, or `skipped`), `tolerance`, `tolerance_kind`, `metrics` (`metric`, `baseline`, `current`, `delta`, `exceeded`), and `exceeded`. |
+| `retirement.max_flag_age` | With `--max-flag-age`: `status` (`pass`, `exceeded`, or `skipped`), `max_days`, `exceeded`, `unmeasured`, `reason` (only when `skipped`), and overdue `flags`, oldest first. |
 
-`--top` limits the rows of `retirement.flags` and the candidates of the human output.
+`--top` caps the rows in `retirement.flags` and the candidates shown in human output.
 
-The other formats show the candidates after the flag sites:
+Other formats render retirement candidates after the flag sites:
 
 | Format | Retirement output |
 |:--|:--|
-| `compact` | One `flag-retire:<reason>:<path>:<line>:<name>` line for each reason. |
-| `sarif` | The rule `fallow/flag-retirement-candidate` at level `note`, one result for each candidate at its first read site. |
-| `codeclimate` | One `fallow/flag-retirement` issue with severity `info` for each reason. The fingerprint comes from the flag identity and the reason, not from the line. |
-| `markdown` | A "Retirement candidates" table with the flag, the age, the read sites and the reasons. |
+| `compact` | One `flag-retire:<reason>:<path>:<line>:<name>` line per reason. |
+| `sarif` | Rule `fallow/flag-retirement-candidate` at level `note`, one result per candidate at its first read site. |
+| `codeclimate` | One `fallow/flag-retirement` issue at severity `info` per reason, fingerprinted by flag identity and reason (line-independent). |
+| `markdown` | A "Retirement candidates" table listing flag, age, read sites, and reasons. |
 
 ### MCP tool {#mcp-tool}
 
-The MCP `feature_flags` tool runs `fallow flags --format json --quiet --explain` and returns the same JSON. Its parameters are `root`, `config`, `production`, `workspace`, `top`, `no_cache`, `threads` and `allow_remote_extends`, and these for the retirement report:
+The MCP `feature_flags` tool runs `fallow flags --format json --quiet --explain` and returns the same JSON. It accepts `root`, `config`, `production`, `workspace`, `top`, `no_cache`, `threads`, and `allow_remote_extends`, plus these retirement parameters:
 
 | Parameter | Content |
 |:--|:--|
-| `retirement` | `true` adds the `retirement` object. |
-| `flag_state` | The path of a provider export. A relative path resolves against `root`. Needs `retirement`. |
-| `flag_age` | `blame`, `pickaxe` or `off`. Needs `retirement`. |
+| `retirement` | Set `true` to include the `retirement` object. |
+| `flag_state` | Path to a vendor export (relative paths resolve against `root`). Requires `retirement`. |
+| `flag_age` | `blame`, `pickaxe`, or `off`. Requires `retirement`. |
 
-The regression gate and `--max-flag-age` are only in the CLI.
+The regression gate and `--max-flag-age` are CLI-only.
 
 ## Exit codes
 
 | Code | Meaning |
 |:--|:--|
-| `0` | The run completed. Without `--retirement`, the command always exits with `0`. |
+| `0` | Run completed. Without `--retirement`, always exits `0`. |
 | `1` | With `--retirement`: `--fail-on-regression` or `--max-flag-age` failed. |
-| `2` | Invalid input, for example `--ci`, or an invalid `--flag-state` file. |
+| `2` | Invalid input, such as `--ci` or an invalid `--flag-state` file. |
 
-[Exit codes](/reference/exit-codes) has the codes that all commands share.
+See [Exit codes](/reference/exit-codes) for all shared exit codes.
 
 ## Examples
 
 ```bash
-# List the feature flags
+# List all feature flags
 fallow flags
 
-# List the flags that you can retire, oldest first
+# List retirement candidates, oldest first
 fallow flags --retirement
 
-# Show the test-only flags that are at least 90 days old, as JSON
+# List test-only flags at least 90 days old as JSON
 fallow flags --retirement --reason test-only --min-age 90 --format json --quiet
 
-# Add the flag states from a provider export
+# Include vendor flag states from an export
 fallow flags --retirement --flag-state flag-state.json
 
-# Fail when a flag is older than 180 days
+# Fail if any flag is older than 180 days
 fallow flags --retirement --max-flag-age 180
 
-# On main, save the flag counts. In a pull request, fail when a flag is added
+# Save baseline flag counts on main, then fail PRs that add flags
 fallow flags --retirement --flag-age off --save-regression-baseline .fallow/flags-baseline.json
 fallow flags --retirement --flag-age off --fail-on-regression --regression-baseline .fallow/flags-baseline.json
 ```
 
 ## Related
 
-- [Feature flags](/analysis/feature-flags): how fallow finds flags, and when to remove one.
-- [`fallow dead-code`](/cli/dead-code): the unused code that a flag guards.
+- [Feature flags](/analysis/feature-flags): how fallow detects flags and when to retire them.
+- [`fallow dead-code`](/cli/dead-code): finding unused code guarded by a flag.
 - [MCP server](/integrations/mcp): the `feature_flags` tool.

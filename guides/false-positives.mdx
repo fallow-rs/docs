@@ -1,14 +1,14 @@
 ---
 title: "Fix a false positive"
 sidebarTitle: "False positives"
-description: "When fallow reports code that your project uses, trace the finding, match the cause to the fix, and report a bug when fallow is wrong."
+description: "Trace a false positive in fallow, match its root cause to the right config fix, and file a bug report if fallow is wrong."
 keywords: ["false positive", "wrongly reported", "used code reported unused", "dynamicallyLoaded", "entry", "publicPackages", "usedClassMembers", "bug report"]
 icon: "circle-question"
 ---
 
-Fallow reports a file as unused, and you know that your app loads it. If you delete it, the app breaks. If you suppress it, the next reader does not know why the file stays. At the end of this guide, fallow sees each use of the code that it reported, and your config file records the cause.
+Fallow flagged a file as unused, yet you know your app loads it. Deleting it breaks production, and suppressing it hides the reason from the next person who reads the code. Walk through these steps to trace why fallow missed the usage and record the missing link in your config file.
 
-The example on this page adds three things to the demo project: an exporter `src/plugins/csv.ts`, a loader `src/loader.ts` that builds the import path from a name, and a call `loadExporter("csv")` in `src/index.ts`:
+This example adds three pieces to the demo project: an exporter at `src/plugins/csv.ts`, a loader at `src/loader.ts` that builds the import path dynamically, and a `loadExporter("csv")` call in `src/index.ts`:
 
 ```ts
 // src/loader.ts
@@ -18,7 +18,7 @@ export const loadExporter = async (name: string) => {
 };
 ```
 
-The app loads the exporter on each run, but fallow reports it:
+The app loads `csv.ts` on every run, yet fallow flags it:
 
 ```text
 ● Unused files (2)
@@ -27,18 +27,18 @@ The app loads the exporter on each run, but fallow reports it:
   Files not reachable from any entry point
 ```
 
-A false positive is a [finding](/concepts/findings) for code that is in use. The path `./plugins/csv.ts` exists only when the loader runs, so no import in the source text leads to the file. Each fix below puts that missing link into the config file.
+A false positive is a [finding](/concepts/findings) on code that's actually used. Here, the import path `./plugins/csv.ts` exists only at runtime when `loadExporter` concatenates the string, so static imports never point to it. Each fix below supplies that missing link in your config file.
 
 ## Before you start
 
-- Make sure that the code is really in use. Search for the name, and check the files that start your app.
-- Install the dependencies. Without `node_modules`, fallow cannot read the exports of packages.
+- Confirm the code is genuinely used. Search for the symbol name and check your app's startup files.
+- Install dependencies first. Without `node_modules`, fallow can't read package exports.
 
 ## Steps
 
 ### 1. Trace the finding
 
-Before you change the config, find out where fallow looked. For a file, use `--trace-file`:
+Before changing your config file, find out where fallow looked. Trace a file with `--trace-file`:
 
 ```bash
 npx fallow dead-code --trace-file src/plugins/csv.ts
@@ -51,16 +51,16 @@ npx fallow dead-code --trace-file src/plugins/csv.ts
     export run [unused]
 ```
 
-`UNREACHABLE` means that no path of imports leads from an entry point to the file. For an export, use `--trace <file>:<name>`. For a package, use `--trace-dependency`. [Find why fallow reports a finding](/guides/trace-a-finding) shows each command and its output.
+`UNREACHABLE` means no chain of static imports connects an entry point to this file. For an export, run `--trace <file>:<name>`; for a package, run `--trace-dependency`. See [Find why fallow reports a finding](/guides/trace-a-finding) for every trace command.
 
-A missing path often starts at a missing entry point. Run two commands, and compare their lists with the way your project starts:
+An unreachable file often starts with a missing entry point. Run two checks and compare them against how your project starts:
 
-- `npx fallow list --entry-points` shows each entry point and the source that made it one, for example a `package.json` script or a plugin. A file that your project runs and that is not in this list makes its imports look unused.
-- `npx fallow list --plugins` shows the plugins that are on. A framework that you use and that is not in this list adds no entry points.
+- `npx fallow list --entry-points` prints every entry point and what registered it (such as a `package.json` script or a plugin). If a file your project runs isn't listed, everything it imports looks unused.
+- `npx fallow list --plugins` lists active plugins. If a framework you use isn't active, none of its convention-based entry points are registered.
 
 ### 2. Match the cause to the fix
 
-The trace tells you where the path stops. The next question decides the rest of this guide:
+The trace shows where the chain breaks. One question decides what to do next:
 
 ```mermaid
 flowchart TD
@@ -71,25 +71,25 @@ flowchart TD
   c --> f["Suppression comment"]
 ```
 
-When the use is not in the source text, as for the loader above, you tell fallow about it. Use a config entry when one of the causes below fits, and a suppression comment only for the last row. Find the row that describes the use that fallow cannot see. Use the fix of that row, and use no wider fix.
+If the usage isn't visible in source text (like the dynamic loader above), tell fallow about it. Match your case in the table below and apply the narrowest fix that fits. Reserve suppression comments for the last row.
 
 | Cause | Example | Fix |
 |:--|:--|:--|
-| A framework loads files by a convention, and fallow has no plugin for it. | An internal job runner loads each file in `src/jobs/`. | Check [Built-in plugins](/frameworks/built-in). If no plugin fits, [write a plugin](/guides/custom-plugins). For one or two files, add them to [`entry`](/reference/config-files#entry). |
-| The code builds the path of an import at run time. | `src/loader.ts` above. | Add the files to [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded). |
-| A program outside your source code runs the file. | A deploy tool starts `ops/migrate.ts`. | Add the file to [`entry`](/reference/config-files#entry). |
-| The browser or a server loads the file by its path, and no file imports it. | A service worker in `public/sw.js`, or a script that only an HTML file names. | Add the file to [`entry`](/reference/config-files#entry). The path is fixed, so `dynamicallyLoaded` is not the key for it. |
-| Code outside the repository imports the export. | Another repository imports a helper of your package. | See [Code used outside the repository](/guides/limits#code-used-only-outside-the-repository). |
-| Vitest loads a manual mock, and fallow cannot see the mock call. | `vi.mock(modulePath)` with a variable, so fallow reports `src/lib/__mocks__/parse.ts` as an unused file. | Write the path as a string in the `vi.mock` call, or add the file to [`entry`](/reference/config-files#entry). [Manual mocks](/frameworks/built-in#manual-mocks) has the rule. |
+| A framework loads files by convention, and fallow has no plugin for it. | An internal job runner loads every file in `src/jobs/`. | Check [Built-in plugins](/frameworks/built-in). If none fit, [write a plugin](/guides/custom-plugins). For one or two files, add them to [`entry`](/reference/config-files#entry). |
+| The code builds an import path at runtime. | `src/loader.ts` above. | Add the files to [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded). |
+| A program outside your source code runs the file. | A deploy tool invokes `ops/migrate.ts`. | Add the file to [`entry`](/reference/config-files#entry). |
+| A browser or server loads the file by path without an import. | A service worker in `public/sw.js`, or a script referenced only from HTML. | Add the file to [`entry`](/reference/config-files#entry). Because the path is fixed, `dynamicallyLoaded` isn't the right key. |
+| Code outside the repository imports the export. | Another repository imports a helper from your package. | See [Code used outside the repository](/guides/limits#code-used-only-outside-the-repository). |
+| Vitest loads a manual mock, and fallow can't trace the mock call. | `vi.mock(modulePath)` uses a variable, so fallow flags `src/lib/__mocks__/parse.ts` as unused. | Pass a string literal to `vi.mock`, or add the file to [`entry`](/reference/config-files#entry). See [Manual mocks](/frameworks/built-in#manual-mocks). |
 | A package is used without an import. | The runtime loads a native module, or a peer supplies it at deploy time. | Add the package to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies). |
-| Only a config file names the package, and no plugin reads that file. | The JSON config of an internal tool names `@acme/lint-preset`. | Add the package to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies), for example `"ignoreDependencies": ["@acme/lint-preset"]`. [Dependencies](/analysis/dependencies) lists the files that fallow reads. |
-| An import points to a package that exists only after a build. | A build step writes `@acme/icons`, so fallow reports each import of it as an unresolved import. | Add the name and its subpaths to [`ignoreUnresolvedImports`](/reference/config-dead-code#ignoreunresolvedimports): `["@acme/icons", "@acme/icons/**"]`. |
-| A library calls a class member by its name. | A migration runner calls `up()` and `down()`. | Add the names to [`usedClassMembers`](/reference/config-dead-code#usedclassmembers), scoped with `extends` or `implements`. |
-| A decorator does not mean that a framework calls the member. | Your own `@log` decorator on an unused method. | Fallow skips each decorated member. Add the decorator to [`ignoreDecorators`](/reference/config-dead-code#ignoredecorators) to check these members again. |
+| Only a config file names the package, and no plugin reads that file. | An internal tool's JSON config references `@acme/lint-preset`. | Add the package to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies), such as `"ignoreDependencies": ["@acme/lint-preset"]`. [Dependencies](/analysis/dependencies) lists the config files fallow reads. |
+| An import targets a package that exists only after a build. | A build step generates `@acme/icons`, so fallow flags imports of it as unresolved. | Add the package and its subpaths to [`ignoreUnresolvedImports`](/reference/config-dead-code#ignoreunresolvedimports): `["@acme/icons", "@acme/icons/**"]`. |
+| A library calls a class member by name. | A migration runner calls `up()` and `down()`. | Add the names to [`usedClassMembers`](/reference/config-dead-code#usedclassmembers), scoped with `extends` or `implements`. |
+| A decorator doesn't mean a framework calls the member. | Your own `@log` decorator on an unused method. | Fallow skips decorated members by default. Add the decorator to [`ignoreDecorators`](/reference/config-dead-code#ignoredecorators) so fallow checks those members. |
 | A tool generates the file. | `src/generated/api.ts` from an OpenAPI schema. | Add the directory to [`ignorePatterns`](/reference/config-files#ignorepatterns). |
-| None of the above: a real limit of static analysis. | A value that only the runtime knows. | [Suppress the finding](/guides/suppress) and give the reason. |
+| None of the above: a real limit of static analysis. | A value known only at runtime. | [Suppress the finding](/guides/suppress) with a reason. |
 
-For the loader of the example, name the files that it can load:
+For the dynamic loader above, declare the files it can load:
 
 ```jsonc
 // .fallowrc.jsonc
@@ -98,7 +98,7 @@ For the loader of the example, name the files that it can load:
 }
 ```
 
-Fallow makes each matching file an entry point. The file and its imports become [reachable](/concepts/entry-points#reachability), and the next run reports only the real unused file:
+Fallow treats every matching file as an entry point, making `csv.ts` and its imports [reachable](/concepts/entry-points#reachability). The next run reports only the genuine unused file:
 
 ```text
 ● Unused files (1)
@@ -106,25 +106,25 @@ Fallow makes each matching file an entry point. The file and its imports become 
   Files not reachable from any entry point
 ```
 
-The glob also covers the next exporter that somebody adds to `src/plugins/`. That is the reason to prefer the config: a config entry tells the next reader why the code stays, and a suppression comment on each finding hides the same fact in many places. Prefer the config when more than one finding has the same cause.
+That glob also covers any future exporter added to `src/plugins/`. Prefer config file rules whenever multiple findings share a cause: one config entry documents the pattern in one place, whereas suppression comments scatter the same explanation across many files.
 
 ### 3. Report a bug when fallow is wrong
 
-Sometimes the use is in the source text, and fallow still reports the code. For example, a plain `import { a } from "./m"` in a reachable file, and fallow reports `a` as unused. That is a bug in fallow, and no config entry is the right fix.
+Sometimes the usage is right there in static source code (for example, a plain `import { a } from "./m"` in a reachable file) and fallow still flags `a` as unused. That's a bug in fallow, and you shouldn't hide it permanently in your config file.
 
-Open an issue at [github.com/fallow-rs/fallow/issues](https://github.com/fallow-rs/fallow/issues/new/choose). Give this information:
+Open an issue at [github.com/fallow-rs/fallow/issues](https://github.com/fallow-rs/fallow/issues/new/choose) and include:
 
 - the output of `fallow --version`,
-- a minimal project that shows the problem, or a link to a public repository,
+- a minimal reproduction or a link to a public repository,
 - your config file,
-- the command, the output, and the result that you expected,
-- the output of the trace command for the finding.
+- the command you ran, its output, and what you expected,
+- the trace output for the finding.
 
-Until the fix is released, suppress the finding with a reason that names the issue.
+Until a fix is released, suppress the finding with a comment referencing the issue.
 
 ## Check the result
 
-Run the trace again:
+Re-run the trace:
 
 ```bash
 npx fallow dead-code --trace-file src/plugins/csv.ts
@@ -134,19 +134,19 @@ npx fallow dead-code --trace-file src/plugins/csv.ts
   REACHABLE src/plugins/csv.ts (entry point)
 ```
 
-The file is reachable, and `npx fallow dead-code` no longer lists it. For an export, the status of `--trace` changes from `UNUSED` to `USED`. For a suppressed finding, the summary line counts it as suppressed.
+The file is reachable, and `npx fallow dead-code` stops listing it. For an export, `--trace` changes from `UNUSED` to `USED`. For a suppressed finding, the summary line counts it as suppressed.
 
 ## If it fails
 
 | Problem | Cause | Fix |
 |:--|:--|:--|
-| The finding is still reported after the config change. | Fallow did not load the config file, or the glob does not match. | Look for the `loaded config:` line in the output. Check the glob against the paths of `fallow list --files`. |
-| A plugin is not in `list --plugins`. | The package that turns the plugin on is not in `package.json`. | Add the package, or add the files to `entry`. |
-| A `usedClassMembers` entry has no effect. | Neither the class nor one of its project ancestor classes names the base type in `extends` or `implements`. The match follows the classes of the project only, not the classes of a package. A rule with `"extends": "Base"` applies to the subclasses of `Base`, not to `Base` itself. | Use a plain member name, or change the scope. For the members of one class, put `// fallow-ignore-file unused-class-member` in its file. |
-| Fallow says that a config entry hid nothing. | The entry is not needed, or it has a typing error. | Remove the entry, or correct it. |
+| The finding stays after editing the config file. | Fallow didn't load your config file, or the glob doesn't match. | Look for the `loaded config:` line in the output, and check the glob against `fallow list --files`. |
+| A plugin isn't listed in `list --plugins`. | The package that activates the plugin isn't in `package.json`. | Add the package, or add the files to `entry`. |
+| A `usedClassMembers` entry has no effect. | Neither the class nor a project ancestor class names the base type in `extends` or `implements`. Matching follows classes in your project only, not classes from packages, and `"extends": "Base"` applies to subclasses of `Base` and not `Base` itself. | Use a plain member name or adjust the scope. For one class, put `// fallow-ignore-file unused-class-member` in its file. |
+| Fallow warns that a config entry hid nothing. | The entry isn't needed or contains a typo. | Remove the entry or fix the typo. |
 
 ## Related
 
 - Next: [Suppress a finding](/guides/suppress). Use it for the last row of the table, with a reason.
-- [Known limits of fallow](/guides/limits): what fallow cannot know, and the fix for each limit.
-- [Plugins](/concepts/plugins): how fallow learns the conventions of a framework.
+- [Known limits of fallow](/guides/limits): what fallow can't know, and the fix for each limit.
+- [Plugins](/concepts/plugins): how fallow learns a framework's conventions.

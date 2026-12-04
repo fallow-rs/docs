@@ -1,21 +1,21 @@
 ---
 title: "Security candidates"
-description: "Find code that can pass unsafe input to a dangerous call, or a server secret to client code, with fallow security."
+description: "Use fallow security to find places where unsafe input can reach dangerous calls or server secrets can leak into client bundles."
 keywords: ["fallow security", "security candidates", "command injection", "path traversal", "XSS", "client-server-leak", "tainted-sink", "CWE", "SARIF"]
 icon: "shield"
 ---
 
-A value from the command line goes into a shell command, and nothing checks it. Somebody who controls that value can then run any command on your server, and no test of the normal case shows it. `fallow security` finds the places in your code where unsafe input can reach a dangerous call, or where a server secret can reach a browser bundle. Each result is a **candidate**: a place to check, not a confirmed vulnerability.
+If an unchecked command-line argument ends up in a shell command, anyone who controls that input can run arbitrary commands on your server while happy-path tests keep passing. `fallow security` locates places where unsafe input can reach a dangerous call, or where a server secret can slip into a browser bundle. Each result is an unverified **candidate** to review; fallow doesn't confirm vulnerabilities on its own.
 
 ```bash
 npx fallow security
 ```
 
-The analysis is opt-in: it runs only with this command, and `fallow audit` and bare `fallow` do not report its candidates. It runs no code. Its cost is the review: each candidate needs a person or a coding agent to check it.
+Security scanning is opt-in. It runs only when you invoke `fallow security`, and neither bare `fallow` nor `fallow audit` reports these candidates. It never executes your code. The main cost is review time, since a person or a coding agent needs to check each candidate.
 
 ## What fallow finds
 
-This example adds two files to the demo project. `src/reports/archive.ts` passes its argument to `exec()`, and `src/index.ts` calls it with `process.argv[2]`. `src/lib/banner.ts` writes HTML, and no file imports it.
+To see the output, add two files to the demo project. `src/reports/archive.ts` passes its argument into `exec()`, and `src/index.ts` calls it with `process.argv[2]`. `src/lib/banner.ts` writes HTML, and nothing imports it.
 
 ```ts
 // src/reports/archive.ts
@@ -58,45 +58,45 @@ Result: 2 security items to check. Review the listed evidence and trace before c
 
 | Part | Meaning |
 |:--|:--|
-| `[M] medium` | The review priority: `high`, `medium` or `low`. It tells you what to check first. It is not a measure of the risk. |
-| `OS command injection sink (CWE-78)` | The category of the dangerous call, with its number in the CWE list of weakness types. Each category has a rule page, for example [`command-injection`](/rules/command-injection) and [`dangerous-html`](/rules/dangerous-html). |
-| `evidence` | Why fallow reports the place, and what you must confirm. |
+| `[M] medium` | Review priority (`high`, `medium`, or `low`). It tells you what to inspect first, not how severe a risk is. |
+| `OS command injection sink (CWE-78)` | The dangerous-call category and its CWE weakness ID. Each category has a rule page, such as [`command-injection`](/rules/command-injection) and [`dangerous-html`](/rules/dangerous-html). |
+| `evidence` | Why fallow flagged this spot and what you need to verify. |
 | `code path` | Whether an [entry point](/concepts/entry-points) reaches the file. |
-| `input import trace` | The path from the untrusted input to the dangerous call. |
-| `dead-code` | The file is also an unused file. Delete it, and the candidate goes away. |
-| `Blind spot` | A part of the analysis that had nothing to check, or code that fallow could not follow. A zero count there does not mean safe code. |
+| `input import trace` | The import path from untrusted input to the dangerous call. |
+| `dead-code` | The file is also an unused file, so deleting it removes the candidate too. |
+| `Blind spot` | Code fallow couldn't trace or a rule that had no starting point. A zero count there doesn't mean the code is safe. |
 
 ## How fallow decides
 
-The two candidates above are both sinks, and the first one also has untrusted input on its path. Fallow looks for two kinds of candidates.
+Both candidates above are sinks, and the first also connects back to untrusted input. Fallow looks for two kinds of candidates.
 
-A **sink** is a call or an assignment that is dangerous with an unsafe value: `exec()`, `innerHTML`, `eval()`, a SQL `query()`, a `fetch()` to a computed URL, and others. Fallow has a catalogue of sinks, grouped in categories with a CWE number. A sink becomes a candidate when its argument is not a literal. Some categories check literal values, for example `rejectUnauthorized: false` or a `postMessage` to the origin `"*"`.
+A **sink** is a call or assignment that turns dangerous with an unsafe value, such as `exec()`, `innerHTML`, `eval()`, a SQL `query()`, or `fetch()` with a computed URL. Fallow checks a catalog of sinks grouped by CWE category and flags any sink whose argument isn't a literal. A few categories also flag risky literals, like `rejectUnauthorized: false` or a `postMessage` targeting `"*"`.
 
-A **client-server leak** ([`client-server-leak`](/rules/client-server-leak)) is a file with a top-level `"use client"` directive that reaches a non-public `process.env` value through its imports. Fallow follows the imports from each client file. Public names such as `NEXT_PUBLIC_*` and `VITE_*` are not secrets. A client file that reaches a server-only module, for example one that imports `node:fs`, is a `server-only-import` candidate. The demo has no client file, and the second blind spot says so. [Client-server leak](/cli/security#client-server-leak) gives the exact rules, also for React Router apps, and [sanitizers](/cli/security#sanitizer-aware-suppression) lists the checks that remove a sink candidate.
+A **client-server leak** ([`client-server-leak`](/rules/client-server-leak)) happens when a file with a top-level `"use client"` directive reaches a non-public `process.env` value through its imports. Fallow follows imports from each client file and ignores public prefixes like `NEXT_PUBLIC_*` and `VITE_*`. A client file that reaches a server-only module, such as one importing `node:fs`, is reported as a `server-only-import` candidate. Because the demo has no client files, the second blind spot points that out. See [Client-server leak](/cli/security#client-server-leak) for exact rules (including React Router apps) and [sanitizers](/cli/security#sanitizer-aware-suppression) for checks that suppress sink candidates.
 
-For each candidate, fallow adds three facts that set the priority:
+For each candidate, fallow gathers three signals to set its review priority:
 
-- **Untrusted input.** A **source** is a value that comes from outside: a request parameter, `process.argv`, a `message` event. Fallow reports `arg-level` when the argument of the sink comes from a source in the same file, and `module-level` when only an import connects them.
-- **Reachability.** Fallow checks whether an entry point reaches the file of the sink.
-- **Boundaries.** Fallow checks whether the path crosses from server code to client code, or crosses an [architecture](/analysis/architecture) boundary.
+- **Untrusted input.** A **source** is data coming from outside, like a request parameter, `process.argv`, or a `message` event. Fallow reports `arg-level` when a sink's argument traces to a source in the same file, and `module-level` when only an import links the two.
+- **Reachability.** Fallow checks whether an entry point reaches the file containing the sink.
+- **Boundaries.** Fallow checks whether the path crosses between server and client code, or crosses an [architecture](/analysis/architecture) boundary.
 
-A candidate gets `high` when an entry point reaches a sink with an argument from a source. A crossed boundary also gives `high`, and so does [runtime coverage](/analysis/runtime-coverage) that shows that the code runs often. Another candidate with untrusted input gets `medium`. Each other candidate gets `low`. The `exec()` call gets `medium`, because the source is in `src/index.ts` and only an import connects it to the sink. Fallow does not prove that a value reaches the sink without a check, so each candidate needs verification.
+A candidate gets `high` priority if an entry point reaches a sink whose argument traces to a source in the same file (`arg-level`), if the path crosses a boundary, or if [runtime coverage](/analysis/runtime-coverage) shows the code runs often. Any other candidate tied to untrusted input gets `medium`, and everything else gets `low`. In the demo, `exec()` gets `medium` because the source is in `src/index.ts` and only an import connects it to the sink. Because fallow doesn't prove a value reaches the sink unchecked, every candidate still needs verification.
 
 ## Act on a finding
 
-Read the trace, and open the code at each step. In the demo, `process.argv[2]` goes into `archiveReports` with no check, so the first row of this table applies:
+Walk the trace and inspect each step in code. In the demo, `process.argv[2]` flows straight into `archiveReports` without validation, so the first row applies:
 
 | Situation | Action |
 |:--|:--|
-| An attacker can control the value, and nothing checks it. | Fix the code: validate the input, use a fixed list of values, or use an API without a shell or without HTML. |
-| A check or a sanitizer exists that fallow does not see. | Put `// fallow-ignore-next-line security-sink` above the line, and add the reason. |
-| The file is also unused. | Delete the file, as for `src/lib/banner.ts`. |
+| An attacker can control the value and nothing checks it. | Validate the input, restrict it to a fixed list of values, or switch to an API that avoids a shell or raw HTML. |
+| A check or sanitizer exists that fallow doesn't recognize. | Add `// fallow-ignore-next-line security-sink` above the line with a short reason. |
+| The file is also unused. | Delete the file, as with `src/lib/banner.ts`. |
 
-A coding agent can verify the candidates for you. Run `fallow security --format json --surface` to get each candidate with its trace. The agent checks each candidate and writes a verdict file. Then `fallow security survivors` shows only the candidates that the agent kept. Fallow makes no model calls itself. [Verify security candidates with an agent](/cli/security-agent-verification) has the input and the verdict format.
+You can also let a coding agent verify candidates for you. Run `fallow security --format json --surface` to export each candidate and its trace, have the agent review them and write a verdict file, and run `fallow security survivors` to list only the candidates the agent kept. Fallow makes no model calls of its own. See [Verify security candidates with an agent](/cli/security-agent-verification) for the input and verdict format.
 
 ## Fail a run
 
-By default, `fallow security` reports and exits with code 0, also when old code has many candidates. The option `--gate new` fails a run only on the candidates that a change adds. In the demo, a branch adds the two files above:
+By default, `fallow security` exits with code 0 even if existing code has many candidates. Pass `--gate new` to fail only when a change introduces new candidates. On a branch that adds the two demo files:
 
 ```bash
 npx fallow security --gate new --changed-since main
@@ -106,19 +106,19 @@ npx fallow security --gate new --changed-since main
 Gate: REVIEW REQUIRED, 2 new security items in changed lines. fallow has not confirmed a vulnerability.
 ```
 
-The run exits with code 8 when the change adds a candidate on a changed line. Candidates in old code do not fail the gate. Exit code 8 is only for this gate, so a CI job can allow it without a hidden error. Use `--gate newly-reachable --changed-since main` to fail when the change makes an old candidate reachable from an entry point. [Changed code and baselines](/concepts/changed-code) explains how fallow finds the changed lines.
+That run exits with code 8 when the diff adds a candidate on a changed line, while pre-existing candidates don't trigger the gate. Exit code 8 is reserved for this gate so CI jobs can handle it distinctly without masking tool errors. Pass `--gate newly-reachable --changed-since main` to fail when a change makes an existing candidate reachable from an entry point. See [Changed code and baselines](/concepts/changed-code) for how fallow determines changed lines.
 
-To fail on each candidate in some paths, set the rule to `error` in your config file. For example, the rule `security-sink` can be `error` for `src/api/**` with an `overrides` entry. See [Rules](/configuration/rules).
+To fail on every candidate in specific directories, set the rule to `error` in your config file. For instance, you can set `security-sink` to `error` for `src/api/**` with an `overrides` entry (see [Rules](/configuration/rules)).
 
 ## What fallow cannot see
 
-- A candidate is not a vulnerability. The `high` priority means "check this first".
-- Fallow cannot follow a call through dynamic dispatch or a computed member. The JSON output counts these places as `unresolved_callee_sites`. Run `fallow security blind-spots` to list them.
-- The client-server leak check needs `"use client"` files, or the React Router plugin. Without them, it checks nothing and says so.
-- The catalogue does not find a weakness in logic, for example a missing permission check.
+- A candidate isn't a confirmed vulnerability. `high` priority only means you should inspect it first.
+- Fallow can't trace calls through dynamic dispatch or computed member access. JSON output counts those sites under `unresolved_callee_sites`, and `fallow security blind-spots` lists them.
+- Client-server leak checks need `"use client"` files or the React Router plugin. Without them, fallow checks nothing and reports a blind spot.
+- The sink catalog doesn't catch logic flaws, such as a missing permission check.
 
 ## Reference
 
-- [`fallow security`](/cli/security): each option, the JSON output and the exit codes.
-- [Verify security candidates with an agent](/cli/security-agent-verification): the verifier input and the verdict format.
-- [`security` config](/reference/config-other#security): the categories to run.
+- [`fallow security`](/cli/security): options, JSON output, and exit codes.
+- [Verify security candidates with an agent](/cli/security-agent-verification): verifier input and verdict format.
+- [`security` config](/reference/config-other#security): categories to run.

@@ -1,20 +1,20 @@
 ---
 title: "Check each pull request"
-description: "Add one GitHub workflow that runs fallow audit on each pull request, and read the comment and the verdict."
+description: "Add a GitHub Actions workflow that runs fallow audit on every pull request and posts the verdict as a comment."
 keywords: ["CI", "GitHub Actions", "pull request", "fallow audit", "verdict", "PR comment", "changed code"]
 icon: "shield-check"
 ---
 
-Your project has findings today, and each new pull request can add more. Here, you add one workflow file, and from then on fallow checks the code that each pull request changes. It posts a comment on the pull request, and it fails the check when the change adds a problem. Old findings do not fail the check, so you can add the workflow to a project with hundreds of findings.
+Even after a thorough cleanup, every new pull request can introduce an unused export or another instance of an existing block. Add one workflow file and fallow will check only the code each pull request changes, post a comment with the findings, and fail the check if the PR introduces a new error. Pre-existing findings stay out of the way, so you can turn this on even in a codebase with hundreds of legacy findings.
 
 ## Before you start
 
-- Your repository is on GitHub, and GitHub Actions is turned on.
-- You did the [first run](/quickstart) and know how to read a report.
+- Your repository is hosted on GitHub with GitHub Actions enabled.
+- You finished the [first run](/quickstart) and know how to read a fallow report.
 
 ## Add the workflow
 
-Create this file in your repository and commit it:
+Commit this workflow file to your repository:
 
 ```yaml
 # .github/workflows/fallow.yml
@@ -41,20 +41,20 @@ jobs:
           comment: true
 ```
 
-What each part does:
+Here is what each piece does:
 
-- `command: audit` runs a [changed-code check](/concepts/changed-code): the analyses on the files that the pull request changes, with one verdict.
-- `fetch-depth: 0` gives the job the full git history, so fallow can compare the branch with its base.
-- `npm ci` installs your dependencies. Fallow reads the packages in `node_modules`. Use the install command of your package manager.
-- `comment: true` posts the result as a comment and as a check named Fallow. The comment needs `pull-requests: write`, and the check needs `checks: write`.
+- `command: audit` runs a [changed-code check](/concepts/changed-code) across the files touched by the pull request and returns a single verdict.
+- `fetch-depth: 0` fetches full git history so fallow can find the merge base and compare against it.
+- `npm ci` installs your packages, because fallow inspects `node_modules` during analysis (swap in your package manager's install command if you use pnpm, yarn, or bun).
+- `comment: true` posts the findings as a PR comment (requiring `pull-requests: write`) and creates a native Check Run named Fallow (requiring `checks: write`).
 
-The action installs the fallow version that your `package.json` names. When `package.json` does not name fallow, the action installs the latest release.
+The action automatically installs the fallow version declared in your `package.json`, falling back to the latest release if fallow isn't listed there.
 
-In a monorepo, keep the workflow at the repository root: one job checks all workspaces, and fallow follows the imports between them. The action saves the `.fallow` folder in the GitHub Actions cache, so a later run parses only the files that changed. By default, the audit also analyzes the base of the pull request to find the old findings, and that step takes extra time. [GitHub Actions](/integrations/ci-github#monorepo) shows a job for each workspace, and the other inputs.
+In a monorepo, keep one workflow at the repository root so fallow can trace imports across workspaces. The action caches the `.fallow` directory in GitHub Actions so later runs skip reparsing unchanged files. By default, `audit` also analyzes the PR's base commit to tell new findings from old ones, which adds a bit of extra runtime. See [GitHub Actions](/integrations/ci-github#monorepo) for per-workspace jobs and additional inputs.
 
 ## Open a pull request
 
-Open a pull request that changes code. In a fork of the [demo project](https://github.com/fallow-rs/fallow-demo), the branch `cart-report` holds such a change. It adds `src/services/cart-report.ts`, with the new unused export `cartTotalCents` and a copy of a block that two other files already have. Fallow posts this comment:
+Open a pull request with a code change. In a fork of the [demo project](https://github.com/fallow-rs/fallow-demo), the `cart-report` branch adds `src/services/cart-report.ts` containing an unused export (`cartTotalCents`) and a block that already appears in two other files. Fallow posts this comment:
 
 ```markdown
 ### Quality gate failed
@@ -82,36 +82,36 @@ Fallow audit report, 2 findings: 1 error, 1 warning.
 </details>
 ```
 
-On GitHub, each `<details>` block is a collapsed table, and each rule links to a page that explains it. The comment shows only the findings on the lines that the pull request adds. The heading and the Fallow check follow the verdict of the audit:
+On GitHub, each `<details>` block renders as a collapsible table where every rule links to its documentation. The comment includes only findings introduced by the pull request, and the Check Run status follows the audit verdict:
 
 | Verdict | Meaning | Check |
 |:--|:--|:--|
-| `pass` | The change adds no finding. | Passes. |
-| `warn` | The change adds only findings at the `warn` level, for example a clone group. | Passes. |
-| `fail` | The change adds a finding at the `error` level, for example an unused export. | Fails. |
+| `pass` | The pull request introduces no findings. | Passes. |
+| `warn` | The pull request introduces only `warn`-severity findings, such as a clone group. | Passes. |
+| `fail` | The pull request introduces at least one `error`-severity finding, such as an unused export. | Fails. |
 
-This pull request gets `fail` because of `cartTotalCents`, and `fallow audit` exits with code 1, so the job fails. Remove the export and push again: fallow updates the same comment, and the verdict becomes `warn`. When a pull request has no findings, fallow posts no new comment.
+Because of `cartTotalCents`, this pull request gets a `fail` verdict and exits with code 1, failing the CI job. Remove the unused export and push again: fallow updates the existing comment in place and the verdict moves to `warn`. Pull requests with no findings get no new comment.
 
 ## Why old findings do not count
 
-The verdict counts only the findings that the pull request adds. The demo project still has `cancelOrder` and `left-pad` from the first run, but this pull request does not add them, so they do not change the verdict. An old finding in a file that the pull request changes does not fail the check either. [Changed code](/concepts/changed-code) explains how fallow tells new findings from old ones. To clean the old findings step by step, follow [Adopt fallow in an existing project](/guides/adopt).
+The audit verdict counts only what the pull request introduces. Even though the demo project still contains `cancelOrder` and `left-pad` from the first run, this branch didn't add them, so they don't affect the verdict. Pre-existing findings inside a file you edited don't fail the check either. [Changed code](/concepts/changed-code) explains how fallow separates new findings from inherited ones, and [Adopt fallow in an existing project](/guides/adopt) shows how to pay down the backlog over time.
 
 ## Other CI systems
 
-On another CI system, run the audit as a command in the job. Give the branch to compare with:
+On any other CI platform, run `fallow audit` directly and point `--base` at your target branch:
 
 ```bash
 npx fallow audit --base origin/main --quiet
 ```
 
-The job fails on exit code 1. [CI integration](/integrations/ci) shows the setup for other systems. For GitLab, fallow has a CI template that posts merge request comments: see [GitLab CI](/integrations/ci-gitlab).
+The command exits with code 1 on a `fail` verdict. See [CI integration](/integrations/ci) for generic CI setups, or [GitLab CI](/integrations/ci-gitlab) for the template that posts merge request comments.
 
 ## What you learned
 
-- `command: audit` checks only the code that a pull request changes.
-- The verdict is `pass`, `warn` or `fail`. Only `fail` fails the check.
-- Old findings stay in the report of a full run, but they do not block a pull request.
+- `command: audit` scopes checks to the files a pull request changes.
+- Verdicts are `pass`, `warn`, or `fail`; only `fail` blocks the check.
+- Existing findings stay visible in full runs without breaking unrelated pull requests.
 
 ## Next
 
-The same check can run before the code reaches a pull request, in the loop of your coding agent: [Use fallow with a coding agent](/start/first-agent).
+Catch the same findings before code ever reaches a pull request, right inside your coding agent's loop: [Use fallow with a coding agent](/start/first-agent).

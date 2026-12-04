@@ -1,27 +1,27 @@
 ---
 title: "Known limits of fallow"
 sidebarTitle: "Known limits"
-description: "Find the facts that fallow cannot know from your source code, the findings that they cause, and the fix for each."
+description: "See what static analysis can't know from source code alone, which findings those blind spots cause, and how to fix each one."
 keywords: ["limitations", "false positives", "dynamic import", "dependency injection", "reflection", "public API", "generated code", "conditional exports", "syntactic analysis"]
 icon: "triangle-exclamation"
 ---
 
-Fallow reported code that your app uses, or it kept code that no build needs, and your entry points and plugins look correct. The cause is then often a pattern of your project that the source text does not show. Find the section that matches what you see. Each section names the fact that fallow cannot know and gives the fix.
+If your entry points and plugins look right, yet fallow still flags code your app runs (or keeps code no build ever needs), you've hit a pattern that source text alone can't reveal. Jump to the section matching what you see for the reason and the fix.
 
-Fallow reads your source code and does not run it. It knows each use that is in the source text. A use that exists only when the code runs, or only outside the repository, is not visible. [Entry points and reachability](/concepts/entry-points) explains the walk that these limits affect.
+Fallow reads your source files statically without executing them. Any usage written in the source text is tracked; anything decided only at runtime or outside this repository isn't visible. See [Entry points and reachability](/concepts/entry-points) for how the import walk works.
 
 ## Code loaded by a computed path
 
-**What you see.** Fallow reports files as unused, and your code loads them with an import path that it builds at run time:
+**What you see.** Fallow reports files as unused even though your code loads them through a path constructed at runtime:
 
 ```ts
 const path = "./plugins/" + name;
 const plugin = await import(path);
 ```
 
-**Why.** Fallow follows a template literal or a string concatenation inside `import()`. It cannot follow a path that a variable holds, because the value of `path` exists only when the code runs. [What fallow cannot follow](/concepts/entry-points#what-fallow-cannot-follow) shows each case.
+**Why.** Fallow resolves template literals and string concatenation written directly inside `import()`, but it can't follow a path stored in a variable whose value only exists at runtime. [What fallow cannot follow](/concepts/entry-points#what-fallow-cannot-follow) covers every case.
 
-**What to do.** Name the files in [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded):
+**What to do.** List the dynamically loaded files in [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded):
 
 ```jsonc
 // .fallowrc.jsonc
@@ -32,15 +32,13 @@ const plugin = await import(path);
 
 ## Reflection and dependency injection
 
-A computed path hides a file. Reflection hides a smaller thing: one member of a class.
+**What you see.** Fallow reports a class member as unused even though a framework or library invokes it.
 
-**What you see.** Fallow reports a member that a framework or a library calls as an unused class member.
+**Why.** Frameworks often call class members by name through reflection. Fallow automatically skips decorated members (so `@Injectable()` services, `@OnEvent()` handlers, and ORM columns aren't flagged), and classes registered by a module stay reachable through that module's imports. Calls by name without a decorator leave no static trace.
 
-**Why.** A framework can call a class member by its name. Fallow skips each class member that has a decorator, because a framework reads decorated members by reflection. An `@Injectable()` service, an `@OnEvent()` handler and an ORM column are therefore never reported. A class that a module registers is reachable through the import of that module. A call by name without a decorator is not visible.
+**What to do.** Keep `unused-class-members` enabled and declare the invisible calls:
 
-**What to do.** Keep the `unused-class-members` rule on, and tell fallow about the names that it cannot see:
-
-- A library calls methods without a decorator, for example `up()` and `down()` of a migration. Add the names to [`usedClassMembers`](/reference/config-dead-code#usedclassmembers), scoped to the base type:
+- If a library invokes undecorated methods (such as `up()` and `down()` on a migration), add them to [`usedClassMembers`](/reference/config-dead-code#usedclassmembers) scoped to the base type:
 
   ```jsonc
   // .fallowrc.jsonc
@@ -51,84 +49,78 @@ A computed path hides a file. Reflection hides a smaller thing: one member of a 
   }
   ```
 
-- A decorator does not mean that a framework calls the member, for example a `@log` or `@step` decorator. Add it to [`ignoreDecorators`](/reference/config-dead-code#ignoredecorators). Fallow then checks the members that have only these decorators.
-- A container loads a class file by a string token or a file path, and no file imports it. Add the file to [`entry`](/reference/config-files#entry).
+- If a decorator doesn't mean a framework calls the member (such as `@log` or `@step`), add it to [`ignoreDecorators`](/reference/config-dead-code#ignoredecorators) so fallow checks members carrying only those decorators.
+- If a container loads a class file by a string token or file path with no static import, add the file to [`entry`](/reference/config-files#entry).
 
-When you turn the rule off for the whole project, fallow hides each unused member, also the real ones.
+Turning `unused-class-members` off globally hides every genuinely unused member too.
 
 ## Code used only outside the repository
 
-The two sections above are about code that runs inside your project. Some code has its users in other repositories.
+**What you see.** Another repository, a published package, or a deploy tool uses your code, and fallow flags it.
 
-**What you see.** Other repositories, a published package or a deploy tool use your code, and fallow reports it.
+**Why.** Fallow only inspects the current repository. Exports of an [entry point](/concepts/entry-points) (including `main`, `module`, `exports`, and `bin` in `package.json`, plus anything re-exported from them via named or `export *` re-exports) are treated as used automatically, so a package's public API needs no extra config. Uses outside those entry points aren't visible.
 
-**Why.** Fallow sees only the code of this repository. It does not report the exports of an [entry point](/concepts/entry-points). The fields of `package.json` such as `main`, `module`, `exports` and `bin` give entry points. An export that the entry file exports again from another file, also with `export *`, is used too. So the public API of a package needs no config. Other uses outside the repository are not visible.
-
-**What to do.** Pick the row of your case:
+**What to do.** Pick the row that matches your case:
 
 | Case | Fix |
 |:--|:--|
-| A workspace package that you publish, in a project with `includeEntryExports` | Add the package to [`publicPackages`](/reference/config-files#publicpackages). [Set up fallow in a monorepo](/guides/monorepo) shows it. |
-| One export that outside code imports from a file that is not an entry point | Put `/** @public */` above the export. |
-| A file that a program outside the repository runs | Add it to [`entry`](/reference/config-files#entry). |
-| A package that the runtime supplies, with no import | Add it to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies). |
+| A workspace package you publish in a repo with `includeEntryExports` enabled | Add the package to [`publicPackages`](/reference/config-files#publicpackages). See [Set up fallow in a monorepo](/guides/monorepo). |
+| A single export imported from outside the repo via a non-entry file | Put `/** @public */` above the export. |
+| A file executed by a tool outside the repository | Add it to [`entry`](/reference/config-files#entry). |
+| A package supplied by the runtime with no import | Add it to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies). |
 
-Do not use `ignoreExports` with `"exports": ["*"]` for a public API. It hides each unused export of the file, also an export that no consumer can reach.
+Avoid setting `ignoreExports` to `"exports": ["*"]` for a public API. That hides every unused export in the file, including ones no caller can reach.
 
 ## Conditional exports and build-time transforms
 
-**What you see.** Fallow keeps code that one build never uses, or reports code that a build step uses.
+**What you see.** Fallow keeps code that a specific build never uses, or flags code that only a build step wires up.
 
-**Why.** Your build decides some facts when it runs, and fallow reads only the files:
+**Why.** Some wiring only happens at build time, while fallow reads source files as written:
 
-- Each target of the `exports` conditions of your `package.json` is an entry point. Fallow does not choose one condition, so code that only one target uses stays used.
-- A [plugin](/concepts/plugins) reads a config file of a tool as static code. It does not run the file. A value that the config computes, for example a condition on `process.env` or a list that a function builds, does not reach fallow.
-- A build step that creates or replaces a module, for example a macro or a file replacement in the bundler, works on code that fallow does not see.
+- Every target under `package.json` `exports` conditions counts as an entry point. Fallow doesn't choose one condition, so code used by any single target stays marked as used.
+- [Plugins](/concepts/plugins) parse tool config files statically without running them. Computed values (such as `process.env` branches or arrays built by functions) aren't evaluated.
+- Build steps that generate or swap modules (such as macros or bundler file replacements) operate outside what fallow reads.
 
-**What to do.** Add the files that the computed config names to [`entry`](/reference/config-files#entry). For code that only one condition uses, review the target by hand.
+**What to do.** Add files computed by dynamic configs to [`entry`](/reference/config-files#entry). For code used by only one export condition, review that target by hand.
 
 ## Generated code
 
-**What you see.** A code generator writes files with exports that nothing uses, or with large copied blocks.
+**What you see.** A code generator writes files full of unused exports or large repeated blocks.
 
-**Why.** Fallow cannot tell a generated file from a file that a person wrote, so it analyzes both in the same way.
+**Why.** Fallow can't tell generated files from hand-written ones, so it analyzes both the same way.
 
-**What to do.** Add the generated directory to [`ignorePatterns`](/reference/config-files#ignorepatterns). Fallow then does not read the files at all. When the code must stay in the dead code analysis and only the noise of one analysis is the problem, use [`duplicates.ignore`](/reference/config-duplication#duplicates-ignore) or [`health.ignore`](/reference/config-health#health-ignore).
+**What to do.** Exclude the generated directory with [`ignorePatterns`](/reference/config-files#ignorepatterns) so fallow skips those files completely. If dead-code analysis still needs to follow imports through them and only one analysis is noisy, use [`duplicates.ignore`](/reference/config-duplication#duplicates-ignore) or [`health.ignore`](/reference/config-health#health-ignore) instead.
 
 ## Files that fallow does not read
 
-The fix for generated code tells fallow to skip a directory. Fallow also skips some files without any config.
+**What you see.** A file referenced only from a hidden directory or a Markdown page gets reported as unused.
 
-**What you see.** A file that only a hidden directory or a Markdown page uses is reported as unused.
+**Why.** Fallow skips dot-prefixed directories by default (except conventional ones like `.storybook` and `.github`, plus directories owned by active plugins) and doesn't parse `.md` files. See [File types](/guides/file-types) for every format fallow reads.
 
-**Why.** Fallow skips directories whose name starts with a dot, except a few conventional names such as `.storybook` and `.github`, and the directories that an active plugin owns. It does not read `.md` files. A use in these files is not visible. [File types](/guides/file-types) lists what it reads.
-
-**What to do.** Add the hidden directory to discovery with a `!` exception, for example `"ignorePatterns": ["!.claude/**"]`. For a module that only a Markdown page imports, add it to `entry`.
+**What to do.** Opt a hidden directory back in with a `!` negation, such as `"ignorePatterns": ["!.claude/**"]`. For a module imported only from Markdown, add it to `entry`.
 
 ## Questions that need the types
 
-The sections above are about uses that fallow does not see. The last three sections are about questions that the source text alone cannot answer.
+**What you see.** Deciding whether a symbol is safe to delete depends on TypeScript types: resolving the exact declaration behind alias and re-export chains, catching a private type exposed in a public signature, or keeping an exported interface that another module's `.d.ts` file needs to name. Even when no file imports that interface directly, a call like `z.object({ entry: entrySchema })` can pull it into an inferred export type; dropping `export` then makes `tsc --declaration` fail with TS4029.
 
-**What you see.** The answer depends on TypeScript types. Examples are the exact declaration behind a chain of aliases and re-exports, a private type that a public signature exposes, or an exported interface that the `.d.ts` file of another module must name. No file imports such an interface, but a library call, for example `z.object({ entry: entrySchema })`, puts it in the inferred type of an export. Without its export, `tsc --declaration` fails with TS4029.
+**Why.** Default analysis is syntactic and doesn't run the TypeScript type checker, so it can't answer type-level questions.
 
-**Why.** The default analysis reads the syntax. It does not run the TypeScript type checker, so it cannot answer a question that depends on types.
-
-**What to do.** Run the [type-aware analysis](/analysis/type-aware) for these questions. It confirms with the type checker that a symbol is unused before you delete it.
+**What to do.** Run [type-aware analysis](/analysis/type-aware) to verify with the type checker that a symbol is unused before deleting it.
 
 ## Effect schemas that the syntax does not prove
 
-**What you see.** With [`effect.schemaExportsAsTypes`](/reference/config-dead-code#effect-schemaexportsastypes) on, fallow reports an unused Effect schema export as an `unused-export` finding, not as an `unused-type` finding.
+**What you see.** With [`effect.schemaExportsAsTypes`](/reference/config-dead-code#effect-schemaexportsastypes) enabled, fallow reports an unused Effect schema export as `unused-export` instead of `unused-type`.
 
-**Why.** Fallow decides from the syntax of the export that its value is a schema. [The list of known forms](/rules/unused-type#effect-schemas) covers direct schemas, helper calls, conditional expressions and members of local literals. Fallow does not decide these forms, because only the types can show that each value is a schema:
+**Why.** Fallow recognizes Effect schemas from syntax alone. [The list of known forms](/rules/unused-type#effect-schemas) covers direct schemas, helper calls, conditional expressions, and members of local literals. It skips these forms because only type checking can confirm they evaluate to schemas:
 
-- a function that returns one of its parameters, from another module (`identity(Schema.String)` with an imported `identity`);
-- a member of a literal from another module (`schemas[0]` with an imported `schemas`);
-- a method of a class, a getter, and a member of a `let` or `var` literal;
-- a member of a literal that the module exports, changes, passes on, or reads with a key that the literal does not have, and a member read with a key that is not a literal (`schemas[index]`);
-- a logical expression (`a ?? Schema.String`), an optional member read (`schemas?.User`), and an array method (`schemas.at(0)`);
-- a conditional expression or a function with a branch that is not a schema, also when that branch never runs.
+- a function returning one of its parameters imported from another module (`identity(Schema.String)` with an imported `identity`);
+- a member of a literal imported from another module (`schemas[0]` with an imported `schemas`);
+- a class method, a getter, or a member of a `let` or `var` literal;
+- a member of a literal that the module exports, mutates, passes along, or indexes with a missing key or a non-literal key (`schemas[index]`);
+- a logical expression (`a ?? Schema.String`), an optional member read (`schemas?.User`), or an array method (`schemas.at(0)`);
+- a conditional expression or function with a non-schema branch, even if that branch never runs.
 
-**What to do.** Rewrite the export to a known form, or add a suppression comment above it:
+**What to do.** Rewrite the export into a recognized form, or suppress it inline:
 
 ```ts
 // fallow-ignore-next-line unused-export
@@ -137,14 +129,14 @@ export const User = identity(Schema.String);
 
 ## Facts that only the running app knows
 
-**What you see.** Fallow reports code as used, but no user ever runs it. Or a function looks safe to change, but it runs on each request.
+**What you see.** Code looks reachable statically yet never runs in production, or a function looks quiet statically yet runs on every request.
 
-**Why.** Static analysis knows which code can run. It does not know which code runs.
+**Why.** Static analysis tracks possible call paths, while production telemetry reveals which paths actually execute.
 
-**What to do.** Merge [runtime coverage](/analysis/runtime-coverage) into the health report. [Evidence levels](/concepts/evidence) explains which questions each kind of evidence answers.
+**What to do.** Merge [runtime coverage](/analysis/runtime-coverage) into your health report. See [Evidence levels](/concepts/evidence) to compare what each kind of evidence answers.
 
 ## Next
 
-- Next: [Fix a false positive](/guides/false-positives). Use it to walk one finding from the symptom to the fix.
-- [Suppress a finding](/guides/suppress): accept one finding when no config fits.
-- [Find why fallow reports a finding](/guides/trace-a-finding): see where fallow looked.
+- Next: [Fix a false positive](/guides/false-positives). Walk a single finding from symptom to fix.
+- [Suppress a finding](/guides/suppress): accept one finding when no config rule fits.
+- [Find why fallow reports a finding](/guides/trace-a-finding): check where fallow looked.

@@ -1,21 +1,21 @@
 ---
 title: "Feature flags"
-description: "Find the feature flags in your code with fallow flags, and decide which flags to retire."
+description: "Find feature flags across your codebase with fallow flags and decide which stale flags to retire."
 keywords: ["fallow flags", "feature flags", "flag retirement", "stale flags", "LaunchDarkly", "Statsig", "Unleash", "GrowthBook", "PostHog", "Vercel Flags"]
 icon: "flag"
 ---
 
-A feature flag lets you ship code that stays off until you turn it on. The rollout ended two years ago, but the flag read and the old branch are still in the code. Each reader of that file must still follow both branches, and each test must still cover both. `fallow flags` finds each flag in your code, and its retirement report shows which flags you can remove.
+Feature flags let you ship code behind a switch and turn it on later. Trouble starts after the rollout ends: two years on, the flag check and the old code path are often still in the file, so every developer has to read both branches and tests have to cover both. `fallow flags` locates every flag in your codebase, and its retirement report shows which ones are ready to remove.
 
 ```bash
 npx fallow flags
 ```
 
-The analysis is opt-in: it runs only with this command, and bare `fallow` does not report flags. It runs no code and calls no flag provider. The retirement report gives each flag an age from `git blame`, so it needs the git history, and the exact mode `--flag-age pickaxe` is slower.
+Flag analysis is opt-in: it runs only through `fallow flags`, so a bare `fallow` run doesn't report flags. Fallow never executes your code or calls a flag provider. Because the retirement report estimates each flag's age from `git blame`, it needs git history, and the exact `--flag-age pickaxe` mode is slower.
 
 ## What fallow finds
 
-This example adds three files to the demo project: `src/services/checkout.ts` reads a GrowthBook flag, `src/services/search.ts` reads an environment variable, and `src/reports/holiday.ts` has a constant that switches off a banner. The first two files are 246 days old in the git history, and the third is new.
+To demonstrate, we'll add three files to the demo project: `src/services/checkout.ts` reads a GrowthBook flag, `src/services/search.ts` reads an environment variable, and `src/reports/holiday.ts` defines a constant that switches off a banner. The first two files are 246 days old in git history, and the third is new.
 
 ```ts
 // src/reports/holiday.ts
@@ -52,63 +52,63 @@ npx fallow flags --retirement
 
 | Part | Meaning |
 |:--|:--|
-| `:6 new-checkout (SDK: GrowthBook)` | One place that reads a flag: the line, the flag name, and the kind with its provider. Each read is a finding of the issue type [`feature-flag`](/rules/feature-flag). |
-| `Retirement candidates` | One row for each flag, with all its read sites together ([`flag-retirement-candidate`](/rules/flag-retirement-candidate)). |
-| `246 days` | The age of the flag, from the git history. |
-| `1 read site` | The number of places that read the flag. |
-| `single-read-site, literal-constant` | The reasons that the flag can be a candidate to retire. |
+| `:6 new-checkout (SDK: GrowthBook)` | One flag read site: line number, flag name, and kind with provider. Each read is reported under the [`feature-flag`](/rules/feature-flag) issue type. |
+| `Retirement candidates` | One row per flag, combining all its read sites ([`flag-retirement-candidate`](/rules/flag-retirement-candidate)). |
+| `246 days` | Age of the flag, estimated from git history. |
+| `1 read site` | Number of places in the project that read the flag. |
+| `single-read-site, literal-constant` | Reasons the flag may be a candidate to retire. |
 
-The first section lists 2 flags and the retirement report lists 3, because a constant is not a flag read: it shows only in the retirement report. A plain `fallow flags` run shows only the first section.
+The first section lists 2 flags while the retirement report lists 3, because a literal constant isn't a runtime flag read and shows up only in the retirement report. Running `fallow flags` without `--retirement` prints only the first section.
 
 ## How fallow decides
 
-For fallow, a **feature flag** is a value that the code reads to turn a block of code on or off. The demo has one flag of each kind that fallow finds:
+To fallow, a **feature flag** is any value your code reads to toggle a block of code on or off. The example above covers three of the four kinds fallow detects:
 
 | Kind | Example | Default |
 |:--|:--|:--|
 | Environment variable | `process.env.FEATURE_FAST_SEARCH`, `import.meta.env.VITE_ENABLE_CHAT` | On |
 | SDK call | `gb.isOn("new-checkout")`, `useFlag("beta")`, `checkGate("beta")` | On |
-| Constant: a `const` with a flag prefix and a literal value, that a guard tests | `const FEATURE_HOLIDAY_BANNER = false` | On, in the retirement report only |
-| Config object: a property of an object whose name holds `feature`, `flag` or `toggle` | `features.newCheckout` | Off. Turn it on with `flags.configObjectHeuristics`. |
+| Constant (a `const` with a flag prefix and literal value tested in a guard) | `const FEATURE_HOLIDAY_BANNER = false` | On, in the retirement report only |
+| Config object (a property on an object whose name contains `feature`, `flag`, or `toggle`) | `features.newCheckout` | Off; enable with `flags.configObjectHeuristics` |
 
-An environment variable or a constant counts when its name starts with a flag prefix: `FEATURE_`, `ENABLE_`, `FF_`, `FLAG_` or `TOGGLE_`. Fallow also knows framework forms of the first two, such as `VITE_ENABLE_` and `NEXT_PUBLIC_FEATURE_`. Fallow knows the SDKs of LaunchDarkly, Statsig, Unleash, GrowthBook, Split, PostHog, Vercel Flags, ConfigCat, Flagsmith, Optimizely and Eppo. Add your own prefixes and SDK functions with `flags.envPrefixes` and `flags.sdkPatterns`. They add to the built-in sets.
+Environment variables and constants match when their name starts with a flag prefix: `FEATURE_`, `ENABLE_`, `FF_`, `FLAG_`, or `TOGGLE_`. Fallow also recognizes framework-prefixed forms of the first two, such as `VITE_ENABLE_` and `NEXT_PUBLIC_FEATURE_`. Built-in SDK detection covers LaunchDarkly, Statsig, Unleash, GrowthBook, Split, PostHog, Vercel Flags, ConfigCat, Flagsmith, Optimizely, and Eppo. To extend these built-in lists, add your own prefixes in `flags.envPrefixes` and custom SDK functions in `flags.sdkPatterns`.
 
-Each flag has a confidence. A call to a generic name, such as `isEnabled()` or `getValue()`, gets `medium` when the file imports no flag SDK, because other code uses the same names. A config object gets `low`. Other flags get `high`.
+Each flag gets a confidence rating. Generic names like `isEnabled()` or `getValue()` get `medium` confidence if the file doesn't import a known flag SDK, since unrelated code often uses those same names. Config objects get `low` confidence, and all other flags get `high`.
 
-A flag read that controls a block of code is a **guard**, for example the test of an `if`. Fallow uses the guarded lines to find [unused exports](/rules/unused-export) inside them. [Detection](/cli/flags#detection) lists the guard shapes, the flag modules and the key registries that fallow reads.
+A flag read that controls a block of code (such as the condition of an `if`) is a **guard**. Fallow inspects guarded blocks to detect [unused exports](/rules/unused-export) inside them. [Detection](/cli/flags#detection) lists every guard shape, flag module, and key registry fallow recognizes.
 
 ### Retirement reasons
 
-Each reason in the report is a fact that fallow found in the code:
+Every reason in the report reflects a static fact fallow found in the code:
 
 | Reason | Meaning |
 |:--|:--|
-| `single-read-site` | One place in the project reads the flag. |
-| `test-only` | Only test, story or mock files read the flag. |
-| `literal-constant` | The flag is a `const` with a literal value, so its guard always takes one branch. |
-| `identical-branches` | Both branches of the guard hold the same code. |
-| `empty-branch` | No branch of the guard holds code. |
-| `guards-dead-code` | The guarded block holds unused exports. |
-| `defined-never-read` | A flag definition that no code reads. |
+| `single-read-site` | Only one place in the project reads the flag. |
+| `test-only` | Only test, story, or mock files read the flag. |
+| `literal-constant` | The flag is a `const` with a literal value, so its guard always takes the same branch. |
+| `identical-branches` | Both branches of the guard contain the same code. |
+| `empty-branch` | Neither branch of the guard contains code. |
+| `guards-dead-code` | The guarded block contains unused exports. |
+| `defined-never-read` | The flag is defined, and no code reads it. |
 
-These reasons come from the code only. The code cannot tell if a flag is on in production. Export the state from your flag provider and pass it with `--flag-state`: fallow then adds reasons such as `fully-rolled-out` and `archived-in-vendor`. Fallow reads that file offline and calls no vendor. See [Vendor flag state](/cli/flags#vendor-flag-state).
+Because source code alone can't tell whether a flag is turned on in production, you can export state from your flag provider and pass it with `--flag-state`. Fallow reads that file offline (it never contacts a vendor) and adds reasons such as `fully-rolled-out` and `archived-in-vendor`. See [Vendor flag state](/cli/flags#vendor-flag-state).
 
 ## Act on a finding
 
-Start with the oldest flags that have a reason. In the demo, those are `FEATURE_FAST_SEARCH` and `new-checkout`. Then, for each flag:
+Start with the oldest flags that have retirement reasons. In the example, those are `FEATURE_FAST_SEARCH` and `new-checkout`. For each flag:
 
-1. Check the state of the flag in your provider, or pass `--flag-state`.
-2. Keep the branch that production uses. Remove the other branch and the flag read.
-3. Remove the flag in your provider.
-4. Run `fallow dead-code`. The removed branch often leaves unused exports and files.
+1. Check the flag's status in your provider, or pass `--flag-state`.
+2. Keep the branch production uses, and remove the old branch along with the flag check.
+3. Remove the flag from your provider.
+4. Run `fallow dead-code`, since deleting the old branch often leaves unused exports and files behind.
 
-Fallow does not remove flags. Each action in the JSON output has `auto_fixable: false`.
+Fallow doesn't remove flags automatically; every action in the JSON output has `auto_fixable: false`.
 
-A short-lived flag with one read site is normal during a rollout, so `FEATURE_HOLIDAY_BANNER`, at 0 days, can stay. The reasons are a list to review, not a list to delete.
+A brand-new flag with a single read site is normal during a rollout, so `FEATURE_HOLIDAY_BANNER` at 0 days can stay. Treat the retirement list as a review queue and decide case by case what to delete.
 
 ## Fail a run
 
-By default, `fallow flags` exits with code 0. The option `--max-flag-age` fails a run on old flags:
+By default, `fallow flags` exits with code 0. Pass `--max-flag-age` to fail when any flag is older than your limit:
 
 ```bash
 # fail when a flag is older than 180 days
@@ -119,24 +119,24 @@ npx fallow flags --retirement --max-flag-age 180
 Flag age check failed: 2 flags are older than 180 days: FEATURE_FAST_SEARCH (246 days), new-checkout (246 days)
 ```
 
-The run exits with code 1. To fail a pull request that adds a flag, save a regression baseline of the flag counts on `main`, and compare with it:
+That run exits with code 1. To fail pull requests that introduce new flags, save a regression baseline of flag counts on `main` and compare against it:
 
 ```bash
 npx fallow flags --retirement --flag-age off --save-regression-baseline .fallow/flags-baseline.json
 npx fallow flags --retirement --flag-age off --fail-on-regression --regression-baseline .fallow/flags-baseline.json
 ```
 
-[Changed code and baselines](/concepts/changed-code) explains the other ways to judge only a change.
+[Changed code and baselines](/concepts/changed-code) covers the other ways to gate only on new changes.
 
 ## What fallow cannot see
 
-- The age comes from `git blame`. A rewrite of a line resets its date, so the age is a lower bound. `--flag-age pickaxe` finds the first commit, and is slower.
-- A shallow clone has no history, so the age is unknown and the age gate skips. Fetch the full history in CI, for example with `fetch-depth: 0`. See [Flag age](/cli/flags#flag-age).
-- A flag name that fallow cannot read from the code, for example a name built at run time, is not in the report.
-- An SDK that fallow does not know needs an entry in `flags.sdkPatterns`.
+- Exact creation dates under default `git blame`. Rewriting a line resets its blame date, making the reported age a lower bound; pass `--flag-age pickaxe` to locate the first commit instead (at the cost of a slower run).
+- Flag ages in a shallow clone. Without full git history, ages are unknown and the age gate skips. Fetch full history in CI, for example with `fetch-depth: 0` (see [Flag age](/cli/flags#flag-age)).
+- Dynamic flag names built at runtime, which fallow can't read statically.
+- Custom or unsupported SDKs unless you configure them in `flags.sdkPatterns`.
 
 ## Reference
 
-- [`fallow flags`](/cli/flags): each option, the retirement report and the JSON output.
-- [Retirement report](/cli/flags#retirement-report): the reasons, the flag age and the output formats.
-- [`flags` config](/reference/config-other#flags): the SDK patterns, the prefixes and their defaults.
+- [`fallow flags`](/cli/flags): options, retirement report, and JSON output.
+- [Retirement report](/cli/flags#retirement-report): retirement reasons, flag age, and output formats.
+- [`flags` config](/reference/config-other#flags): SDK patterns, prefixes, and defaults.

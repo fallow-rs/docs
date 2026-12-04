@@ -1,15 +1,15 @@
 ---
 title: "Type-aware analysis"
-description: "Add the TypeScript type checker to fallow, so that it confirms a TypeScript finding before you delete code."
+description: "Add the TypeScript type checker to fallow so it confirms TypeScript findings before you delete code."
 keywords: ["type-aware", "TypeScript", "type checker", "fallow-type-aware", "unused class members", "symbol impact", "private type leaks", "type coupling"]
 icon: "code"
 ---
 
-Fallow can report a method as unused when a package calls it through an interface. If you delete that method, the package has nothing to call, and your build or your app fails. Fallow reads your code as syntax and does not run the TypeScript compiler, so it does not see the interface in the package. The **type-aware analysis** is an opt-in analysis that uses the TypeScript type checker to confirm what syntax alone cannot decide. Turn it on with `--type-aware`. It needs one more package and adds time to each run.
+Fallow can flag a method as unused when an external package calls it through an interface. Deleting that method breaks your build or your app. Because fallow parses syntax without running the TypeScript compiler, it can't inspect interfaces declared inside installed packages. **Type-aware analysis** is an opt-in analysis that uses the TypeScript type checker to confirm what syntax alone cannot decide. Enable it with `--type-aware`; it requires one extra package and adds time to each run.
 
 ## What fallow finds
 
-This example adds two things to the demo project: a package `job-queue` that declares a `Job` interface, and a file `src/jobs/cleanup-job.ts`. The package calls `run()`. Your code never calls it:
+This example adds two things to the demo project: a `job-queue` package that declares a `Job` interface, and `src/jobs/cleanup-job.ts`. The package calls `run()`, while your own code never does:
 
 ```ts
 // src/jobs/cleanup-job.ts
@@ -30,14 +30,14 @@ import { CleanupJob } from "./jobs/cleanup-job";
 schedule(new CleanupJob());
 ```
 
-Run the same check twice, first without and then with the type checker:
+Run the check twice, first without the type checker and then with it:
 
 ```bash
 npx fallow dead-code --unused-class-members
 npx fallow dead-code --unused-class-members --type-aware
 ```
 
-Without the type checker, fallow does not read the `Job` interface in the package, so it reports `run` as unused:
+Without `--type-aware`, fallow never reads `Job` inside `job-queue`, so it reports `run` as unused:
 
 ```text
   3 entry points detected (2 package.json, 1 plugin)
@@ -52,7 +52,7 @@ Without the type checker, fallow does not read the `Job` interface in the packag
 ✗ 1 class member (0.05s)
 ```
 
-With `--type-aware`, the type checker resolves `Job` to its declaration in the package. The interface requires `run`, so fallow removes the finding and says why on the last line:
+With `--type-aware`, the type checker resolves `Job` to its package declaration. Because the interface requires `run`, fallow drops the finding and explains why on the last line:
 
 ```text
   3 entry points detected (2 package.json, 1 plugin)
@@ -61,50 +61,50 @@ With `--type-aware`, the type checker resolves `Job` to its declaration in the p
 [W] Type-aware refinement: 1 candidate, 0 confirmed uses, 1 preserved contract, 0 candidates without static references (0 guarded fixes), 0 unresolved findings, 0 abstained findings
 ```
 
-The check of a finding is the main result. The type-aware analysis also adds these results:
+Confirming unused-code findings is the main job, and type-aware analysis also adds these checks:
 
 | Result | Where |
 |:--|:--|
-| A check of each [`unused-export`](/rules/unused-export), [`unused-type`](/rules/unused-type), [`unused-class-member`](/rules/unused-class-member) and [`test-only-export`](/rules/test-only-export) finding | `fallow dead-code`, `fallow audit` and bare `fallow` |
-| A use that only the type checker finds, in the trace of an export | `fallow dead-code --trace src/api.ts:load` |
-| The exact consumers of one export, the affected files and the tests to run | `fallow dead-code --symbol-impact src/lib/format.ts:formatPrice` |
-| Public signatures that use a type that the package does not export ([`private-type-leak`](/rules/private-type-leak)) | `fallow dead-code --private-type-leaks` |
-| Public types that tie modules or packages together | `fallow health --type-coupling`, `fallow health` and bare `fallow` |
-| A check that a mutant still compiles | `fallow mutation --typecheck` |
+| Verification of [`unused-export`](/rules/unused-export), [`unused-type`](/rules/unused-type), [`unused-class-member`](/rules/unused-class-member), and [`test-only-export`](/rules/test-only-export) findings | `fallow dead-code`, `fallow audit`, and bare `fallow` |
+| References only the type checker can find inside an export trace | `fallow dead-code --trace src/api.ts:load` |
+| Exact callers of an export, affected files, and tests to run | `fallow dead-code --symbol-impact src/lib/format.ts:formatPrice` |
+| Public signatures exposing a type the package doesn't export ([`private-type-leak`](/rules/private-type-leak)) | `fallow dead-code --private-type-leaks` |
+| Public types that couple modules or packages together | `fallow health --type-coupling`, `fallow health`, and bare `fallow` |
+| Verification that a mutant still type-checks | `fallow mutation --typecheck` |
 
 ## How fallow decides
 
-The `1 candidate` in the refinement line is the method `run`. Fallow first runs its normal analysis. Then it sends only the candidates to the type checker: the exports, types and class members that the normal analysis reports as unused. The type checker answers for the exact declaration. A name that only looks the same is not enough.
+The `1 candidate` in the refinement summary is `CleanupJob.run`. Fallow runs its normal syntactic analysis first, then sends only the candidates (the exports, types, and class members reported as unused) to the type checker. The type checker resolves the exact declaration, so a matching name elsewhere won't fool it.
 
-Each candidate gets one outcome:
+Each candidate finishes with one outcome:
 
 | Outcome | Finding |
 |:--|:--|
-| `confirmed-used` | Removed. The type checker found a reference, or the declaration file of another module must name the type. For a `test-only-export` finding, only a read in a reachable file that is not test-side counts. |
-| `contract-preserved` | Removed. An interface, an abstract member, an override or a framework contract requires the declaration. `run` gets this outcome. |
-| `confirmed-no-static-references` | Kept. Each project that owns the file has no reference. |
-| `retained-unresolved` | Kept. The type checker could not resolve the declaration or its project. |
-| `retained-abstained` | Kept. Dynamic code, a decorator, an overload or another known gap stops a sure answer. |
+| `confirmed-used` | Removed. The type checker found a reference, or another module's declaration file must name the type. For `test-only-export`, only a read in a reachable non-test file counts. |
+| `contract-preserved` | Removed. An interface, abstract member, override, or framework contract requires the declaration (`run` gets this outcome). |
+| `confirmed-no-static-references` | Kept. None of the projects owning the file contain a reference. |
+| `retained-unresolved` | Kept. The type checker couldn't resolve the declaration or its project. |
+| `retained-abstained` | Kept. Dynamic code, decorators, overloads, or another known gap prevents a certain answer. |
 
-Thus, the type-aware analysis removes findings of these three kinds. It never adds one. The rule `private-type-leaks` is an exception: it is `off` by default, and a type-aware run sets it to `warn` when your config does not set it. Each result also has a status: `complete`, `partial` or `unavailable`. [Evidence levels](/concepts/evidence) explains what static evidence can prove.
+For exports, types, and class members, type-aware analysis only removes findings; it never adds them. `private-type-leaks` is the one exception: it defaults to `off`, and a type-aware run switches it to `warn` unless your config file sets it. Every result also has a status of `complete`, `partial`, or `unavailable`. See [Evidence levels](/concepts/evidence) for what static evidence can prove.
 
 ### Turn it on
 
-The type checker runs in a separate package, `fallow-type-aware`. It brings TypeScript 7, so the `fallow` package does not install it. Install it in your project next to `fallow`, at the same version. Fallow accepts only an exact version match:
+The type checker runs in a separate package, `fallow-type-aware`. Because it bundles TypeScript 7, `fallow` doesn't install it automatically. Install it next to `fallow` at the exact same version (fallow rejects version mismatches):
 
 ```bash
 npm install --save-dev fallow fallow-type-aware@<your fallow version>
 ```
 
-A global `fallow` needs a global `fallow-type-aware`. A one-off `npx fallow` that is not in your project does not find the project package: start both packages with `npx -p fallow@<version> -p fallow-type-aware@<version> fallow`.
+A global `fallow` needs a global `fallow-type-aware`. A one-off `npx fallow` outside your project won't pick up a local install, so start both together with `npx -p fallow@<version> -p fallow-type-aware@<version> fallow`.
 
-Check that fallow finds it:
+Verify that fallow detects it:
 
 ```bash
 npx fallow type-aware status
 ```
 
-Then turn the analysis on for one run with `--type-aware`, or for each run in your config file:
+Enable it for a single run with `--type-aware`, or turn it on by default in your config file:
 
 ```jsonc
 // .fallowrc.jsonc
@@ -116,56 +116,56 @@ Then turn the analysis on for one run with `--type-aware`, or for each run in yo
 }
 ```
 
-Pass `--no-type-aware` to keep one run syntactic. When fallow misses a TypeScript project that uses your code, add it with `--type-aware-project packages/web/tsconfig.json`. The option is repeatable.
+Pass `--no-type-aware` to keep a single run syntactic. If fallow misses a TypeScript project that references your code, point to it with `--type-aware-project packages/web/tsconfig.json` (repeatable).
 
 #### Homebrew, Cargo and binary installs {#homebrew-cargo-and-binary-installs}
 
-A `fallow` binary from Homebrew, `cargo install` or a release archive does not find an npm package. On macOS and Linux, run `fallow type-aware setup` once. The command downloads the signed package of its own fallow version into your user directory. The package needs Node.js 20 or later on `PATH`. On Windows, install `fallow` and `fallow-type-aware` from npm. The GitHub Action and the GitLab template install the package themselves. [`fallow type-aware`](/cli/type-aware) has the details of `status`, `setup` and `cleanup`, the [discovery order](/cli/type-aware#discovery-order) and the experimental [tsrs backend](/cli/type-aware#experimental-tsrs-backend).
+A standalone `fallow` binary from Homebrew, `cargo install`, or a release archive won't locate an npm package. On macOS and Linux, run `fallow type-aware setup` once to download the signed package matching your fallow version into your user directory (requires Node.js 20 or later on `PATH`). On Windows, install `fallow` and `fallow-type-aware` from npm. Both the GitHub Action and the GitLab template install the package automatically. See [`fallow type-aware`](/cli/type-aware) for `status`, `setup`, `cleanup`, the [discovery order](/cli/type-aware#discovery-order), and the experimental [tsrs backend](/cli/type-aware#experimental-tsrs-backend).
 
 #### Cost
 
-The type checker builds a TypeScript program for each selected project and scans its symbols. This adds time to the run, and more time on a large project. A CLI or CI run pays this cost each time, while the editor keeps the program in memory between saves. One request to the type checker can take 2 minutes at most. Change the limit with `FALLOW_TYPE_AWARE_TIMEOUT_SECS`.
+The type checker builds a TypeScript program for each selected project and scans its symbols, which adds time to the run (especially on large repositories). CLI and CI runs pay that cost every time, while the editor keeps the program loaded between saves. Each request to the type checker times out after 2 minutes by default; override that limit with `FALLOW_TYPE_AWARE_TIMEOUT_SECS`.
 
-Fallow starts the type checker only when the run has a candidate for it, so a run with no candidate costs nothing extra.
+Fallow only starts the type checker if a run produces candidates for it, so runs with nothing to verify pay no extra cost.
 
 ## Act on a finding
 
-A finding that the type checker keeps with `confirmed-no-static-references` is stronger evidence, but it is still a static result. Before you delete it, check the cases in [What fallow cannot see](#what-fallow-cannot-see): reflection, framework registration and consumers outside your projects.
+A finding kept as `confirmed-no-static-references` has stronger backing than a syntactic check alone, though it's still static analysis. Before deleting it, check the gaps in [What fallow cannot see](#what-fallow-cannot-see): reflection, framework registration, and callers outside your projects.
 
-`fallow fix --type-aware` removes a class member only when each owning project gives a complete negative answer, and the declaration did not change. Run it with `--dry-run` first.
+`fallow fix --type-aware` only removes a class member when every owning project returns a complete negative answer and the declaration hasn't changed. Run it with `--dry-run` first.
 
 ## Fail a run
 
-Without the package, or when the type checker fails, fallow can still report the syntactic findings. `typeAware.require` decides what happens when the type checker cannot give a complete answer:
+If `fallow-type-aware` isn't installed or the type checker fails, fallow can still report syntactic findings. `typeAware.require` controls how fallow handles an incomplete answer:
 
 | Cause | `best-effort` (default) | `complete` |
 |:--|:--|:--|
-| Fallow finds no `fallow-type-aware` package | The syntactic findings. The kinds that the analysis can remove (the three above and `private-type-leak`) get `warn`, so they do not fail the run. | Exit code 2 |
-| The type checker fails, times out, or gives a partial answer | The syntactic findings at their configured severity | Exit code 2 |
+| No `fallow-type-aware` package found | Reports syntactic findings. Refined finding types and `private-type-leak` drop to `warn` so they don't fail the run. | Exit code 2 |
+| Type checker fails, times out, or returns a partial answer | Reports syntactic findings at their configured severity. | Exit code 2 |
 
-Start with `best-effort`. Use `--type-aware-require complete` in CI only when an incomplete answer must fail the job. [Runs without the program](/cli/type-aware#runs-without-the-program) explains the effect on `--fail-on-issues` and `gate_outcomes`.
+Start with `best-effort`. Switch to `--type-aware-require complete` in CI only if an incomplete answer must fail the job. [Runs without the program](/cli/type-aware#runs-without-the-program) explains how this affects `--fail-on-issues` and `gate_outcomes`.
 
-`fallow audit` compares the base and the head of a change with the same type-aware setting. To keep the audit syntactic, set `audit.typeAware` to `false`. [Changed code and baselines](/concepts/changed-code) explains the audit.
+`fallow audit` evaluates base and head with the same type-aware setting. To keep audits syntactic, set `audit.typeAware` to `false`. See [Changed code and baselines](/concepts/changed-code).
 
 ## What fallow cannot see
 
-- The type-aware analysis does not replace `tsc --noEmit` or a linter. Fallow does not report compiler errors or typed lint findings.
-- The type checker sees only your projects. A consumer outside them, for example a user of your published package, stays unknown. Package exports and `publicPackages` still decide which exports are public.
-- `confirmed-no-static-references` does not prove that code is unused. Reflection, framework registration and runtime behavior can use it.
-- Dynamic member access, decorators, overloads and a non-literal `import()` make fallow keep the finding.
-- Bare `fallow --type-aware` with dead code and health sends the type-coupling query in the same companion process as the dead-code queries, so each TypeScript project gets one Program build. Use `fallow --type-aware --only dead-code,health --format json` to check both in one run. The JSON gives the report at `_meta.check.type_aware.type_coupling`. The bare run has no `--type-coupling` flag.
-- `fallow health --type-coupling` measures the public signatures that a package entry point reaches. For each TypeScript project, fallow reads the nearest `package.json`: the `exports`, `types`, `typings`, `module` and `main` fields, or `src/index.ts` when no field is set. Each target must map to a TypeScript source file of the project, not to a declaration file. The runtime `entry` setting does not select an API entry point. `summary.api_entry_point_count` gives the number of entry points that resolved. A project with no entry point makes the report `partial` with the reason `no-api-entry-point`, and `--type-aware-require complete` then fails the run.
+- Type-aware analysis doesn't replace `tsc --noEmit` or a linter. Fallow doesn't report compiler errors or typed lint findings.
+- The type checker only inspects your projects. External users, such as callers of a published package, stay invisible, so package exports and `publicPackages` still define your public API.
+- `confirmed-no-static-references` isn't proof that code is dead. Reflection, framework registration, and runtime behavior can still invoke it.
+- Dynamic member access, decorators, overloads, and non-literal `import()` calls cause fallow to keep the finding.
+- Bare `fallow --type-aware` with dead code and health reuses the same type-checker process for type-coupling and dead-code queries, building each TypeScript project's Program once. Run `fallow --type-aware --only dead-code,health --format json` to check both in one pass; the report appears at `_meta.check.type_aware.type_coupling`. Bare `fallow` has no `--type-coupling` flag.
+- `fallow health --type-coupling` measures public signatures reachable from each package entry point. For every TypeScript project, fallow reads the nearest `package.json` (`exports`, `types`, `typings`, `module`, and `main`) or falls back to `src/index.ts` if none are set. Each target must map to a TypeScript source file in the project, not a declaration file, and the runtime `entry` setting doesn't pick API entry points. `summary.api_entry_point_count` reports how many entry points resolved. Any project with no resolved entry point makes the report `partial` with reason `no-api-entry-point`, which causes `--type-aware-require complete` to fail the run.
 
 ### Svelte virtual-module exports {#svelte-virtual-module-exports}
 
-The Svelte tools make a virtual TypeScript module for each `.svelte` file. The type checker that fallow uses cannot make these modules. Fallow supports a default import of a component, and a named export that the type checker can see.
+Svelte tooling generates a virtual TypeScript module for each `.svelte` file, which fallow's type checker doesn't synthesize. Fallow supports default component imports and any named export the type checker can see.
 
-A project can import or export again a named binding from a `.svelte` file that the type checker cannot resolve. Fallow then marks the project `unavailable` with the reason `svelte-virtual-module-exports`. With `best-effort`, fallow keeps the syntactic findings. With `complete`, the run fails.
+If a project imports or re-exports a named binding from a `.svelte` file that the type checker can't resolve, fallow marks the project `unavailable` with reason `svelte-virtual-module-exports`. Under `best-effort`, fallow keeps the syntactic findings; under `complete`, the run fails.
 
-Do not move valid component exports to a `.ts` file only for fallow. Use `svelte-check` for Svelte and TypeScript errors.
+Don't move valid component exports into `.ts` files just for fallow. Use `svelte-check` for Svelte and TypeScript errors.
 
 ## Reference
 
-- [`fallow type-aware`](/cli/type-aware): `status`, `setup` and `cleanup`.
-- [`typeAware` config](/reference/config-health#typeaware): each key and its default.
-- [Evidence levels](/concepts/evidence): what a static result can prove.
+- [`fallow type-aware`](/cli/type-aware): `status`, `setup`, and `cleanup`.
+- [`typeAware` config](/reference/config-health#typeaware): config keys and defaults.
+- [Evidence levels](/concepts/evidence): what static evidence can prove.

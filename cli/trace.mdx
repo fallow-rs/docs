@@ -1,13 +1,13 @@
 ---
 title: "fallow trace"
-description: "fallow trace shows the callers of a symbol, the import path between two modules, and the use of a package."
+description: "Trace symbol callers and callees, find the shortest import path between two files, or inspect package usage with fallow trace."
 keywords: ["fallow trace", "callers", "callees", "import path", "dependency usage", "cli reference"]
 icon: "route"
 ---
 
-Show the callers and callees of one exported symbol, the shortest import path between two modules, or how the code uses a package.
+Trace callers and callees of an exported symbol, find the shortest import path between two modules, or inspect how your codebase uses an npm package.
 
-For a walk from a finding to its cause, read [Trace a finding](/guides/trace-a-finding).
+See [Trace a finding](/guides/trace-a-finding) for a walkthrough from a finding back to its root cause.
 
 ## Synopsis
 
@@ -56,14 +56,14 @@ The [global options](/cli/global-flags) are in these groups: [Project](/cli/glob
 
 {/* generated:end */}
 
-`FILE` in the target is a path from the project root. A file with the exact path wins, so `src/api.ts` never selects `packages/x/src/api.ts`. When no file has the exact path, fallow accepts a path suffix and takes the first match, so use the full path in a monorepo. `--path` and `--dependency` replace the target. The walk is syntactic: fallow does not use the TypeScript type checker.
+`FILE` is relative to the project root. Exact matches always take precedence, so `src/api.ts` never resolves to `packages/x/src/api.ts`. If no exact match exists, fallow falls back to the first matching suffix; pass full paths in monorepos to avoid ambiguity. `--path` and `--dependency` replace the positional target. Tracing is purely syntactic and does not run the TypeScript type checker.
 
 ## Option details
 
-- `--path` cannot go with the target, `--callers`, `--callees` or `--depth`. `--dependency` cannot go with the target, `--path` or `--callees`.
-- For `--path`, an exact path wins over a suffix match. Fallow accepts a short path only when it names one module. A missing or ambiguous endpoint exits with code 2.
-- With `--dependency`, `--callers` adds `closure`: the files that import the files that use the package, up to `--depth`.
-- The results are not part of the ranked [review brief](/cli/audit), and they do not change its order. [`fallow inspect --symbol-chain`](/cli/inspect) gives the same call chain as one part of its evidence.
+- `--path` cannot be combined with a positional target, `--callers`, `--callees`, or `--depth`. `--dependency` cannot be combined with a positional target, `--path`, or `--callees`.
+- For `--path`, exact paths win over suffix matches, and a short suffix is accepted only if it matches a single file. Missing or ambiguous endpoints exit with code 2.
+- With `--dependency`, adding `--callers` includes `closure`: files that transitively import files using the package, up to `--depth`.
+- Trace output is independent of the ranked [review brief](/cli/audit) and does not affect its ordering. [`fallow inspect --symbol-chain`](/cli/inspect) embeds the same call chain alongside other file evidence.
 
 ## Output
 
@@ -89,7 +89,7 @@ Resolved callees (down): 1
 Unresolved callees (reported, not dropped): 0
 ```
 
-Callers are the files that import the symbol. Resolved callees are the imports of the file of the symbol. The walk follows re-exports, and it does not follow an import that has only side effects (`import './setup'`). An unresolved callee is a call that fallow cannot follow inside the project, for example `Math.round`, or `parse` imported from a package such as `yaml`. With `--format json`, the fields are `file`, `symbol`, `symbol_found`, `depth`, `callers`, `callees`, `unresolved_callees`, `best_effort` and `reason`. When two `export *` sources give the same name, the barrel file exports nothing under that name. `symbol_found` is then `false`, and `star_export_ambiguity` lists the `sources` (the files that declare the name, sorted) and the `namespaces` (`type`, `value` or both). So you can tell a collision from a wrong name. To fix it, rename the name in all sources but one, or replace the `export *` statements with named re-exports.
+Callers are files that import the symbol, and resolved callees are imports made by the symbol's file. Tracing follows re-exports and ignores side-effect-only imports (`import './setup'`). Unresolved callees are calls fallow cannot trace inside the project, such as `Math.round` or `parse` imported from a package like `yaml`. With `--format json`, output includes `file`, `symbol`, `symbol_found`, `depth`, `callers`, `callees`, `unresolved_callees`, `best_effort`, and `reason`. If two `export *` sources export the same name, the barrel file exports neither: `symbol_found` becomes `false`, and `star_export_ambiguity` lists the sorted `sources` declaring that name and their `namespaces` (`type`, `value`, or both) so you can distinguish a collision from a typo. Rename the colliding symbol in all but one source, or replace `export *` with explicit named re-exports.
 
 ### Import path between two modules {#import-path-between-two-modules}
 
@@ -109,7 +109,7 @@ Shortest import path (syntactic; OFF the ranked path)
   [2] src/lib/index.ts:1 -> src/lib/format.ts
 ```
 
-Each hop gives the importing file, the line of the import, and the imported file. A hop through `import()` or a worker has the tag `[dynamic]`. A pair without a path has `reachable: no`. That is a result, and the exit code stays `0`. With `--eager-only`, fallow follows only the static imports that load a value at startup. With `--format json`, the fields are `schema_version`, `from`, `to`, `reachable`, `hops`, `path` and `reason`. Each hop in `path` has `from`, `to`, `import_line`, `type_only` and `dynamic`. A type-only hop stays in the path with `type_only: true`, so a path that exists only for the type checker shows. A trace from a module to itself gives `reachable: true` and `hops: 0`. A pair without a path also gives `hops: 0`, so read `reachable`.
+Each hop shows the importing file, import line number, and target file. Dynamic hops through `import()` or workers show the `[dynamic]` tag. If no path exists, output shows `reachable: no` and still exits `0`. Pass `--eager-only` to follow only static value imports that execute at startup. With `--format json`, output includes `schema_version`, `from`, `to`, `reachable`, `hops`, `path`, and `reason`, where each hop in `path` contains `from`, `to`, `import_line`, `type_only`, and `dynamic`. Type-only hops remain visible with `type_only: true` so type-checker-only paths are easy to spot. Tracing a file to itself reports `reachable: true` and `hops: 0`; an unreachable pair also reports `hops: 0`, so always check `reachable`.
 
 ### Usage of a package {#usage-of-a-package}
 
@@ -128,47 +128,47 @@ fallow trace --dependency zod
     z         1          0      3  -
 ```
 
-Each row gives one imported name: the number of files that import it, the files that import only its type, the calls, and the uses that fallow cannot follow. With `--format json`, the fields are `package_name`, `is_used`, `import_count`, `imported_by`, `type_only_imported_by`, `used_in_scripts` and `usage`. `usage` holds these fields:
+Each row summarizes one imported name: total files importing it, type-only importing files, call sites, and unresolved references. With `--format json`, output includes `package_name`, `is_used`, `import_count`, `imported_by`, `type_only_imported_by`, `used_in_scripts`, and `usage`. The `usage` object contains these fields:
 
 | Field | Content |
 |:--|:--|
-| `specifiers` | One entry for each imported name: `name`, `file_count`, `type_only_file_count`, `call_site_count`, `unresolved` and `wrappers`. `wrappers` lists the project exports that wrap the name, such as `export const useAppSelector = useSelector.withTypes<RootState>()`, with their files and calls. The trace follows one wrapper step. |
-| `unresolved` | The uses that the trace cannot follow, counted and not dropped. The `unresolved` object of a name counts `value_alias`, `non_call_reference`, `jsx_element`, `re_export`, `nested_wrapper` and `binding_without_site`. The top-level object counts `dynamic_import`, `require`, `side_effect_import`, `star_re_export` and `unattributed_file`. |
-| `confidence` | `"syntactic"`. |
-| `sites` | A page of the use sites: `items` (sorted by file, line and column, each with a `kind`), `total`, `limit` and `next_cursor`. Present when the site page is on. Pass `next_cursor` to `--cursor` for the next page. |
-| `closure` | The files that import the users, with `--callers`. |
+| `specifiers` | Per-import breakdown: `name`, `file_count`, `type_only_file_count`, `call_site_count`, `unresolved`, and `wrappers`. `wrappers` lists project exports wrapping the imported symbol (such as `export const useAppSelector = useSelector.withTypes<RootState>()`), along with their files and calls, traced one hop deep. |
+| `unresolved` | References fallow could not trace, counted instead of dropped. Per-specifier counts track `value_alias`, `non_call_reference`, `jsx_element`, `re_export`, `nested_wrapper`, and `binding_without_site`; top-level counts track `dynamic_import`, `require`, `side_effect_import`, `star_re_export`, and `unattributed_file`. |
+| `confidence` | Always `"syntactic"`. |
+| `sites` | Paginated usage sites (`items` sorted by file, line, and column with `kind`, plus `total`, `limit`, and `next_cursor`), included when site paging is enabled. Pass `next_cursor` to `--cursor` to fetch the next page. |
+| `closure` | Files importing the package's direct users, included with `--callers`. |
 
-`fallow dead-code --trace-dependency` gives the same output without `usage`.
+`fallow dead-code --trace-dependency` produces the same JSON without `usage`.
 
-Each mode has `kind: "trace"`. The [JSON output reference](/reference/json-output) has each field.
+All three trace modes emit `kind: "trace"`. See the [JSON output reference](/reference/json-output) for all fields.
 
 ## Exit codes
 
 | Code | Meaning |
 |:--|:--|
-| `0` | The trace completed, also when the symbol is not found or no import path exists. |
-| `2` | Invalid input, for example a file that is not in the project, or a `--path` endpoint that matches more than one file. |
+| `0` | Trace completed, even if the symbol was not found or no import path exists. |
+| `2` | Invalid input, such as a file outside the project or a `--path` endpoint matching multiple files. |
 
 See [Exit codes](/reference/exit-codes).
 
 ## Examples
 
 ```bash
-# Show the callers of a symbol, one level deep
+# Show direct callers of a symbol, one level deep
 fallow trace src/api.ts:fetchUser --callers --depth 1
 
-# Show why one module imports another
+# Find why one module pulls in another
 fallow trace --path src/app.ts src/db.ts
 
-# Show only the imports that load at startup
+# Follow only static value imports that load at startup
 fallow trace --path src/app.ts src/db.ts --eager-only
 
-# Show where the code calls one function of a package
+# List every call site for a specific export from a package
 fallow trace --dependency date-fns --specifier format --sites
 ```
 
 ## Related
 
-- [`fallow inspect`](/cli/inspect): one bundle of evidence for a file or a symbol.
-- [`fallow trace-error`](/cli/trace-error): map the frames of a stack trace to definitions.
-- [Trace a finding](/guides/trace-a-finding): from a finding to the import that causes it.
+- [`fallow inspect`](/cli/inspect): bundled evidence for a file or symbol.
+- [`fallow trace-error`](/cli/trace-error): map stack-trace frames to source definitions.
+- [Trace a finding](/guides/trace-a-finding): follow a finding back to the import causing it.

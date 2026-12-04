@@ -1,12 +1,12 @@
 ---
 title: "Write a plugin for your framework"
 sidebarTitle: "Custom plugins"
-description: "Write a plugin file that tells fallow the conventions of a framework it does not know, check it with fallow plugin-check, and share it."
+description: "Write a custom plugin to teach fallow an internal framework's conventions, verify it with fallow plugin-check, and share it."
 keywords: ["custom plugins", "external plugins", "fallow-plugin", "plugin-check", "framework support", "entry points", "usedExports", "manifestEntries"]
 icon: "screwdriver-wrench"
 ---
 
-Your team runs its background jobs with an internal job runner, `@acme/jobs`. The runner loads each file in `src/jobs/` and reads two exports of the file: `schedule` and `handler`. No file imports a job, so fallow reports each job as an unused file. Add the dependency `@acme/jobs` and the job `src/jobs/nightly-cleanup.ts` to the demo project, and the report shows it next to the real unused file:
+Suppose your team runs background jobs with an internal runner, `@acme/jobs`, which loads every file in `src/jobs/` and invokes its `schedule` and `handler` exports. Because nothing imports those job files directly, fallow flags every job as an unused file. Add `@acme/jobs` and `src/jobs/nightly-cleanup.ts` to the demo project, and the job appears right beside the real unused file:
 
 ```text
 ● Unused files (2)
@@ -14,14 +14,14 @@ Your team runs its background jobs with an internal job runner, `@acme/jobs`. Th
   src/utils/legacy-currency.ts
 ```
 
-A person who trusts this report deletes a job that runs each night. At the end of this guide, a plugin file tells fallow how your framework loads files, and fallow counts those files as used. A [plugin](/concepts/plugins) tells fallow the conventions of one framework or tool. Fallow has [built-in plugins](/frameworks/built-in) for many frameworks. For an internal framework or a tool without a plugin, you write a plugin file in JSONC, JSON or TOML.
+Anyone who trusts that report blindly will delete a job that runs every night. A [plugin](/concepts/plugins) describes a framework's file and export conventions so fallow recognizes them as used. Fallow ships with [built-in plugins](/frameworks/built-in) for popular frameworks; for an internal tool or an unsupported framework, write your own plugin in JSONC, JSON, or TOML.
 
 ## Before you start
 
-- Check that no built-in plugin fits. Run `npx fallow list --plugins` to see the active plugins.
-- Decide if you need a plugin. For one or two files, add them to [`entry`](/reference/config-files#entry). Write a plugin when the framework has a rule that applies to many files: a directory, a file name pattern, or export names that it reads.
+- Check whether a built-in plugin already covers your framework by running `npx fallow list --plugins`.
+- Confirm you actually need a plugin. For one or two files, add them to [`entry`](/reference/config-files#entry) instead. Write a plugin when a framework applies a convention across many files (a directory layout, filename pattern, or specific export names).
 
-The job of the example has the two exports that the runner reads, and one export that it does not read:
+Here is the example job file, with the two exports the runner invokes plus one unused helper export:
 
 ```ts
 // src/jobs/nightly-cleanup.ts
@@ -40,7 +40,7 @@ export const describe = (): string => "Remove old carts";
 
 ### 1. Write the plugin file
 
-The plugin states the rule of the runner in a form that fallow reads. Put the file in the project root, because fallow loads each file in the project root whose name starts with `fallow-plugin-`.
+Save the plugin in your project root with a filename starting with `fallow-plugin-` so fallow discovers it automatically:
 
 ```jsonc
 // fallow-plugin-acme-jobs.jsonc
@@ -57,7 +57,7 @@ The plugin states the rule of the runner in a form that fallow reads. Put the fi
 }
 ```
 
-To get autocomplete in your editor, write the schema file next to the plugin:
+For editor autocomplete, generate the schema file alongside the plugin:
 
 ```bash
 npx fallow plugin-schema > plugin-schema.json
@@ -67,18 +67,18 @@ npx fallow plugin-schema > plugin-schema.json
 
 | Field | What it declares |
 |:--|:--|
-| `name` | The name of the plugin. It is the only required field. |
-| `enablers` | The packages that turn the plugin on when `package.json` lists one of them. A name that ends with `/` matches a scope, for example `@acme/`. |
-| `entryPoints` | Globs of the files that the framework loads. Each match is an [entry point](/concepts/entry-points). |
-| `entryPointRole` | `runtime` for code that ships. The default is `support`, for scripts and tooling that [production mode](/concepts/production-mode) leaves out. |
-| `toolingDependencies` | Packages that you use through a command, not through an import. Fallow does not report them as unused. |
-| `usedExports` | Export names that the framework reads from matching files. Fallow counts them as used. |
+| `name` | Plugin name. The only required field. |
+| `enablers` | Packages in `package.json` that turn the plugin on. A trailing `/` matches an entire scope, such as `@acme/`. |
+| `entryPoints` | Globs matching files the framework loads. Every match is treated as an [entry point](/concepts/entry-points). |
+| `entryPointRole` | Use `runtime` for code that ships. Defaults to `support` for scripts and tooling excluded in [production mode](/concepts/production-mode). |
+| `toolingDependencies` | Packages invoked via CLI commands instead of imports, so fallow won't flag them as unused. |
+| `usedExports` | Export names the framework reads from matching files, marking them as used. |
 
-Other fields cover config files (`configPatterns`), files that are always used (`alwaysUsed`) and class members that the framework calls (`usedClassMembers`). `manifestEntries` reads entry points from manifest files. A `detection` object replaces `enablers` when the plugin depends on more than one condition, for example a package and a config file. [`fallow plugin-schema`](/cli/plugin-schema) prints each field with its description, and its page has the rules for [`detection`](/cli/plugin-schema#plugin-detection) and [`usedClassMembers`](/cli/plugin-schema#plugin-used-class-members). A plugin without `enablers` and without `detection` never turns on.
+Additional fields cover config files (`configPatterns`), always-used files (`alwaysUsed`), class members called by the framework (`usedClassMembers`), and entry points declared in manifest files (`manifestEntries`). Use a `detection` object instead of `enablers` when activation requires multiple conditions, such as a package plus a config file. Run [`fallow plugin-schema`](/cli/plugin-schema) for every field description, and check its reference for [`detection`](/cli/plugin-schema#plugin-detection) and [`usedClassMembers`](/cli/plugin-schema#plugin-used-class-members). A plugin with neither `enablers` nor `detection` never activates.
 
 ### 3. Check that the plugin is active
 
-A plugin that does not turn on changes nothing, and the report gives no sign of it. Check it first:
+An inactive plugin silently does nothing. Verify that fallow picked it up first:
 
 ```bash
 npx fallow plugin-check
@@ -90,7 +90,7 @@ plugin 'acme-jobs': active, 0 manifestEntries rules
 0 warnings.
 ```
 
-`fallow plugin-check` changes nothing and exits with code 0. When the plugin is not active, it gives the reason. With a wrong package name in `enablers`, the output is:
+`fallow plugin-check` makes no file edits and exits with code 0. If a plugin stays inactive, it explains why. With a typo in `enablers`, you'll see:
 
 ```text
 plugin 'acme-jobs': INACTIVE (no enabler present; requires one of these dependencies: @acme/job-runner)
@@ -98,7 +98,7 @@ plugin 'acme-jobs': INACTIVE (no enabler present; requires one of these dependen
 
 ### 4. Check the entry points and the findings
 
-An active plugin is not yet a correct plugin: its globs must also match your files. The list of entry points shows the result:
+Even an active plugin won't help if its globs miss your paths. Verify the discovered entry points:
 
 ```bash
 npx fallow list --entry-points
@@ -112,7 +112,7 @@ src/jobs/nightly-cleanup.ts (acme-jobs)
 src/math.test.ts (vitest)
 ```
 
-The job is an entry point now, and the source names the plugin. Run the analysis again:
+`src/jobs/nightly-cleanup.ts` shows up as an entry point attributed to `acme-jobs`. Re-run dead-code analysis:
 
 ```bash
 npx fallow dead-code --unused-files --unused-exports
@@ -135,13 +135,13 @@ npx fallow dead-code --unused-files --unused-exports
     :18 cancelOrder
 ```
 
-The job file is no longer unused. Fallow checks the other exports of the job, because the plugin names the exports that the framework reads. The runner does not read `describe`, so fallow reports it. The other three findings were in the report before the plugin.
+The job file disappears from unused files, while fallow still checks its remaining exports. Because the plugin only marks `schedule` and `handler` as used, fallow catches the unused `describe` export alongside the three findings from before.
 
 ### 5. Share the plugin
 
-The plugin works on your machine. Commit the plugin file, and each run in the repository loads it, also in CI. Fallow also loads plugins from `.fallow/plugins/`, but fallow tells Git to ignore the `.fallow/` directory, so a plugin there stays on your machine.
+Commit the plugin file to your repository so every developer and CI run loads it automatically. Fallow also loads plugins from `.fallow/plugins/`, though Git ignores `.fallow/`, keeping plugins there local to your machine.
 
-To keep plugin files in another directory, list the directory or the files in [`plugins`](/reference/config-plugins#plugins):
+To store plugins in a different folder, list the folder or individual files under [`plugins`](/reference/config-plugins#plugins):
 
 ```jsonc
 // .fallowrc.jsonc
@@ -152,7 +152,7 @@ To keep plugin files in another directory, list the directory or the files in [`
 
 ## Entry points from manifest files {#manifest-derived-entries}
 
-A glob works when the framework finds its files by name. Some frameworks declare the entry file of each package in a manifest file instead, for example a `kibana.jsonc` in each plugin directory. A static glob cannot read the fields of these files. A `manifestEntries` rule finds the manifests, reads them, and makes the paths that they name entry points:
+Globs work when filenames follow a pattern, but some frameworks declare each package's entry file inside a manifest (such as a `kibana.jsonc` in every plugin folder). Static globs can't inspect file contents. A `manifestEntries` rule locates those manifests, reads their fields, and registers the paths they reference as entry points:
 
 ```jsonc
 // fallow-plugin-acme.jsonc
@@ -173,7 +173,7 @@ A glob works when the framework finds its files by name. Some frameworks declare
 }
 ```
 
-Each `path` is relative to the directory of the manifest. `${plugin.extraPublicDirs}` gives one entry for each value of that manifest field. A `when` condition compares fields with strict equality. [Manifest entries](/cli/plugin-schema#plugin-manifest-entries) has each key of a rule. For each rule, `fallow plugin-check --format json` shows the manifests that matched and the entries that the rule added. It also warns about each glob or field that matched nothing. Fallow has a built-in plugin for Kibana.
+Each `path` resolves relative to its manifest's directory. `${plugin.extraPublicDirs}` expands to one entry per value in that field, and `when` conditions compare fields with strict equality. See [Manifest entries](/cli/plugin-schema#plugin-manifest-entries) for every rule key. Run `fallow plugin-check --format json` to inspect matched manifests, generated entries, and warnings for globs or fields that matched nothing. Fallow already includes a built-in plugin for Kibana.
 
 ## Check the result
 
@@ -182,19 +182,19 @@ npx fallow plugin-check
 npx fallow list --entry-points
 ```
 
-The plugin is `active`, and the files of the framework show the plugin name as their source.
+The plugin reports as `active`, and your framework's files list the plugin name as their entry-point source.
 
 ## If it fails
 
 | Problem | Cause | Fix |
 |:--|:--|:--|
-| The plugin is `INACTIVE`. | No package in `package.json` matches `enablers`. | Correct the package name, or use `detection`. |
-| The plugin is not in the output of `plugin-check`. | Fallow did not find the file. | Start the file name with `fallow-plugin-` in the root, or list it in `plugins`. |
-| The files are still unused. | The glob does not match the paths. | Compare the glob with the paths of `fallow list --files`. Each path is relative to the project root. |
-| A file of the framework is used, but its exports are reported. | `usedExports` does not name them. | Add the export names that the framework reads. |
+| The plugin is `INACTIVE`. | No package in `package.json` matches `enablers`. | Fix the package name or switch to `detection`. |
+| The plugin doesn't appear in `plugin-check`. | Fallow couldn't locate the file. | Name it `fallow-plugin-*` in the project root, or list it in `plugins`. |
+| Framework files still show as unused. | The glob doesn't match your file paths. | Compare the glob against `fallow list --files`. All paths are relative to the project root. |
+| Framework files are used, but their exports are flagged. | `usedExports` doesn't list those export names. | Add the exports the framework reads. |
 
 ## Related
 
-- Next: [Plugins](/concepts/plugins). Read it to see when fallow turns a plugin on, and what a plugin can change.
-- [`fallow plugin-schema`](/cli/plugin-schema): each field of a plugin file.
-- [`fallow plugin-check`](/cli/plugin-check): the output of the check.
+- Next: [Plugins](/concepts/plugins). Explains when fallow activates a plugin and what a plugin can declare.
+- [`fallow plugin-schema`](/cli/plugin-schema): every field supported in a plugin file.
+- [`fallow plugin-check`](/cli/plugin-check): validation output and JSON details.

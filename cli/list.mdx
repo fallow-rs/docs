@@ -1,13 +1,13 @@
 ---
 title: "fallow list"
-description: "fallow list shows the files, entry points, plugins, boundaries, workspaces and startup import weight that fallow finds."
+description: "Options, entry-point discovery rules, output fields, and exit codes for fallow list, inspecting files, plugins, boundaries, and startup weight."
 keywords: ["fallow list", "entry points", "plugins", "boundaries", "startup import weight", "workspace diagnostics", "cli reference"]
 icon: "terminal"
 ---
 
-Show what fallow finds in the project before it analyzes: files, [entry points](/concepts/entry-points), [plugins](/concepts/plugins), boundary zones, workspaces and the startup import weight.
+Inspect what fallow discovers before running analysis: source files, [entry points](/concepts/entry-points), [plugins](/concepts/plugins), boundary zones, workspaces, and startup import weight.
 
-For a walk from an unexpected finding to its cause, read [Trace a finding](/guides/trace-a-finding).
+For a walkthrough from an unexpected finding to its root cause, see [Trace a finding](/guides/trace-a-finding).
 
 ## Synopsis
 
@@ -40,86 +40,86 @@ The [global options](/cli/global-flags) are in these groups: [Project](/cli/glob
 
 {/* generated:end */}
 
-Without an option, fallow shows the plugins, the files and the entry points. Fallow finds the entry points with the same plugins as [`fallow dead-code`](/cli/dead-code), so the two commands agree. A `PATH` limits the list, and fallow still reads the whole project.
+Without section flags, fallow prints active plugins, discovered files, and entry points. It uses the same plugin discovery as [`fallow dead-code`](/cli/dead-code), so both commands agree. Passing `PATH` narrows the listed items while still building the full project graph.
 
 ## Option details {#option-details}
 
-These sections tell how fallow finds the entry points that `--entry-points` shows, and which files it counts as reachable from them. [Entry points](/concepts/entry-points) explains the concept.
+The sections below explain how fallow discovers the entry points shown by `--entry-points` and determines which files are reachable from them. See [Entry points](/concepts/entry-points) for the core concept.
 
 ### Entry points from scripts {#script-entry-points}
 
-Fallow reads each command in the `package.json` scripts of the root package and of each workspace package. A file that a command runs becomes an entry point with the label `package.json script`:
+Fallow parses every command in `package.json` scripts across the root and all workspaces, marking executed files as entry points labeled `package.json script`:
 
-- A file path argument, for example `node scripts/seed.js`.
-- A `--config` argument, for example `jest --config jest.e2e.config.ts`.
-- The command after an env wrapper or a package manager runner: `cross-env`, `dotenv`, `env`, `npx`, `pnpx`, `yarn dlx`, `pnpm exec`, `npm exec --`, `yarn run`, `bun run`, `varlock run --` and `dotenvx run --`. Fallow also removes the flags of these prefixes, for example `dotenv -e .env.ci --` and `pnpm --filter web exec`.
-- A script call, for example `npm run lint -- src/a.ts` or `yarn lint src/a.ts`. Fallow reads the body of the `lint` script with the extra arguments, as the package manager does. npm forwards positional arguments without `--`, and reads a `-` argument before `--` as npm config.
-- `yarn node <file>`, which runs the file with Node.js.
+- File path arguments, such as `node scripts/seed.js`.
+- `--config` arguments, such as `jest --config jest.e2e.config.ts`.
+- Commands behind env wrappers or runners: `cross-env`, `dotenv`, `env`, `npx`, `pnpx`, `yarn dlx`, `pnpm exec`, `npm exec --`, `yarn run`, `bun run`, `varlock run --`, and `dotenvx run --` (stripping wrapper flags like `dotenv -e .env.ci --` or `pnpm --filter web exec`).
+- Indirect script calls such as `npm run lint -- src/a.ts` or `yarn lint src/a.ts`. Fallow expands the target script with the forwarded arguments just as the package manager does (npm forwards positional args without `--` and treats leading `-` flags before `--` as npm config).
+- `yarn node <file>`, which executes the file with Node.js.
 
-A `tsc` or `tsgo` command with a project, for example `tsc -p test/types` or `tsc -b checks/tsconfig.check.json`, type-checks the files of that `tsconfig.json`. A directory path reads its `tsconfig.json`. The files that its `include` and `files` select, without its `exclude`, become entry points with the label `typescript`. Fallow adds these entry points only for a project of type tests in a subdirectory:
+`tsc` and `tsgo` invocations with a project flag (`tsc -p test/types`, `tsc -b checks/tsconfig.check.json`) type-check that `tsconfig.json` (or the directory's `tsconfig.json`). Matching files from `include` and `files` (minus `exclude`) become `typescript` entry points, only for subdirectory type-test projects meeting all three conditions:
 
-- The config is not in the package root, and its directory has no `package.json` with a `name`.
-- The config does not build output. It sets `noEmit`, or it sets none of `outDir`, `composite`, `declaration` and `emitDeclarationOnly`.
-- Each `include` pattern and each `files` path stays inside the config directory. A project such as `tsc -p src/node` with `"include": ["./", "../shared"]` type-checks a part of the package source. Its files get no entry points, so fallow reports their unused exports and class members.
+- The config is not at the package root, and its directory has no named `package.json`.
+- The config does not emit build output: it sets `noEmit`, or omits all of `outDir`, `composite`, `declaration`, and `emitDeclarationOnly`.
+- Every `include` pattern and `files` path stays inside the config directory. A config like `tsc -p src/node` with `"include": ["./", "../shared"]` type-checks regular package source, so fallow skips adding entry points and still reports unused exports and class members there.
 
-A command can select other workspace packages or another directory. Fallow then resolves the file arguments in the directory of each selected package:
+When a command targets specific workspace packages or another directory, fallow resolves file arguments relative to each targeted directory:
 
 | Command form | Example |
 |:--|:--|
-| One package by name | `yarn workspace web node scripts/a.ts`, `npm exec -w web -- tsx scripts/a.ts` |
-| A pnpm filter | `pnpm --filter web exec tsx scripts/a.ts`. A filter can be a name, a name glob (`'@acme/*'`), a directory (`./packages/*`) or an exclusion (`'!web'`). |
-| Each package | `pnpm -r exec tsx scripts/a.ts`, `yarn workspaces foreach -A exec tsx scripts/a.ts`, `yarn workspaces run gen scripts/a.ts`, `npm --workspaces run gen -- scripts/a.ts` |
-| Another directory | `pnpm -C docs exec tsx scripts/a.ts`, `npm --prefix packages/web run gen -- scripts/a.ts`, `yarn --cwd packages/web gen scripts/a.ts` |
+| Single package by name | `yarn workspace web node scripts/a.ts`, `npm exec -w web -- tsx scripts/a.ts` |
+| pnpm filter | `pnpm --filter web exec tsx scripts/a.ts` (supports names, name globs `'@acme/*'`, directories `./packages/*`, and exclusions `'!web'`) |
+| All packages | `pnpm -r exec tsx scripts/a.ts`, `yarn workspaces foreach -A exec tsx scripts/a.ts`, `yarn workspaces run gen scripts/a.ts`, `npm --workspaces run gen -- scripts/a.ts` |
+| Alternate directory | `pnpm -C docs exec tsx scripts/a.ts`, `npm --prefix packages/web run gen -- scripts/a.ts`, `yarn --cwd packages/web gen scripts/a.ts` |
 
-- When several packages are selected, a file becomes an entry point in each package where the file exists.
-- `pnpm -w`, `yarn workspaces foreach -A`, and a selection by the name or directory of the root package include the root package. `--include-workspace-root` adds the root package in pnpm and npm. Without it, `pnpm -r`, `yarn workspaces run` and `npm --workspaces` leave the root package out.
-- These forms make no entry point: a pnpm dependency or change filter (`web...`, `[origin/main]`), the `yarn workspaces foreach` options `--since`, `--recursive`, `--from`, `--worktree` and `--no-private`, and the task runners `turbo`, `nx` and `lerna`. The binary still counts as a used dependency.
+- When multiple packages are targeted, a file becomes an entry point in every selected package where it exists.
+- `pnpm -w`, `yarn workspaces foreach -A`, and explicit root name or directory selectors include the root package; `--include-workspace-root` adds it for pnpm and npm. Otherwise `pnpm -r`, `yarn workspaces run`, and `npm --workspaces` exclude the root package.
+- Fallow does not derive entry points from pnpm dependency or change filters (`web...`, `[origin/main]`), `yarn workspaces foreach` flags (`--since`, `--recursive`, `--from`, `--worktree`, `--no-private`), or task runners (`turbo`, `nx`, `lerna`), though the binary itself still counts as a used dependency.
 
 #### Formatter and linter targets {#formatter-and-linter-targets}
 
-A formatter or a linter reads its file arguments, but it does not run them. So `oxlint src/`, `eslint src/a.ts` and `prettier --check "**/*.ts"` make no entry point. This is also true in each command form above. Fallow knows these tools: alex, Biome, CSpell, dependency-cruiser, dprint, EditorConfig checkers, ember-template-lint, ESLint (also `eslint_d`), HTMLHint, jscpd, JSHint, madge, markdownlint, markuplint, Oxfmt, Oxlint, Prettier, remark, Secretlint, Standard, Stylelint, textlint, TSLint and XO.
+Formatters and linters read files without executing them, so `oxlint src/`, `eslint src/a.ts`, and `prettier --check "**/*.ts"` create no entry points in any of the command forms above. Fallow recognizes: alex, Biome, CSpell, dependency-cruiser, dprint, EditorConfig checkers, ember-template-lint, ESLint (including `eslint_d`), HTMLHint, jscpd, JSHint, madge, markdownlint, markuplint, Oxfmt, Oxlint, Prettier, remark, Secretlint, Standard, Stylelint, textlint, TSLint, and XO.
 
-The tool is still a used dependency, and its `--config` file is still an entry point. A module that the tool loads through a flag also stays reachable:
+The tool package still counts as a used dependency, its `--config` file remains an entry point, and modules loaded via flags stay reachable:
 
-- A formatter, parser or reporter, for example `eslint -f ./tools/formatter.js`.
-- A plugin, for example `prettier --plugin=./tools/plugin.mjs` or `remark --use ./plugins/lint.mjs`.
-- A rule directory, for example `eslint --rulesdir ./rules`. The source files directly in that directory stay reachable.
+- Formatters, parsers, or reporters (for example `eslint -f ./tools/formatter.js`).
+- Plugins (for example `prettier --plugin=./tools/plugin.mjs` or `remark --use ./plugins/lint.mjs`).
+- Rule directories (for example `eslint --rulesdir ./rules`, keeping source files directly inside that directory reachable).
 
 #### Directory arguments {#directory-arguments}
 
-A runtime such as `node`, `tsx`, `bun` or `deno run` runs one module. Its argument resolves as Node.js resolves it: the exact file, the file with a JavaScript or TypeScript extension, then the index file of a directory. So `node scripts/process-messages` makes `scripts/process-messages/index.js` an entry point.
+Runtimes such as `node`, `tsx`, `bun`, and `deno run` execute a single module and resolve arguments like Node.js (exact file, JS/TS extension, then directory index), so `node scripts/process-messages` marks `scripts/process-messages/index.js` as an entry point.
 
-Another program takes paths and filters. A directory that a test runner, a bundler or a linter gets is not a module. So `vitest run src/lib/` does not make `src/lib/index.ts` an entry point, and fallow still reports the unused exports of that file. A shell runs a script file, but not a directory.
+Other programs accept directory paths as filters, not modules: `vitest run src/lib/` does not mark `src/lib/index.ts` as an entry point, keeping its unused exports reportable. Shells execute script files, not directories.
 
-An argument with an extension that is not a script extension names only that file. `bash scripts/deploy.sh` does not make `scripts/deploy.ts` an entry point.
+Arguments with non-script extensions match only that exact file: `bash scripts/deploy.sh` does not mark `scripts/deploy.ts` as an entry point.
 
-These rules apply in `package.json` scripts, Nx `run-commands` targets, Vite+ tasks, CI files and infrastructure files.
+These resolution rules apply across `package.json` scripts, Nx `run-commands` targets, Vite+ tasks, CI workflows, and infrastructure files.
 
 #### File utilities {#file-utilities}
 
-A shell utility that copies, moves, deletes, searches or changes files runs none of its arguments. So `cp ./README.md ./lib` makes no entry point. This applies to `awk`, `cat`, `chmod`, `chown`, `cp`, `echo`, `grep`, `head`, `ln`, `ls`, `mkdir`, `mv`, `rimraf`, `rm`, `rmdir`, `sed`, `sleep`, `sort`, `tail`, `tee`, `touch`, `uniq` and `wc`. `find`, `xargs` and the shells can run another program, so their arguments keep the normal rules: `xargs node scripts/run.js` keeps `scripts/run.js` as an entry point.
+Shell utilities that copy, move, delete, search, or transform files never execute their arguments, so `cp ./README.md ./lib` creates no entry points. This applies to `awk`, `cat`, `chmod`, `chown`, `cp`, `echo`, `grep`, `head`, `ln`, `ls`, `mkdir`, `mv`, `rimraf`, `rm`, `rmdir`, `sed`, `sleep`, `sort`, `tail`, `tee`, `touch`, `uniq`, and `wc`. Commands that invoke other programs (`find`, `xargs`, and shells) keep normal resolution, so `xargs node scripts/run.js` marks `scripts/run.js` as an entry point.
 
 #### Commands that read files as data {#ignore-command-entries}
 
-A code generator that reads `src/**/*.ts` does not run those files. Add its name to [`ignoreCommandEntries`](/reference/config-dead-code#ignorecommandentries), and its file arguments make no entry point:
+If a code generator reads `src/**/*.ts` as data without running those files, add it to [`ignoreCommandEntries`](/reference/config-dead-code#ignorecommandentries) so its arguments do not become entry points:
 
 ```jsonc
 { "ignoreCommandEntries": ["my-codegen"] }
 ```
 
-The key applies to `package.json` scripts, CI files and infrastructure files, also when a script call runs the command. `["*"]` turns off the entry points of each command. It also drops the modules that a linter loads through a flag, so list those files in `entry`. The key does not change a command that a plugin reads from a tool config, for example the Playwright `webServer.command`.
+This applies across `package.json` scripts, CI files, and infrastructure files, including indirect script calls. `["*"]` disables command-based entry points everywhere (including modules loaded via linter flags, which you should then add to `entry`), without affecting commands parsed by plugins from tool configs such as Playwright's `webServer.command`.
 
 ### Entry points from CI and infrastructure files {#infrastructure-entry-points}
 
-A worker or a migration script often starts from a Dockerfile or a CI job, not from an import. Fallow reads these files and makes each file that a command runs an entry point. The rules of the scripts above apply to these commands too.
+Workers and migration scripts often launch from a Dockerfile or CI job instead of an import. Fallow scans these files using the same command rules as above:
 
-| File | Place | What fallow reads |
+| File | Location | What fallow reads |
 |:--|:--|:--|
-| `Dockerfile`, `Dockerfile.*`, `*.Dockerfile` | The project root, `config/`, `docker/`, `deploy/` and `.docker/` | `RUN`, `CMD` and `ENTRYPOINT`, in shell form and in exec form, also the source files of an `esbuild` command |
-| `Procfile` | The project root | Each process |
-| `fly.toml`, `fly.*.toml` | The project root | `release_command`, `cmd`, and each key under `[processes]` |
-| `.gitlab-ci.yml`, `.github/workflows/*.yml` | The project root | The commands of each step |
-| `action.yml`, `action.yaml` | The project root, `.github/actions/<name>/` and `.github/actions/<group>/<name>/` | The `run` steps of a composite action |
+| `Dockerfile`, `Dockerfile.*`, `*.Dockerfile` | Project root, `config/`, `docker/`, `deploy/`, and `.docker/` | `RUN`, `CMD`, and `ENTRYPOINT` (shell and exec forms), plus source files passed to `esbuild` |
+| `Procfile` | Project root | Every process entry |
+| `fly.toml`, `fly.*.toml` | Project root | `release_command`, `cmd`, and every key under `[processes]` |
+| `.gitlab-ci.yml`, `.github/workflows/*.yml` | Project root | Commands in every step |
+| `action.yml`, `action.yaml` | Project root, `.github/actions/<name>/`, and `.github/actions/<group>/<name>/` | `run` steps of composite actions |
 
 ```dockerfile
 # Fallow makes scripts/migrate.ts and src/worker.ts entry points
@@ -130,7 +130,7 @@ CMD ["node", "src/worker.ts"]
 
 #### CI working directories {#ci-working-directories}
 
-A GitHub Actions step runs in its `working-directory`. Fallow resolves the file arguments of the step in that directory. It reads the value of the step, and the `defaults.run.working-directory` of the job and of the workflow. The innermost value applies.
+Fallow resolves GitHub Actions file arguments inside the step's active `working-directory`, checking the step, job `defaults.run.working-directory`, and workflow `defaults.run.working-directory` (innermost wins):
 
 ```yaml
 jobs:
@@ -145,25 +145,25 @@ jobs:
       - run: tsx $GITHUB_WORKSPACE/scripts/check.ts
 ```
 
-- A path that starts with `$GITHUB_WORKSPACE/`, `${{ github.workspace }}/`, `${{ env.GITHUB_WORKSPACE }}/` or the GitLab `$CI_PROJECT_DIR/` resolves from the project root.
-- In a composite action, a path that starts with `${{ github.action_path }}/` resolves from the directory of the action.
-- When the directory is a workspace package, a script call such as `npm run gen` uses the scripts of that package.
-- A directory that is known only at run time, such as `${{ matrix.name }}`, or a directory outside the project, such as `${{ runner.temp }}`, makes no entry point for a relative path.
-- `working-directory` under `with:` is an input of an action. It does not change the directory of a `run` step.
+- Paths starting with `$GITHUB_WORKSPACE/`, `${{ github.workspace }}/`, `${{ env.GITHUB_WORKSPACE }}/` or GitLab `$CI_PROJECT_DIR/` resolve from the project root.
+- In composite actions, paths starting with `${{ github.action_path }}/` resolve from the action's directory.
+- If the working directory is a workspace package, script calls like `npm run gen` resolve against that package's scripts.
+- Dynamic directories (`${{ matrix.name }}`) and paths outside the project (`${{ runner.temp }}`) produce no entry points for relative paths.
+- `working-directory` under `with:` is an action input and does not affect `run` steps.
 
-The working directory changes only the file arguments. A binary in the step counts as a used dependency in each directory.
+Working directories affect only file arguments; binaries in the step count as used dependencies regardless of directory.
 
 #### Commands outside a `run` value {#ci-commands-outside-run}
 
-Fallow also finds the files that a workflow runs from these places:
+Fallow also extracts workflow entry points from:
 
-- **A matrix value.** When a step is only `run: ${{ matrix.project.command }}`, fallow reads the `command` values under `project` in the `matrix` of the same job, also under `include`.
-- **An `actions/github-script` step.** In the `script` input, a path after `${process.env.GITHUB_WORKSPACE}/` or `${{ github.workspace }}/`, and a `require('./path')`, resolve from the project root. A relative `import('./path')` resolves from the action itself, so fallow does not read it.
-- **A step `env` variable.** When the whole value of a step `env` entry is an anchor such as `${{ github.action_path }}`, a path that starts with that variable resolves like the anchor.
+- **Matrix values.** When a step is only `run: ${{ matrix.project.command }}`, fallow reads `command` values under `project` in that job's `matrix` (including `include`).
+- **`actions/github-script` steps.** Inside `script`, paths after `${process.env.GITHUB_WORKSPACE}/` or `${{ github.workspace }}/` and `require('./path')` resolve from the project root. Relative `import('./path')` calls resolve from the action itself and are skipped.
+- **Step `env` variables.** If a step `env` variable equals an anchor such as `${{ github.action_path }}`, paths prefixed with that variable resolve relative to that anchor.
 
 ### Files that a dynamic import loads {#dynamic-imports}
 
-Fallow changes a computed import path into a glob, and counts each matching file as reachable:
+Fallow converts computed import paths into globs and marks matching files as reachable:
 
 | Pattern | Example | Glob |
 |:--|:--|:--|
@@ -172,39 +172,39 @@ Fallow changes a computed import path into a glob, and counts each matching file
 | `import.meta.glob` | `import.meta.glob("./modules/*.ts")` | `./modules/*.ts` |
 | `require.context` | `require.context("./themes", true, /\.css$/)` | `./themes/**/*.css` |
 
-- The static text of a template literal, a concatenation or a `require.context` directory matches only itself. `` import(`./[id]/${name}.js`) `` matches `./[id]/view.js`.
-- A pattern that is not a valid glob gives a warning and matches no file.
-- A match uses each value export of the file, also `default`. A type export of a matched file is used only by an import that names it.
-- An `import()` of a `const` string, such as `const p = "./x"; import(p)`, loads `./x`.
+- Literal text in template literals, concatenations, and `require.context` directories matches literally (so `` import(`./[id]/${name}.js`) `` matches `./[id]/view.js`).
+- Invalid glob patterns emit a warning and match nothing.
+- Matched files mark all value exports (including `default`) as used; type exports stay used only if explicitly imported.
+- `import()` of a `const` string (`const p = "./x"; import(p)`) resolves directly to `./x`.
 
-An `import.meta.glob` pattern can use the groups `@(..)`, `?(..)`, `+(..)`, `*(..)` and `!(..)`, as Vite does. In an array, an entry that starts with `!` excludes files from each other entry of the call, and fallow can report an excluded file as unused:
+`import.meta.glob` supports extglob groups (`@(..)`, `?(..)`, `+(..)`, `*(..)`, `!(..)`) like Vite. In an array, `!` entries exclude files from the other patterns, allowing fallow to report excluded files as unused:
 
 ```ts
 // ./pages/skip.js is not loaded, so fallow can report it as unused
 const pages = import.meta.glob(["./pages/*.js", "!./pages/skip.js"]);
 ```
 
-- Fallow applies a `!` entry that starts with `./`, `../` or `**`. Another `!` entry needs the alias resolver of Vite, so fallow keeps the files.
-- A `**` entry matches from the common base directory of the other entries. Next to `./pages/*.js`, `!**/pages/a.js` excludes nothing.
+- Fallow applies `!` exclusions starting with `./`, `../`, or `**`. Other `!` patterns depend on Vite's alias resolver, so fallow keeps those files.
+- `**` patterns match relative to the common base directory of the positive patterns (next to `./pages/*.js`, `!**/pages/a.js` excludes nothing).
 
-The options object of an `import.meta.glob` call decides which exports of each match are used:
+The `import.meta.glob` options object determines which exports of matched files count as used:
 
-| Options | Used exports of each match |
+| Options | Used exports per match |
 |:--|:--|
-| No options | Each value export |
-| `query: '?raw'` or `query: '?url'`, also in a longer query such as `'?url&inline'` | None. The file stays reachable. |
-| `as: 'raw'` or `as: 'url'` | None. The file stays reachable. |
-| `import: 'default'` or `import: '<name>'`, without a query | Only that export |
-| `import: '*'` | Each value export |
-| Another query, such as `'?inline'` | Each value export |
+| No options | All value exports |
+| `query: '?raw'` or `query: '?url'` (including combined queries like `'?url&inline'`) | None (file stays reachable) |
+| `as: 'raw'` or `as: 'url'` | None (file stays reachable) |
+| `import: 'default'` or `import: '<name>'` without a query | Only that export |
+| `import: '*'` | All value exports |
+| Any other query (such as `'?inline'`) | All value exports |
 
-Fallow also uses each value export when the options are not an object literal, when they hold a spread, or when an option value is not a string literal.
+Fallow falls back to marking all value exports as used if the options argument is not a plain object literal, contains a spread, or has a non-literal option value.
 
-A path in `new URL("./lib/sign.ts", import.meta.url)` uses the `default` export of the module, because a build tool or a script runner can load the module and call that export. The other exports stay reportable. A `new URL()` that a `Worker` or `SharedWorker` constructor gets uses no export, because a worker runs the module as a script. A path without an extension, such as `new URL("./services", import.meta.url)`, also uses no export.
+`new URL("./lib/sign.ts", import.meta.url)` marks the module's `default` export as used (since build tools or runners may invoke it) while leaving other exports reportable. `new URL()` passed to `Worker` or `SharedWorker`, and extensionless paths like `new URL("./services", import.meta.url)`, mark the file reachable without marking any exports as used.
 
 ### Re-export chains {#re-export-chains}
 
-Fallow follows `export *` and `export { a } from` through each level of barrel files to the file that defines the name. When two `export *` sources give the same name, ECMAScript treats the name as ambiguous, and the barrel does not export it. Fallow then reports none of the declarations that give that name, until you fix the collision. [`fallow trace FILE:NAME`](/cli/trace) shows the sources of the name in `star_export_ambiguity`.
+Fallow traces `export *` and `export { a } from` across arbitrarily nested barrel files to the declaring module. When two `export *` sources export the same name, ECMAScript treats the name as ambiguous and the barrel drops it; fallow suppresses reporting those declarations until the collision is resolved. [`fallow trace FILE:NAME`](/cli/trace) reports the conflicting sources under `star_export_ambiguity`.
 
 ## Output
 
@@ -219,9 +219,9 @@ src/index.ts (package.json main)
 src/math.test.ts (vitest)
 ```
 
-Each entry point shows its source in parentheses: a plugin name, a `package.json` field, or a script key.
+Each entry point shows its source in parentheses: plugin name, `package.json` field, or script key.
 
-With `--format json`, the output has the fields of the options that you pass: `files` and `file_count`, `entry_points` and `entry_point_count` (each entry point has `path`, `source` and `script` for a script entry), `plugins`, `workspaces` and `workspace_count`, `boundaries`, `entry_weight`, and `workspace_diagnostics`. The [JSON output reference](/reference/json-output) has each field.
+With `--format json`, fallow outputs fields matching your selected flags: `files` and `file_count`, `entry_points` and `entry_point_count` (`path`, `source`, and `script` for script entries), `plugins`, `workspaces` and `workspace_count`, `boundaries`, `entry_weight`, and `workspace_diagnostics`. See the [JSON output reference](/reference/json-output) for all fields.
 
 ### Startup import weight {#startup-import-weight}
 
@@ -242,78 +242,78 @@ src/index.ts (package.json main)
     src/services/orders.ts:2 -> src/services/catalog.ts  139 B, 1 module
 ```
 
-For each runtime entry point, fallow counts the project modules that it reaches, in three groups:
+For each runtime entry point, fallow groups reachable project modules into three buckets:
 
 | Group | Modules |
 |:--|:--|
-| `eager` | Load before the entry runs: static `import`, `export ... from`, `require()`, and `import.meta.glob` with `eager: true`. |
-| `deferred` | Load on demand: `import()` and a lazy `import.meta.glob`. |
-| `out of thread` | Load in another thread or process: a worker URL, `child_process.fork`, a pino transport or a `module.register` hook. |
+| `eager` | Loaded before the entry runs: static `import`, `export ... from`, `require()`, and `import.meta.glob` with `eager: true`. |
+| `deferred` | Loaded on demand: `import()` and lazy `import.meta.glob`. |
+| `out of thread` | Loaded in another thread or process: worker URLs, `child_process.fork`, pino transports, or `module.register` hooks. |
 
-The unit is the size of the source files on disk, so the number is not a bundle size. Test and config entry points are not runtime entries. `eager packages` lists the packages on the eager path, and fallow does not measure their size. Each line under `imports that keep the most bytes eager` gives one import and the bytes that leave the eager group when that import becomes an `import()`.
+Sizes reflect raw source bytes on disk, not bundled size. Test and config entry points are excluded. `eager packages` lists third-party packages on the eager path without measuring their size. Each line under `imports that keep the most bytes eager` shows how many bytes leave the eager bucket if that import becomes a dynamic `import()`.
 
-In JSON, `entry_weight` has `unit`, `entry_count` and `entries`. Each entry has `path`, `source`, `eager_modules`, `eager_bytes`, `eager_css_bytes`, `deferred_modules`, `deferred_bytes`, `out_of_thread_modules`, `out_of_thread_bytes`, `eager_package_count`, `eager_packages` and `dominating_imports`.
+In JSON, `entry_weight` contains `unit`, `entry_count`, and `entries`, where each entry has `path`, `source`, `eager_modules`, `eager_bytes`, `eager_css_bytes`, `deferred_modules`, `deferred_bytes`, `out_of_thread_modules`, `out_of_thread_bytes`, `eager_package_count`, `eager_packages`, and `dominating_imports`.
 
 ### Startup weight against a baseline {#gate-the-startup-weight-in-ci}
 
-`--save-regression-baseline <PATH>` saves `eager_bytes`, `eager_modules` and the eager packages of each entry. The file keeps the counts that `fallow dead-code --save-regression-baseline` wrote. `--regression-baseline <PATH>` compares a run with the file and adds `entry_weight.regression` to the JSON output. Each row has `baseline_eager_bytes`, `current_eager_bytes`, `new_eager_packages` and `exceeded`. `--fail-on-regression` makes the run exit with code 1 when an entry grows by more than `--tolerance`: a byte count such as `1024`, or a percentage such as `5%`. A new entry never fails the gate. A run with a `PATH` cannot save a baseline.
+`--save-regression-baseline <PATH>` saves `eager_bytes`, `eager_modules`, and eager packages per entry while preserving counts written by `fallow dead-code --save-regression-baseline`. `--regression-baseline <PATH>` compares against that file and adds `entry_weight.regression` to JSON output (`baseline_eager_bytes`, `current_eager_bytes`, `new_eager_packages`, and `exceeded`). `--fail-on-regression` exits with code 1 if any entry grows beyond `--tolerance` (bytes such as `1024`, or percentage such as `5%`). New entries never fail the gate. Saving a baseline is disallowed when passing a positional `PATH`.
 
 ### Boundaries {#boundaries}
 
-`--boundaries` shows each zone with its file count and patterns, the rules (which zones each zone can import), the public files of each zone, and the logical groups of `autoDiscover`. Without a `boundaries` config, the output is `Boundaries: not configured`. In JSON, `kind` is `"list-boundaries"`. See [Architecture boundaries](/configuration/boundaries).
+`--boundaries` prints every zone with its file count and patterns, allowed-import rules, public files, and `autoDiscover` logical groups. Without a `boundaries` config, it prints `Boundaries: not configured`. In JSON, `kind` is `"list-boundaries"`. See [Architecture boundaries](/configuration/boundaries).
 
 ### Workspace diagnostics {#workspace-diagnostics}
 
-A problem in the workspace setup gives an entry in `workspace_diagnostics`. Each entry has a `kind`, a `path` and a `message`. `degrades_analysis: true` marks an entry that makes the findings less complete. The JSON output of `dead-code`, `dupes` and `health` holds the same array.
+Workspace setup problems appear in `workspace_diagnostics`, each with `kind`, `path`, and `message` (plus `degrades_analysis: true` when completeness is affected). `dead-code`, `dupes`, and `health` emit the same array in JSON output.
 
 | `kind` | Problem | Fix |
 |:--|:--|:--|
-| `malformed-package-json` | The `package.json` of a workspace does not parse. Fallow drops the workspace. | Correct the JSON syntax, or remove the directory from the workspace pattern. |
-| `glob-matched-no-package-json` | A workspace pattern matches a directory without a `package.json`. | Add a `package.json`, make the pattern narrower, or add the directory to `ignorePatterns`. |
-| `workspace-glob-outside-root` | A workspace pattern points outside the project root. Fallow skips it. | Move the package into the project root, or run fallow with `--root` set to a directory that holds both. |
-| `workspace-pattern-dir-missing` | A workspace pattern names a directory that does not exist. Fallow then does not report unused catalog entries. | Create the directory before the run, or remove the pattern. |
-| `undeclared-workspace` | A directory has a `package.json` with a name or dependencies, and no pattern declares it. | Add the directory to the workspace patterns, to [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns), or to `ignorePatterns`. |
-| `nested-project-root` | A directory has its own `package.json` and also a `pnpm-workspace.yaml` or a lockfile. Fallow analyzes it as a workspace. | None needed. To leave the project out, add it to `ignorePatterns`. |
-| `malformed-tsconfig` | A `tsconfig.json` does not parse. | Correct the JSON syntax. Until then, fallow ignores the references, path aliases and compiler options of the file. |
+| `malformed-package-json` | Workspace `package.json` failed to parse; fallow drops that workspace. | Fix the JSON syntax, or exclude the directory from workspace patterns. |
+| `glob-matched-no-package-json` | Workspace pattern matched a directory with no `package.json`. | Add a `package.json`, narrow the pattern, or add the directory to `ignorePatterns`. |
+| `workspace-glob-outside-root` | Workspace pattern points outside the project root; fallow skips it. | Move the package inside the root, or pass `--root` pointing to a common parent directory. |
+| `workspace-pattern-dir-missing` | Workspace pattern points to a nonexistent directory, disabling unused catalog entry checks. | Create the directory before running, or remove the pattern. |
+| `undeclared-workspace` | Directory has a `package.json` with a name or dependencies but matches no workspace pattern. | Add it to workspace patterns, [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns), or `ignorePatterns`. |
+| `nested-project-root` | Directory has its own `package.json` plus a `pnpm-workspace.yaml` or lockfile; fallow treats it as a workspace. | None needed; add to `ignorePatterns` to exclude it. |
+| `malformed-tsconfig` | `tsconfig.json` failed to parse; fallow ignores its references, path aliases, and compiler options. | Fix the JSON syntax. |
 | `tsconfig-reference-dir-missing` | A `references[].path` in `tsconfig.json` does not exist. | Update or remove the reference, or restore the directory. |
-| `malformed-pnpm-workspace-yaml` | `pnpm-workspace.yaml` does not parse. Fallow skips the catalog checks. | Indent each continuation line of a quoted value or a list deeper than its key. `pnpm install` can accept the file, but `pnpm add` rejects it. |
-| `excluded-by-default-ignore` | A built-in ignore pattern, for example `**/dist/**`, removed source files. The entry has `pattern`, `file_count` and `directory_count`. | To analyze the files, add a `!` exception such as `!src/**/build/**` to `ignorePatterns`. |
-| `bun-lockb-override-resolution-skipped`, `bun-lock-override-resolution-skipped`, `pnpm-lock-override-resolution-skipped`, `npm-lock-override-resolution-skipped` | Fallow cannot read a lockfile, so it skips the check for unused dependency overrides. | Run `bun install --save-text-lockfile` to write a text `bun.lock`, or delete a stale `bun.lockb`. For the other lockfiles, resolve the merge-conflict markers, or run the install of the package manager again. |
-| `pnpm-workspace-overrides-ignored` | The pnpm version ignores the `overrides` of `pnpm-workspace.yaml`. The `cause` field gives the reason. | With `cause: "pnpm-version"`, set `packageManager` to pnpm 10.5.1 or later, or move the entries to `pnpm.overrides`. With `cause: "package-json-overrides"`, keep the entries in one source. |
+| `malformed-pnpm-workspace-yaml` | `pnpm-workspace.yaml` failed to parse; fallow skips catalog checks. | Indent continuation lines of quoted values or lists deeper than their key (`pnpm install` may tolerate this, while `pnpm add` rejects it). |
+| `excluded-by-default-ignore` | A built-in ignore pattern (such as `**/dist/**`) excluded source files (`pattern`, `file_count`, `directory_count`). | Add a `!` negation such as `!src/**/build/**` to `ignorePatterns` to include them. |
+| `bun-lockb-override-resolution-skipped`, `bun-lock-override-resolution-skipped`, `pnpm-lock-override-resolution-skipped`, `npm-lock-override-resolution-skipped` | Unreadable lockfile; fallow skips unused dependency override checks. | Run `bun install --save-text-lockfile` (or remove a stale `bun.lockb`), resolve merge conflicts, or re-run package install. |
+| `pnpm-workspace-overrides-ignored` | Your pnpm version ignores `overrides` in `pnpm-workspace.yaml` (`cause` explains why). | For `cause: "pnpm-version"`, set `packageManager` to pnpm 10.5.1+ or move entries to `pnpm.overrides`. For `cause: "package-json-overrides"`, keep overrides in one place. |
 
-Other kinds report files that fallow skipped because of their size or because they are minified. Treat an unknown `kind` as a new diagnostic. A malformed root `package.json` stops the run with exit code 2.
+Other kinds report files skipped due to size or minification; treat unknown `kind` values as additional diagnostics. A malformed root `package.json` stops execution with exit code 2.
 
 ## Exit codes
 
 | Code | Meaning |
 |:--|:--|
-| `0` | The list completed. |
-| `1` | `--fail-on-regression` is set, and an entry grew by more than the tolerance. |
-| `2` | Invalid input, for example a malformed root `package.json`. |
+| `0` | Listing completed. |
+| `1` | `--fail-on-regression` is set and an entry grew past the tolerance. |
+| `2` | Invalid input, such as a malformed root `package.json`. |
 
 See [Exit codes](/reference/exit-codes).
 
 ## Examples
 
 ```bash
-# Show the plugins that fallow turned on
+# Show active plugins
 fallow list --plugins
 
-# Show the entry points under one directory
+# Show entry points under one directory
 fallow list src/app --entry-points
 
-# Show the startup import weight as JSON
+# Show startup import weight as JSON
 fallow list --entry-weight --format json
 
-# Save the startup weight on the main branch
+# Save startup weight baseline on main
 fallow list --entry-weight --save-regression-baseline fallow-baselines/regression.json
 
-# Fail when an entry loads more than 5 percent more code at startup
+# Fail if any entry loads over 5 percent more startup code
 fallow list --entry-weight --regression-baseline fallow-baselines/regression.json --fail-on-regression --tolerance 5%
 ```
 
 ## Related
 
-- [`fallow workspaces`](/cli/workspaces): only the workspaces and their diagnostics.
-- [`fallow trace`](/cli/trace#import-path-between-two-modules): why one module loads before an entry runs.
-- [Entry points](/concepts/entry-points): how fallow finds the files that start the analysis.
+- [`fallow workspaces`](/cli/workspaces): workspaces and their diagnostics only.
+- [`fallow trace`](/cli/trace#import-path-between-two-modules): tracing why a module loads before an entry runs.
+- [Entry points](/concepts/entry-points): how fallow finds starting files for analysis.

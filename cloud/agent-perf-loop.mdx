@@ -1,28 +1,28 @@
 ---
 title: "Production CPU feedback for coding agents"
 sidebarTitle: "CPU feedback for agents"
-description: "Give a coding agent the production CPU time of each function, so that it makes the slowest function faster and checks the result."
+description: "Feed production CPU time to your coding agent so it can optimize the hottest functions and verify the speedup after deployment."
 keywords: ["agent performance loop", "Fallow Cloud", "CPU profile", "verify_deployment", "production feedback", "coding agent", "self CPU time", "hosted MCP", "production CPU profiling", "Claude Code hook", "PostToolUse", "file context"]
 icon: "arrows-spin"
 ---
 
-You ask a coding agent to make a service faster. The agent sees the code, but not production. So it cannot tell which function costs the most, or if its change helped. Fallow Cloud gives the agent that feedback. It tells the agent which functions use the most CPU time, and after the next deploy, it tells the agent if the change made them faster.
+When you ask a coding agent to speed up a service, it can read your code, but it's blind to production. Without runtime data, it has to guess which function actually burns CPU and can't verify whether its edit helped. Fallow Cloud closes that loop by showing the agent your hottest functions in production and checking after deployment whether they got faster.
 
-The loop has four steps. After the steps, a real run on the Fallow Cloud API shows each step with its numbers.
+The workflow takes four steps. Below the steps is a real pass on the Fallow Cloud API itself, with actual production numbers.
 
 ## Requirements
 
-- A beacon that sends production coverage. See [Cloud beacon setup](/cloud/beacon).
-- The CPU profiler next to the beacon (`createCpuProfiler` from `@fallow-cli/beacon/profiler`). See [the beacon options](/cloud/hosted-mcp#beacon-options-for-each-signal).
-- The agent connected to the [hosted MCP server](/cloud/hosted-mcp). `get_file_context` and `verify_deployment` are only on the hosted server.
-- A Fallow Cloud organization with the continuous runtime coverage feature. See [the tools](/cloud/hosted-mcp#tools).
-- Each deploy registers its commit SHA, so that Fallow Cloud can compare two deployments.
+- A beacon sending production coverage (see [Cloud beacon setup](/cloud/beacon)).
+- The CPU profiler running alongside the beacon (`createCpuProfiler` from `@fallow-cli/beacon/profiler`; see [beacon options](/cloud/hosted-mcp#beacon-options-for-each-signal)).
+- Your agent connected to the [hosted MCP server](/cloud/hosted-mcp) (`get_file_context` and `verify_deployment` are hosted-only).
+- A Fallow Cloud organization with continuous runtime coverage enabled (see [Tools](/cloud/hosted-mcp#tools)).
+- Each deployment reporting its commit SHA so Fallow Cloud can diff deployments.
 
 ## The loop
 
 <Steps>
   <Step title="Find the function with the most self CPU time">
-    Call `get_cloud_runtime_context` with `state: "called"`. Each function has `performance.cpu`:
+    Call `get_cloud_runtime_context` with `state: "called"`. Every profiled function includes a `performance.cpu` block:
 
     ```json
     {
@@ -34,21 +34,21 @@ The loop has four steps. After the steps, a real run on the Fallow Cloud API sho
     }
     ```
 
-    - `self_ms_per_hour` is the CPU time inside the function itself, per hour of profiled wall time.
-    - `total_ms_per_hour` adds the time of the functions it calls.
-    - `share_of_process` is the part of the non-idle CPU samples of the process.
-    - `state` is `tracked`, `insufficient` (too few samples) or `untracked` (no profile). Use only `tracked` values.
+    - `self_ms_per_hour`: CPU time spent directly inside the function per profiled hour.
+    - `total_ms_per_hour`: self time plus time spent in functions it calls.
+    - `share_of_process`: fraction of non-idle CPU samples for the process.
+    - `state`: `tracked`, `insufficient` (too few samples), or `untracked` (no profile data). Only act on `tracked` entries.
 
-    Sort the functions on `self_ms_per_hour` and take the first one that your code controls. The time of native code (for example a database driver) counts as self time of the project function that calls it. A database call wrapper can be first only because the database is slow. To read one file, call `get_file_context` with `path`.
+    Sort by `self_ms_per_hour` and pick the top function your code actually controls. Native work (like a database driver) rolls up into the self time of the project function calling it, so a thin DB wrapper can top the list simply because the database is slow. To inspect a single file, call `get_file_context` with `path`.
   </Step>
   <Step title="Make it faster and measure it locally">
-    Change the function and open a pull request. Measure the change locally with a benchmark before and after. The production numbers come only after the deploy, so the local benchmark is the first check.
+    Optimize the function and open a pull request, running a local before-and-after benchmark first. Production data only arrives after deploy, so the local benchmark is your fast sanity check.
   </Step>
   <Step title="Deploy and wait for profile windows">
-    The profiler records one window of 10 seconds every 5 minutes. `verify_deployment` compares CPU time when each deployment has enough windows and each side of the function has enough samples. On a deployment that ran for less than 6 hours, it needs 12 windows per deployment (about one hour) and 50 samples per side. Until then, the function has no `slower` or `faster` status.
+    The profiler captures one 10-second window every 5 minutes. `verify_deployment` compares CPU time once both deployments have enough windows and samples. For deployments under 6 hours old, it requires 12 windows per deployment (roughly an hour) and at least 50 samples per side; until then, the function won't get a `slower` or `faster` status.
   </Step>
   <Step title="Verify the deployment">
-    Call `verify_deployment` with the SHA of the deploy and the function:
+    Call `verify_deployment` with the deployment SHA and the target function:
 
     ```json
     {
@@ -58,44 +58,44 @@ The loop has four steps. After the steps, a real run on the Fallow Cloud API sho
     }
     ```
 
-    The base is the previous deployment with production runtime. Set `base` to compare against another SHA. Each function gets a status: `ran`, `slower`, `faster`, `errors_new`, `stopped_running`, `awaiting_runtime` or `not_yet_observed`. The `cpu` block gives both sides.
+    By default, Fallow Cloud compares against the previous deployment with production runtime (pass `base` to compare against a different SHA). Each function receives a status (`ran`, `slower`, `faster`, `errors_new`, `stopped_running`, `awaiting_runtime`, or `not_yet_observed`), and the `cpu` block shows both sides.
 
-    Verify the function that does the work after the change. If the change moves the work into a new function, the old function can stop running. It gets `stopped_running` when both deployments ran for 6 hours or more, else `not_yet_observed`. `stopped_running` sets the verdict to `attention`. Then read the CPU time of the new function with `get_file_context` and compare it with the old function on the base deployment.
+    Point `verify_deployment` at the function doing the work after your refactor. If you moved the hot path into a new function, the old one will stop executing and report `stopped_running` once both deployments have at least 6 hours of runtime (or `not_yet_observed` before that), setting the verdict to `attention`. In that case, read the new function's CPU time with `get_file_context` and compare it directly with the old function on the base deployment.
   </Step>
 </Steps>
 
 ## How verify_deployment finds slower and faster functions
 
-Step 4 depends on the `slower` and `faster` status, so it helps to know how `verify_deployment` sets it. `slower` and `faster` compare the self CPU time per call, not per hour. The CPU time per hour also grows when the function gets more calls, with no change in the code. A night job that calls a function three times as often triples its CPU time per hour.
+`slower` and `faster` compare self CPU time **per call**, not per hour. Total CPU per hour climbs whenever traffic spikes even if the code didn't change (a nightly job calling a function three times as often triples its hourly CPU time).
 
-Self CPU time per call is the self CPU time per profiled hour divided by the production calls per observed hour. A function is `slower` or `faster` when:
+Self CPU time per call is `self_ms_per_hour` divided by production calls per observed hour. `verify_deployment` marks a function `slower` or `faster` when all three hold:
 
-- both sides are `tracked` and both sides have production calls,
-- the CPU time per call changed by a factor of 1.5 or more,
-- the change per call, multiplied by the calls per hour of the new deployment, is 50 ms of CPU time per hour or more.
+- both deployments are `tracked` with production calls,
+- CPU time per call shifted by a factor of 1.5 or more,
+- the per-call delta multiplied by the new deployment's calls per hour adds up to at least 50 ms of CPU time per hour.
 
-The `cpu` block gives these fields, among others:
+Key fields in the `cpu` block:
 
 | Field | Meaning |
 |:------|:--------|
-| `headState`, `baseState` | `tracked`, `insufficient` or `untracked` for each side. |
+| `headState`, `baseState` | `tracked`, `insufficient`, or `untracked` for each deployment. |
 | `headSelfMsPerHour`, `baseSelfMsPerHour` | Self CPU time per profiled hour. |
 | `headCallsPerHour`, `baseCallsPerHour` | Production calls per observed hour. |
-| `headSelfUsPerCall`, `baseSelfUsPerCall` | Self CPU time per call, in microseconds. Null when that side has no production calls. |
-| `selfUsPerCallDelta` | The new value minus the base value. |
+| `headSelfUsPerCall`, `baseSelfUsPerCall` | Self CPU time per call in microseconds (`null` if that side had no calls). |
+| `selfUsPerCallDelta` | New per-call time minus base per-call time. |
 
-The hosted MCP server gives these fields in snake_case.
+The hosted MCP server returns these field names in `snake_case`.
 
-The CPU time per call is an estimate. The profile windows stand for the full observed time. The cost per call also changes with the input of each call. A function that builds one result row per call costs more per call when the rows get wider.
+Keep in mind that per-call CPU time is an estimate extrapolated from 10-second sample windows, and real workloads vary with input shape. A row builder naturally costs more per call when queries return wider rows.
 
 ## A real run
 
-The rules above are easier to follow on a real case. The Fallow Cloud API runs the beacon and the profiler on itself. This is one pass through the loop.
+We run the beacon and CPU profiler on the Fallow Cloud API itself. Here is one full pass through the loop:
 
-1. **Find.** On the base deployment, `toRow` in the database client had the most self CPU time of the project functions. It used 20,535 ms per hour, 6.4% of the process. The function builds one result object per database row, and it ran about 5.5 million times per hour.
-2. **Change.** The change computes the column plan one time per query and keeps one loop per row in a new function, `buildRow`. A local benchmark went from 760 to 520 ns per row.
-3. **Deploy.** The change went to production, and the profiler collected windows for almost 3 hours.
-4. **Verify.** The work moved from `toRow` to `buildRow`, so `toRow` stopped running and gets no CPU status. The comparison is `toRow` on the base deployment against `buildRow` on the new deployment.
+1. **Find.** On the base deployment, `toRow` in our database client topped self CPU time among project functions at 20,535 ms/hour (6.4% of the process). It constructs one result object per row and ran roughly 5.5 million times per hour.
+2. **Change.** We precomputed the column plan once per query and moved the per-row loop into a new helper, `buildRow`. Locally, a microbenchmark dropped from 760 ns to 520 ns per row.
+3. **Deploy.** After shipping to production, we waited nearly 3 hours for profile windows to accumulate.
+4. **Verify.** Because the work moved from `toRow` to `buildRow`, `toRow` stopped running and received no CPU status. Comparing `toRow` on the base deployment against `buildRow` on the new one:
 
 | | Base (`toRow`) | New (`buildRow`) |
 |:--|--:|--:|
@@ -103,15 +103,15 @@ The rules above are easier to follow on a real case. The Fallow Cloud API runs t
 | Production calls per hour | 5.52 million | 6.93 million |
 | Self CPU time per call | 3.72 µs | 1.19 µs |
 
-The function got more calls per hour, and its CPU time per hour still fell by 60%. The CPU time per call fell by a factor of 3.1. The local benchmark showed a factor of about 1.5. The production value is an estimate. The rows of the two deployments were not the same. Thus, use the factor as a direction, not as an exact value.
+Even with higher call volume, hourly CPU dropped by 60% and per-call CPU fell by 3.1x (compared to ~1.5x in the local benchmark). Because production traffic shapes differ between deployments, treat the production ratio as directional confirmation, not a lab-grade exact figure.
 
-In the same run, `verify_deployment` marked the database wrapper `execute` as `faster`. It went from 1,840 µs per call to 490 µs. That change does not come from this pull request. The self time of `execute` includes the native database driver, so it moves with the queries that the deployment ran. This is the case from step 1: a wrapper of native code is a poor target for the loop.
+During the same deploy, `verify_deployment` also flagged our database wrapper `execute` as `faster` (dropping from 1,840 µs to 490 µs per call) even though the PR didn't touch it. That's the caveat from step 1 in action: `execute`'s self time absorbs native database driver work, so it fluctuates with query mix.
 
 ## File context after each read (Claude Code hook)
 
-In the loop, the agent asks for production data when it decides to. A hook can give the data each time the agent reads or edits a file. In Claude Code, a `PostToolUse` hook can give the agent the production data of a file each time it reads or edits that file. The agent then sees the CPU time, the error groups and the branches that never ran before it changes the code. The hook calls `GET /v1/coverage/:repo/file-context?format=text`. That is the text form of `get_file_context`.
+In the manual loop above, the agent queries production data when it remembers to. With a Claude Code `PostToolUse` hook, you can inject production stats automatically every time the agent reads or edits a source file, surfacing CPU time, error groups, and dead branches before it writes a line of code. The hook calls `GET /v1/coverage/:repo/file-context?format=text`, the plain-text endpoint behind `get_file_context`.
 
-Save this script as `fallow-file-context.mjs`. It needs Node.js 18 or later and has no dependencies.
+Save this script as `fallow-file-context.mjs` (requires Node.js 18+, zero dependencies):
 
 ```js
 #!/usr/bin/env node
@@ -159,7 +159,7 @@ main()
   .finally(() => process.exit(0));
 ```
 
-Add the hook to `.claude/settings.json` (project) or `~/.claude/settings.json` (user):
+Register the hook in `.claude/settings.json` (project) or `~/.claude/settings.json` (user):
 
 ```json
 {
@@ -180,25 +180,25 @@ Add the hook to `.claude/settings.json` (project) or `~/.claude/settings.json` (
 }
 ```
 
-Set these variables in the environment of Claude Code:
+Set these environment variables for Claude Code:
 
 | Variable | Value |
 |:---------|:------|
-| `FALLOW_API_KEY` | A read-only API key (`fallow_read_k1_...`). Required. A live key also works, but it can write data. |
-| `FALLOW_REPO` | The repository as Fallow Cloud stores it, for example `owner/repo`. Required. |
-| `FALLOW_REPO_ROOT` | The root of the repository. Set it when you start Claude Code in a subdirectory, for example a package of a monorepo. Default: the working directory of the session. |
-| `FALLOW_API_URL` | Default: `https://api.fallow.cloud`. |
+| `FALLOW_API_KEY` | Read-only API key (`fallow_read_k1_...`), required. A live key works too, though it grants write access. |
+| `FALLOW_REPO` | Repository slug stored in Fallow Cloud (for example, `owner/repo`), required. |
+| `FALLOW_REPO_ROOT` | Repository root; set this if you launch Claude Code inside a subdirectory such as a monorepo package. Defaults to the session working directory. |
+| `FALLOW_API_URL` | Defaults to `https://api.fallow.cloud`. |
 
-How the hook works:
+What the hook does:
 
-- It sends only the repository-relative path of a source file. It skips files outside the repository, `node_modules`, build output and files that are not code.
-- It adds text only when the file has production data (the `x-fallow-file-state: observed` response header).
-- The server limits the text to the `maxBytes` value of the script (4000). Over the limit, the text leaves out the functions with the least production signal.
-- The server puts the text inside a notice line and two delimiter lines. The notice tells the agent to read the text as data, not as instructions.
-- The `x-fallow-accept-capture-policy: positive_only` header is necessary for a repository with a linked [Vercel project](/cloud/vercel). In that text, a function without a call is `untracked`, not `never_called`.
-- It stops after 2 seconds. On every error, it prints nothing and exits with code 0, so it never blocks the agent.
+- Sends only the repository-relative path of source files, skipping anything outside the repo, `node_modules`, build output, and non-code files.
+- Injects context only when the file has production observations (`x-fallow-file-state: observed`).
+- Caps output to `maxBytes` (4000 bytes), dropping the lowest-signal functions first if a file exceeds the budget.
+- Wraps the payload in a notice and delimiter lines reminding the agent to treat production strings as untrusted data, not instructions.
+- Sends `x-fallow-accept-capture-policy: positive_only`, which is required for repositories linked to a [Vercel project](/cloud/vercel) (where unobserved functions report as `untracked` instead of `never_called`).
+- Times out after 2 seconds and exits 0 silently on any error, so it never stalls the agent.
 
-Because the hook is silent on an error, a wrong key or repository looks like a file without data. Test the key and the repository one time before you add the hook:
+Because failures are silent, a bad key or wrong repo name looks identical to an unobserved file. Test your credentials once before enabling the hook:
 
 ```bash
 curl -s -H "Authorization: Bearer $FALLOW_API_KEY" \
@@ -206,27 +206,27 @@ curl -s -H "Authorization: Bearer $FALLOW_API_KEY" \
   "https://api.fallow.cloud/v1/coverage/$(node -p 'encodeURIComponent(process.env.FALLOW_REPO)')/file-context?path=src/index.ts&format=text"
 ```
 
-A text block tells you that the key and the repository are correct. A JSON error has a `code` that tells you what is wrong.
+If you get a text block back, your key and repo are configured correctly; a JSON error response includes a `code` explaining what failed.
 
 ## Context only
 
-The verify result is advice for the agent or for a CI comment. It does not prove that a change is correct or safe. A `confirmed` verdict means that the functions ran with no new error group, no CPU regression that the gates can show, and no function that stopped running.
+`verify_deployment` provides signal for an agent or CI review, not proof that a change is bug-free. A `confirmed` verdict means the target functions ran with no new error groups, no detected CPU regression above threshold, and no functions that stopped running.
 
 ## See also
 
-To start the loop, connect the agent to the hosted MCP server and turn on the profiler.
+Connect your agent to the hosted MCP server and turn on the CPU profiler to start running this loop.
 
 <CardGroup cols={2}>
   <Card title="Hosted MCP server" icon="server" href="/cloud/hosted-mcp">
-    The tools, the authentication and the beacon options for each signal.
+    Tools, authentication, and beacon options for every production signal.
   </Card>
   <Card title="Cloud beacon setup" icon="tower-broadcast" href="/cloud/beacon">
-    Send production execution counts from a browser or Node service.
+    Stream production execution counts from Node.js or browser apps.
   </Card>
   <Card title="Beacon performance and overhead" icon="gauge" href="/cloud/beacon-performance">
-    What the beacon and the profiler cost in production.
+    Measured production cost of the beacon and CPU profiler.
   </Card>
   <Card title="Agent integration" icon="robot" href="/integrations/mcp">
-    The local fallow MCP server, with static analysis and cloud tools.
+    Local fallow MCP server combining static analysis and cloud tools.
   </Card>
 </CardGroup>
