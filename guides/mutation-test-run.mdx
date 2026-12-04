@@ -1,0 +1,184 @@
+---
+title: "Run Vitest once for mutation testing"
+sidebarTitle: "Mutation test-run facts"
+description: "Record Vitest dry-run facts with fallow mutation test-run, so fallow mutation skips its own dry run in CI."
+keywords: ["fallow mutation", "fallow mutation test-run", "fallow/vitest", "fallowMutation", "mutation testing", "Vitest", "CI", "dry-run facts"]
+icon: "flask"
+---
+
+A CI job that runs Vitest and then `fallow mutation` executes the tests of a change twice. This guide adds the `fallow/vitest` plugin and wraps the test command with `fallow mutation test-run`. Your test step then records the dry-run facts, and `fallow mutation` skips its own dry run.
+
+In three runs on a 4-core, 16 GB container (about 8,000 unit tests), dry runs dropped to 1.0 s to 1.1 s. Without the facts, dry runs took 46.8 s to 51.8 s on one change and 62.4 s to 66.6 s on a second. The mutation step dropped from 52.2 s to 57.2 s to 6.0 s to 7.0 s on the first change. On the second change, it dropped from 101.4 s to 107.4 s to 41.2 s to 44.2 s. The wrapper added 3 % to 6 % to the test job, and the plugin alone added no measurable time. Every mutant kept the same status.
+
+## Before you start
+
+- Use Vitest in Node mode (version 4.1.0 to before 6.0.0). `fallow mutation test-run` supports Vitest only.
+- Install `fallow` in `devDependencies` with the version that runs the mutation step. Every Vitest run imports `fallow/vitest`, so the config fails to load without the package.
+- Run the test step and the mutation step in one CI job on the same workspace.
+
+## Steps
+
+### 1. Add the Vitest plugin
+
+Import `fallowMutation` from `fallow/vitest` and add it to `plugins` in your Vitest config:
+
+```ts
+// vitest.config.ts
+import { defineConfig } from "vitest/config";
+import { fallowMutation } from "fallow/vitest";
+
+export default defineConfig({
+  plugins: [fallowMutation()],
+});
+```
+
+Without `FALLOW_MUTATION_TEST_RUN` in the environment, `fallowMutation()` returns an empty list and loads no other module. Commit this line.
+
+### 2. Run the tests through the wrapper
+
+Wrap your test command with `fallow mutation test-run` and pass the scope flags of `fallow mutation`. Then run `fallow mutation` with the same scope flags:
+
+```bash
+npx fallow mutation test-run --base origin/main -- npx vitest run
+npx fallow mutation --base origin/main
+```
+
+`fallow mutation` finds the facts in `.fallow/mutation/test-runs/` automatically. Pass `--no-cache` to ignore them. Pass the same scope flags (`--base`, paths, `--all`, `--root`, `--max-mutants`, `--runner-project`, `--reach-selection`) to both commands.
+
+`fallow mutation test-run` returns the exit code of your test command, or code 2 when the command fails to start. When fallow cannot build a plan, it prints one line on stderr and runs your tests plain. A fault in fallow never fails your tests.
+
+### 3. Run both steps in one CI job
+
+Keep both commands in one job so the facts remain in the workspace. Check out full history with `fetch-depth: 0` so `--base` finds the base branch:
+
+```yaml
+# .github/workflows/test-and-mutation.yml
+name: Test and mutation
+
+on: pull_request
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx fallow mutation test-run --base origin/${{ github.base_ref }} -- npx vitest run
+      - run: npx fallow mutation --base origin/${{ github.base_ref }}
+```
+
+The test command must leave the git worktree clean because `fallow mutation` refuses uncommitted changes. Add folders that tests write, such as `coverage/`, to `.gitignore`.
+
+With the [GitHub Action](/integrations/ci-github#mutation-testing) or [GitLab CI template](/integrations/ci-gitlab#mutation-testing), set `mutation-test-command` or `FALLOW_MUTATION_TEST_COMMAND` instead.
+
+### 4. Configure monorepos
+
+- Add `fallowMutation()` to each package Vitest config that runs tests. Each Vitest process writes its own facts file, and `fallow mutation` joins them by test file.
+- Start Vitest from the root of the mutation run with the same Vitest config file and projects. A package Vitest with its own root or config gives `root-differs` or `config-differs`.
+- Pass `FALLOW_MUTATION_TEST_RUN` through strict task runners so the variable reaches each Vitest process.
+- Disable the task cache for the wrapped test step. A replayed task starts no Vitest process and writes no facts (`no-facts`).
+
+### 5. Handle coverage reports
+
+By default, a test step with coverage enabled stays a plain run. The plugin serves no instrumented copy, writes no facts (`coverage-enabled`), and keeps your coverage report unchanged.
+
+To record facts during a coverage run, opt in with `fallowMutation({ coverage: true })`:
+
+```ts
+// vitest.config.ts
+import { defineConfig } from "vitest/config";
+import { fallowMutation } from "fallow/vitest";
+
+export default defineConfig({
+  plugins: [fallowMutation({ coverage: true })],
+});
+```
+
+With this opt-in, Vitest `v8` and `istanbul` providers produce the same facts as a dry run. A custom coverage provider stays refused (`coverage-custom`).
+
+<Warning>
+  With `fallowMutation({ coverage: true })`, the coverage report counts the instrumented copies of planned files. Do not upload or gate on the coverage numbers of that step.
+</Warning>
+
+## Check the result
+
+Run the wrapped test command and then `fallow mutation` on a single file (pass `--allow-dirty` outside a git worktree):
+
+```bash
+npx fallow mutation test-run src/services/api/client.ts -- npx vitest run
+npx fallow mutation src/services/api/client.ts
+```
+
+The wrapper prints the plan summary on stderr. At the end of the Vitest run, the plugin prints the recorded file count:
+
+```text
+fallow mutation test-run: the plan covers 11 mutants in 1 test file; the Vitest config writes the facts when it loads fallowMutation() from fallow/vitest
+...
+fallow: recorded the mutation facts of 1 test file
+```
+
+The mutation step prints a `Test run:` line that confirms fallow used the facts:
+
+```text
+Mutation testing (ran the project tests)
+Scope: the given paths
+Score 81.8%  killed 9  survived 2  timeout 0  complete
+Coverage 100.0%  no coverage 0
+Workers: 5 runner processes. Pass --concurrency to change the limit.
+Test run: 1 of 1 test file took their dry-run facts from the test step.
+```
+
+In `--format json`, `cache.test_run` reports `used`, `fell_back`, `fallback_reasons` and `refused`.
+
+## If it fails
+
+When fallow cannot use the facts of a process or a test file, it runs its own dry run for those files. Fallow reports the reason on the `Test run:` line and in `cache.test_run`:
+
+| Reason | Scope | Cause | Fix |
+|:--|:--|:--|:--|
+| `no-facts` | run | The plan exists, but no Vitest process wrote facts. | Load `fallowMutation()` from `fallow/vitest` and pass `FALLOW_MUTATION_TEST_RUN` to Vitest. |
+| `other-scope` | run | A test run of this commit used different scope flags. | Pass the scope flags of `fallow mutation` to `fallow mutation test-run`. |
+| `format-mismatch` | run | The plan or facts come from another fallow version. | Use one fallow version for both steps. |
+| `other-plan` | run | The facts belong to an earlier plan of the same scope. | Run the test step again through `fallow mutation test-run`. |
+| `unreadable` | run | A facts file is not a regular file or does not parse. | Run the test step again. |
+| `root-differs` | run | Vitest started in another directory or with `--root`. | Start the test command from the root of `fallow mutation` without `--root`. |
+| `config-differs` | run | Vitest used a different config file than `fallow mutation`. | Use one config file, or pass `--runner-config` to `fallow mutation`. |
+| `projects-differ` | run | Vitest ran different projects than `fallow mutation`. | Match `--project` in Vitest with `--runner-project` in `fallow mutation`. |
+| `unhandled-error` | run | The test run hit an error outside every test file. | Fix the error. `fallow mutation` reports it as a baseline failure. |
+| `hits-not-recorded` | run | Instrumented code recorded a hit, but the facts hold none. | Report a bug. `fallow mutation` ran its own dry run. |
+| `watch-mode` | run | Vitest ran in watch mode. | Run Vitest with `vitest run`. |
+| `test-name-filter` | run | Vitest used a test name filter (`-t`). | Run every test in the wrapped step. |
+| `shard` | run | Vitest used `--shard`. | Run one step without `--shard`, or leave a sharded step unwrapped. |
+| `isolate-false` | run | The config sets `isolate: false`, so state crosses files. | Leave this test step unwrapped. |
+| `vm-pool` | run | Vitest used a `vmThreads` or `vmForks` pool. | Select another pool, or leave this test step unwrapped. |
+| `coverage-enabled` | run | Coverage was on, so Vitest ran original code without facts. | Run coverage in a plain step, or set `fallowMutation({ coverage: true })`. |
+| `coverage-custom` | run | Vitest used a custom coverage provider. | Use the `v8` or `istanbul` provider. |
+| `cli-option` | run | The command passed a Vitest option outside the allow list. | Move the option into the Vitest config or remove it. The plugin line names it. |
+| `unknown-options` | run | Vitest passed no start options to the plugin. | Start Vitest through its CLI or API. |
+| `run-interrupted` | run | The test run stopped before its end. | Run the test step to completion. |
+| `bail` | run | `--bail` stopped the test run after a failure. | Fix the failure, or run without `--bail`. |
+| `setup-file-count` | run | The fallow setup file ran more than once in a test file. | Report a bug. `fallow mutation` ran its own dry run. |
+| `not-in-test-run` | file | The test step did not run this test file. | Run every test file of the plan in the test step. |
+| `not-in-plan` | file | The test step ran a file outside the mutation plan. | No action. Fallow leaves the file out of the dry run. |
+| `key-changed` | file | A test file, import, config, lockfile or version changed after the test step. | Run both steps on one commit with no build or install between them. |
+| `file-in-two-runs` | file | Two Vitest processes ran the same test file. | Run each test file in one Vitest process. |
+| `failed-test` | file | A test in this file failed during the test run. | No action. The dry run reports the failure. |
+| `retried-test` | file | A test in this file passed only after a retry. | No action. The dry run reports the flaky test. |
+| `file-error` | file | The test file threw an error. | No action. The dry run reports the error. |
+| `browser-project` | file | The test file ran in a Vitest browser project. | No action. Browser projects use their own dry run. |
+| `file-in-two-projects` | file | Two Vitest projects ran the same test file. | No action. The dry run runs the file in each project. |
+| `no-hit-record` | file | A test ran without the fallow setup file. | Check that no `setupFiles` option replaces the fallow entry. |
+| `module-not-finished` | file | The test file did not finish. | No action. Fallow dry-runs the file. |
+| `unknown-mutant` | file | The facts named a mutant outside the plan. | No action. Fallow dry-runs the file. |
+| `bound-file-changed` | file | Another test file of the same earlier dry run changed its key. | No action. Fallow dry-runs the file. |
+
+## Related
+
+- [Mutation testing](/analysis/mutation): how mutation testing works and how to act on survivors.
+- [`fallow mutation`](/cli/mutation#test-run): full options, JSON output fields and exit codes.
+- [Dry-run cache](/reference/mutation#dry-run-cache): cache keys and reach selection rules.
