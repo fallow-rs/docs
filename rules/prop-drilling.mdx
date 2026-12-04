@@ -1,6 +1,6 @@
 ---
 title: "Prop drilling"
-description: "What a prop-drilling finding of fallow dead-code means, why it matters and how to fix it."
+description: "What a prop-drilling finding from fallow dead-code means, why it matters, and how to fix it."
 keywords: ["prop-drilling","fallow/prop-drilling","dead code","fallow dead-code"]
 icon: "skull-crossbones"
 ---
@@ -11,23 +11,21 @@ icon: "skull-crossbones"
 
 A React/Preact prop is forwarded unchanged through 2 or more components to a distant consumer.
 
-[Dead code](/analysis/dead-code) explains how fallow finds it.
+See [Dead code](/analysis/dead-code) for how fallow detects this.
 
 ## Why it matters
 
-A React/Preact prop is received by a component and forwarded unchanged to a child, which forwards it unchanged again, until a component uses it. One intermediate "pass-through" component is enough: the prop then passes unchanged through two components before the consumer.
+A React or Preact prop is forwarded unchanged through two or more components before a component actually reads it (at least one pass-through component between the source and target). Detection matches when the received identifier appears only as the root of forwarded JSX attributes (so `<Child userName={user.name}/>` counts as forwarding `user`), regardless of attribute renaming.
 
-The high-confidence signal is that the received identifier appears only as the root of forwarded child-JSX attribute values (so `<Child userName={user.name}/>` counts: the prop `user` is projected forward), not the attribute name matching. fallow emits located per-chain records (the source, each pass-through hop, and the consumer with file + line + component name) so CI and an agent can act: colocate the consumer with the data, lift the value to a React context/provider at a mid-chain hop, or compose the component so the intermediates no longer thread the prop.
+Each finding records the source, every pass-through hop, and the final component with file, line, and name, so you can colocate the component with its data, move the value into React context, or use component composition instead. Opt-in health signal (defaults to `off`): set `prop-drilling: "warn"` or `"error"` in `rules`.
 
-This is a graph-derived health signal, not a correctness error. The rule defaults to off (opt-in), like private-type-leak and the security rules: enable it with `prop-drilling: "warn"` in `rules`. Set `prop-drilling: "error"` to enforce remaining chains in CI.
+Warnings never fail a gate even with strict flags. Per-file overrides match the source hop and can enable the rule locally; suppressed and baselined chains do not gate. Chains containing `{...props}` spreads, `cloneElement`, render props, children-as-function, context providers (`*.Provider`), or ambiguous hops are skipped.
 
-Warnings remain advisory even with strict flags. File overrides resolve at the source hop and can activate the rule when the base setting is off. Suppressed or baselined chains do not gate.
-
-Zero false positives by construction: any `{...props}` spread, `cloneElement`, element-as-prop / render-prop / children-as-function, or context `*.Provider` anywhere in the chain abstains the whole chain, as does an ambiguous or unresolvable hop. The check runs only when the project declares `react` / `react-dom` / `next` / `preact`.
+Runs only when the project depends on `react`, `react-dom`, `next`, or `preact`.
 
 ## Example
 
-Page receives `user` and renders `<Layout user={user}/>`; Layout only re-passes it to `<Sidebar user={user}/>`; Sidebar only re-passes it to `<Profile user={user}/>`, which finally reads user.name. The prop is drilled through Layout and Sidebar untouched.
+`Page` passes `user` to `<Layout user={user}/>`, which forwards it to `<Sidebar user={user}/>`, which forwards it to `<Profile user={user}/>`, where `user.name` is finally read.
 
 ```json title=".fallowrc.json"
 {
@@ -69,9 +67,7 @@ export const Sidebar = ({ user }: { user: { name: string } }) => (
 
 ## Fix
 
-Collapse the chain: colocate the consumer with the data, lift the value into a React context/provider at a mid-chain hop and consume it there, or compose the component (pass the rendered child as children) so the intermediates no longer thread the prop. Enable the rule with rules.prop-drilling = "warn" (it defaults to off).
-
-To accept one chain, suppress the source prop with // fallow-ignore-next-line prop-drilling.
+Shorten the chain by colocating the reading component with its data, moving the value into a React context provider higher in the tree, or passing rendered elements via `children` composition. Enable with `rules.prop-drilling = "warn"` (defaults to `off`). To allow a specific chain, add `// fallow-ignore-next-line prop-drilling` on the source prop.
 
 ## Facts
 

@@ -663,7 +663,7 @@ const GLOBAL_PAGE = "/cli/global-flags";
 export const renderGlobalNote = (contract) => {
   const groups = optionGroups(contract.global_options, { includeGlobal: true });
   const links = groups.map((group) => `[${escapeProse(group)}](${GLOBAL_PAGE}#options-${anchorId(group)})`);
-  return `The [global options](${GLOBAL_PAGE}) are in these groups: ${links.join(", ")}.`;
+  return `Shared [global options](${GLOBAL_PAGE}) are grouped under ${links.join(", ")}.`;
 };
 
 /**
@@ -859,7 +859,7 @@ const commandsWithExitCodes = (contract) =>
 
 export const renderExitCodes = (contract) => {
   const lines = [
-    "Each fallow command exits with one of these codes. [Findings](/concepts/findings) explains the gates that set code 1.",
+    "Every fallow command exits with one of these codes. See [Findings](/concepts/findings) for which gates trigger exit code 1.",
     "",
     "## Shared exit codes {#shared-exit-codes}",
     "",
@@ -867,7 +867,7 @@ export const renderExitCodes = (contract) => {
   ];
   const commands = commandsWithExitCodes(contract);
   if (commands.length > 0) {
-    lines.push("", "## Exit codes of one command {#command-exit-codes}", "", "These commands define the codes in their own table. A code that a table does not list keeps its shared meaning.");
+    lines.push("", "## Command-specific exit codes {#command-exit-codes}", "", "The commands below define extra or specialized exit codes. Any code not listed keeps its shared meaning above.");
     for (const command of commands) {
       lines.push("", `### fallow ${command.path} {#${anchorId(command.path)}}`, "", ...exitTable(command.exit_codes));
     }
@@ -1050,8 +1050,8 @@ const article = (word) => (/^[aeiou]/iu.test(word) ? "an" : "a");
  * The issue type id makes each description unique.
  */
 export const ruleDescription = (issue) => {
-  const command = issue.command ? ` of fallow ${issue.command}` : "";
-  return cutAtWord(`What ${article(issue.id)} ${issue.id} finding${command} means, why it matters and how to fix it.`, DESCRIPTION_LIMIT);
+  const command = issue.command ? ` from fallow ${issue.command}` : "";
+  return cutAtWord(`What ${article(issue.id)} ${issue.id} finding${command} means, why it matters, and how to fix it.`, DESCRIPTION_LIMIT);
 };
 
 const yamlString = (value) => JSON.stringify(value);
@@ -1291,7 +1291,7 @@ export const renderRule = (contract, id, configLink) => {
     "",
     escapeParagraph(terminate(ruleSummary(issue))),
     "",
-    `[${teaching.title}](${teaching.page}) explains how fallow finds it.`,
+    `See [${teaching.title}](${teaching.page}) for how fallow detects this.`,
     "",
     ...section("Why it matters", explanation.rationale),
     ...exampleSection(explanation),
@@ -1368,7 +1368,7 @@ export const renderIssueIndex = (contract) => {
     groups.get(issue.category).push(issue);
   }
   const lines = [
-    "Each [finding](/concepts/findings) has one issue type. Each issue type has a rule page with an example, a fix and its facts.",
+    "Every [finding](/concepts/findings) has an issue type. Open any rule page below for an example, fix guidance, and configuration facts.",
   ];
   for (const [category, issues] of groups) {
     lines.push("", `## ${escapeProse(category)} {#${anchorId(category)}}`, "");
@@ -1610,7 +1610,7 @@ const renderEnumMap = (context, { path, display, id, properties, enumMap }, out)
   }
   const earlier = context.enumMaps.find((entry) => entry.ref === enumMap.ref && names.every((name) => entry.names.has(name)));
   if (earlier !== undefined) {
-    out.push(`Each key of [${code(earlier.display)}](${earlier.link}) can appear here, with the same values.`, "");
+    out.push(`Accepts the same keys and values as [${code(earlier.display)}](${earlier.link}).`, "");
     return;
   }
   context.enumMaps.push({ ref: enumMap.ref, names: new Set(names), display, link: `/reference/${context.page}#${id}` });
@@ -1792,7 +1792,7 @@ export const renderConfigPages = (schema, limit = PAGE_CHARACTER_LIMIT) => {
   return { split: true, pages, link: (dotted) => locations.get(dotted) };
 };
 
-const CONFIG_INTRO = "The config file holds the settings of fallow. [How config works](/configuration/overview) explains where fallow finds the file and how files merge.";
+const CONFIG_INTRO = "Configure fallow from a project config file. See [How config works](/configuration/overview) for file discovery, precedence, and merging.";
 
 /** The index page of a split config reference: one row for each top-level key. */
 /** The length above which a config index cell keeps only the text before a list. */
@@ -1906,7 +1906,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
     files.set(
       "reference/config.mdx",
       generatedPage(
-        { title: "Config file", description: "Find each top-level key of the fallow config file, with its type and a link to its full entry.", keywords: CONFIG_KEYWORDS, icon: "gear" },
+        { title: "Config file", description: "Top-level keys of the fallow config file, with types and links to detailed reference pages.", keywords: CONFIG_KEYWORDS, icon: "gear" },
         "config-index",
         "",
         renderConfigIndex(schema, config.pages),
@@ -1918,7 +1918,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
         generatedPage(
           {
             title: `Config: ${page.title.toLowerCase()}`,
-            description: `Find the fallow config keys for ${page.title.toLowerCase()}, with type, default, allowed values and description.`,
+            description: `Fallow config keys for ${page.title.toLowerCase()}, including types, defaults, allowed values, and descriptions.`,
             keywords: [...CONFIG_KEYWORDS, ...page.keys.slice(0, 6)],
             icon: "gear",
           },
@@ -1932,7 +1932,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
     files.set(
       "reference/config.mdx",
       generatedPage(
-        { title: "Config file", description: "Find each key of the fallow config file, with type, default, allowed values and description.", keywords: CONFIG_KEYWORDS, icon: "gear" },
+        { title: "Config file", description: "All keys of the fallow config file, with types, defaults, allowed values, and descriptions.", keywords: CONFIG_KEYWORDS, icon: "gear" },
         "config",
         "",
         `${CONFIG_INTRO}\n\n${config.pages[0].body}`,
@@ -1942,7 +1942,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
   files.set(
     "reference/exit-codes.mdx",
     generatedPage(
-      { title: "Exit codes", description: "Find the exit codes of fallow: the codes that each command shares and the codes that one command defines.", keywords: ["exit code", "exit status", "fallow exit codes", "ci gate"], icon: "door-open" },
+      { title: "Exit codes", description: "Shared and command-specific exit codes returned by fallow commands.", keywords: ["exit code", "exit status", "fallow exit codes", "ci gate"], icon: "door-open" },
       "exit-codes",
       "",
       renderExitCodes(contract),
@@ -1951,7 +1951,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
   files.set(
     "reference/issue-types.mdx",
     generatedPage(
-      { title: "Issue types", description: "Find each issue type that fallow reports, grouped by category, with its command, default severity and rule page.", keywords: ["issue types", "rules", "fallow rules", "findings"], icon: "list-check" },
+      { title: "Issue types", description: "Every issue type fallow reports, grouped by category with its command, default severity, and rule page.", keywords: ["issue types", "rules", "fallow rules", "findings"], icon: "list-check" },
       "issue-types",
       "",
       renderIssueIndex(contract),

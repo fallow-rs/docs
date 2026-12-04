@@ -188,8 +188,8 @@ test("cuts a description at a word boundary", () => {
 
 test("gives each rule page a plain description that names the issue type and its command, not the summary", () => {
   const unused = { id: "unused-file", command: "dead-code", explanation: { summary: "File is not reachable from any entry point" } };
-  assert.equal(ruleDescription(unused), "What an unused-file finding of fallow dead-code means, why it matters and how to fix it.");
-  assert.equal(ruleDescription({ id: "high-crap-score" }), "What a high-crap-score finding means, why it matters and how to fix it.");
+  assert.equal(ruleDescription(unused), "What an unused-file finding from fallow dead-code means, why it matters, and how to fix it.");
+  assert.equal(ruleDescription({ id: "high-crap-score" }), "What a high-crap-score finding means, why it matters, and how to fix it.");
   const descriptions = CONTRACT.issue_types.map((issue) => ruleDescription(issue));
   assert.equal(new Set(descriptions).size, descriptions.length);
   for (const [index, description] of descriptions.entries()) {
@@ -621,7 +621,7 @@ test("adds the line about the global options under the last option table of a pa
   const note = renderGlobalNote(GROUPED);
   assert.equal(
     note,
-    "The [global options](/cli/global-flags) are in these groups: [Project](/cli/global-flags#options-project), [Output](/cli/global-flags#options-output), [Performance](/cli/global-flags#options-performance).",
+    "Shared [global options](/cli/global-flags) are grouped under [Project](/cli/global-flags#options-project), [Output](/cli/global-flags#options-output), [Performance](/cli/global-flags#options-performance).",
   );
   const page = [
     "## Subcommands",
@@ -706,7 +706,7 @@ test("renders an example as a code block only when the contract fences it or eac
   assert.equal(isCodeExample("```ts\nconst a = 1\n```"), true);
   const contract = { ...CONTRACT, issue_types: CONTRACT.issue_types.map((issue) => (issue.id === "unused-export" ? { ...issue, explanation: { ...issue.explanation, example: "import { a } from './a';\nexport const b = a();" } } : issue)) };
   assert.match(renderRule(contract, "unused-export"), /## Example\n\n```ts\nimport \{ a \} from '.\/a';\nexport const b = a\(\);\n```\n/u);
-  assert.match(generated.files.get("rules/unused-export.mdx"), /^`export const formatPrice = \.\.\.` exists in `src\/money\.ts`/mu);
+  assert.match(generated.files.get("rules/unused-export.mdx"), /^`export const formatPrice = \.\.\.` is declared in `src\/money\.ts`/mu);
 });
 
 test("renders the files of the example project as code blocks with the file path as the title", () => {

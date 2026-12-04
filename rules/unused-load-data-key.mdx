@@ -1,6 +1,6 @@
 ---
 title: "Unused load data keys"
-description: "What an unused-load-data-key finding of fallow dead-code means, why it matters and how to fix it."
+description: "What an unused-load-data-key finding from fallow dead-code means, why it matters, and how to fix it."
 keywords: ["unused-load-data-key","fallow/unused-load-data-key","unused-load-data-keys","dead code","fallow dead-code"]
 icon: "skull-crossbones"
 ---
@@ -11,25 +11,21 @@ icon: "skull-crossbones"
 
 A SvelteKit load() or React Router / Remix loader return-object key is read by no consumer.
 
-[Dead code](/analysis/dead-code) explains how fallow finds it.
+See [Dead code](/analysis/dead-code) for how fallow detects this.
 
 ## Why it matters
 
-The rule checks route data producers in SvelteKit, React Router and Remix. A SvelteKit route `load()` (in `+page.ts` / `+page.server.ts` and the `.js` variants) returns an object whose keys become the route's `data` prop. A React Router or Remix route module exports a `loader` (or `clientLoader`) whose returned keys reach the route component through `useLoaderData()`.
+A key returned by a SvelteKit route `load()` (`+page.ts`, `+page.server.ts`, and `.js` variants) or a React Router or Remix route `loader` or `clientLoader` that no component reads. Unused keys still execute server fetches or database queries on every request even though nothing renders them.
 
-A returned key that no consumer reads is dead: it runs a real server-side fetch or database cost on every request for data that nothing renders. For SvelteKit, fallow credits the sibling `+page.svelte`'s `data.<key>` reads and project-wide `page.data.<key>` (Svelte 5 `$app/state`) or `$page.data.<key>` (Svelte 4 `$app/stores`) reads.
+For SvelteKit, fallow tracks `data.<key>` in the sibling `+page.svelte` and `page.data.<key>` (`$app/state`) or `$page.data.<key>` (`$app/stores`) project-wide. For React Router and Remix, it tracks `useLoaderData()` and `loaderData.<key>` reads in the route module.
 
-For React Router and Remix, fallow credits `useLoaderData()` reads and `loaderData.<key>` prop reads in the same route module.
+Skips spreads, non-literal, multi-return, computed-key, or wrapped return values; routes forwarding the whole `data` object; `+page.server.ts` files whose universal `+page.ts` sibling forwards `data`; resource routes without a default export component; `Response.json(...)` returns; and all SvelteKit routes if `page.data` or `$page.data` is used as a whole object anywhere.
 
-The detector abstains on a spread, non-literal, multi-return, computed-key or wrapped producer, on a consumer that passes the whole `data` or loader data object on, on a `+page.server.ts` whose universal `+page.ts` sibling forwards its `data`, and project-wide for SvelteKit when any whole-object use of `page.data` / `$page.data` is seen.
-
-It also skips a resource route (a route module with a `loader` and no default export component) and a `Response.json(...)` return, because an HTTP client reads that body, not a component. Default warn; delete the key or wire a consumer. A load fetch can have side effects, so there is no safe auto-fix.
-
-The check runs only when the project declares `@sveltejs/kit`, `react-router`, `react-router-dom`, `@react-router/dev` or a `@remix-run/*` runtime package.
+Defaults to `warn` with no auto-fix (fetches can have side effects); remove the key or read it in a component. Runs only when the project depends on `@sveltejs/kit`, `react-router`, `react-router-dom`, `@react-router/dev`, or a `@remix-run/*` package.
 
 ## Example
 
-src/routes/blog/+page.ts returns \{ posts, draftCount \} but +page.svelte only reads data.posts and no component reads page.data.draftCount. In React Router, `app/routes/home.tsx` has a loader that returns \{ posts, draftCount \} but the route component only reads posts from useLoaderData().
+`src/routes/blog/+page.ts` returns `{ posts, draftCount }`, but `+page.svelte` reads only `data.posts` and nothing reads `page.data.draftCount`. In React Router, a loader in `app/routes/home.tsx` returns `{ posts, draftCount }` while the component reads only `posts` from `useLoaderData()`.
 
 ```svelte title="src/routes/blog/+page.svelte"
 <script lang="ts">
@@ -57,7 +53,7 @@ export const load: PageLoad = async ({ fetch }) => {
 
 ## Fix
 
-Delete the unused key from the load() or loader return (and skip its fetch), or wire a consumer (read data.`<key>` in +page.svelte, page.data.`<key>` in a shared component, or the key from useLoaderData() in the route component). If the fetch has a side effect you must keep, suppress the line with // fallow-ignore-next-line unused-load-data-key.
+Remove the unused key from the `load()` or `loader` return value and drop its query, or read it in `+page.svelte` (`data.<key>`), a shared Svelte component (`page.data.<key>`), or the route component (`useLoaderData()`). If the fetch has a required side effect, suppress the line with `// fallow-ignore-next-line unused-load-data-key`.
 
 ## Facts
 
