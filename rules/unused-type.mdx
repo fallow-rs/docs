@@ -63,23 +63,23 @@ Remove the type export, inline it, or keep it behind an explicit API entry point
 
 ## When to keep the code
 
-- A type that a package publishes for its users: put a `/** @public */` JSDoc tag on it, or add the entry file of the package to [`entry`](/reference/config-files#entry). For a type in the signature of an export, see [types in the signature of an export](/analysis/dead-code#types-in-the-signature-of-an-export).
+- A type published as part of a package's public API: add a `/** @public */` JSDoc tag or list the package entry file in [`entry`](/reference/config-files#entry). For types used in an export's signature, see [types in the signature of an export](/analysis/dead-code#types-in-the-signature-of-an-export).
 
 ## Effect schemas
 
-With [`effect.schemaExportsAsTypes`](/reference/config-dead-code#effect-schemaexportsastypes), this rule also reports an unused export of an Effect schema. fallow reads the syntax of the export and uses no type information. These exports are schemas:
+With [`effect.schemaExportsAsTypes`](/reference/config-dead-code#effect-schemaexportsastypes), this rule also classifies unused Effect schema exports as unused types using syntax alone (no type information). Recognized schema exports include:
 
-- a class that extends a `Schema` class factory, such as `Schema.Class`;
-- a const whose value is a `Schema` constructor, member or `pipe` chain;
-- a re-export, an alias or a chain of a schema that the module imports;
-- a const whose value is a call of a function that returns a schema;
-- a conditional expression whose two branches are schemas (`flag ? Schema.String : Schema.Number`);
-- a member of a namespace import, or a call of a function through one (`Helpers.User`, `Helpers.makeUser()`);
-- a call of a function that returns one of its parameters, when the argument at that position is a schema (`identity(Schema.String)`);
-- a member or a method call of a local `const` object or array literal (`schemas[0]`, `schemas.User`, `factories.make()`);
-- a destructured export of such a member (`export const { User } = { User: Schema.String }`).
+- classes extending a `Schema` class factory such as `Schema.Class`;
+- `const` exports initialized to a `Schema` constructor, member, or `pipe` chain;
+- re-exports, aliases, or chains of an imported schema;
+- `const` exports initialized to a call to a helper function that returns a schema;
+- conditional expressions whose branches are both schemas (`flag ? Schema.String : Schema.Number`);
+- namespace import members or calls through them (`Helpers.User`, `Helpers.makeUser()`);
+- calls to a pass-through function returning one of its parameters when that argument is a schema (`identity(Schema.String)`);
+- member accesses or method calls on a local `const` object or array literal (`schemas[0]`, `schemas.User`, `factories.make()`);
+- destructured exports from such a literal (`export const { User } = { User: Schema.String }`).
 
-A `Schema` member counts when its declared return type is a schema in effect 3 or in effect 4. So a call of a lowercase member such as `Schema.optional(Schema.String)`, `Schema.optionalKey(...)` or `Schema.mutable(...)` is a schema. A read of a lowercase member without a call (`Schema.optional`) is a function, so it is not a schema. A data-last call of a dual member of effect 3, such as `Schema.annotations({ title: "x" })`, also gives a function. Decoders, encoders, guards, filters and annotation ids (`Schema.decodeUnknownSync(...)`, `Schema.is(...)`, `Schema.BrandSchemaId`) are not schemas.
+A `Schema` member counts if its declared return type in Effect 3 or Effect 4 is a schema. Calling a lowercase member such as `Schema.optional(Schema.String)`, `Schema.optionalKey(...)`, or `Schema.mutable(...)` produces a schema, whereas referencing `Schema.optional` without calling it produces a function. Data-last calls to Effect 3 dual members such as `Schema.annotations({ title: "x" })` also return functions. Decoders, encoders, guards, filters, and annotation IDs (`Schema.decodeUnknownSync(...)`, `Schema.is(...)`, `Schema.BrandSchemaId`) are not schemas.
 
 ```ts
 import { Schema } from "effect";
@@ -93,17 +93,17 @@ export const Named = makeNamed();
 export const makeRule = () => Schema.String;
 ```
 
-The function can be in the same module or in a module that the export imports it from. It must be a function declaration, or a `const` with an arrow function or a function expression. These rules apply to the function:
+Schema-returning helpers can be defined in the same module or imported from another module, as a function declaration or a `const` arrow or function expression, subject to these rules:
 
-- Each `return` must be a schema. A function with one `return` that is not a schema does not count.
-- Each path of a block body must end in a `return` or a `throw`.
-- A `return` can use a `const` schema from the top of the function body, and can go through `.pipe(...)` with `Schema` transforms.
-- A `return` can call a second such function. fallow follows 4 functions at most.
-- An `async` function and a generator do not count.
-- A function that returns one of its parameters gives a schema only when each `return` is that same parameter, the function does not assign the parameter again, and no spread argument comes before it.
+- Every `return` must produce a schema; a single non-schema `return` disqualifies the function.
+- Every path through a block body must end in `return` or `throw`.
+- Returned expressions can reference top-level `const` schemas in the function body and chain `.pipe(...)` with `Schema` transforms.
+- A helper can call another schema-returning helper up to 4 levels deep.
+- `async` functions and generators do not count.
+- A pass-through function returning one of its parameters counts only if every `return` returns that same parameter, the parameter is never reassigned, and no spread argument precedes it.
 
-The export of the function itself stays an unused export when no module uses it.
+If a schema-returning helper is itself exported and unused, it remains reported as an unused export.
 
-A local object or array literal counts only when no code can change its members. The module must not export the literal. It must only read members that the literal has, or destructure it. A read of a key that the literal does not have (`schemas.shift()`, `schemas[5]`) also stops the check, because an array method can change the members. The module must not assign, update or delete a member, and it must not pass the literal itself to other code. The literal must have no spread, no computed key that is not a literal, and no `this`. A key must be a literal: `schemas[0]` and `schemas["User"]` count, `schemas[index]` does not.
+A local object or array literal counts only if nothing can mutate it: the module must not export it, pass it to other code, or assign, update, or delete any member. Only reads of existing members and destructuring are allowed; reading a missing key (`schemas.shift()`, `schemas[5]`) disqualifies it because array methods can mutate the array. The literal cannot contain spreads, non-literal computed keys, or `this`, and accesses must use literal keys (`schemas[0]` and `schemas["User"]` count; `schemas[index]` does not).
 
-Some forms need type information. An unused export of such a form stays an `unused-export` finding. [Effect schemas that the syntax does not prove](/guides/limits#effect-schemas-that-the-syntax-does-not-prove) lists them, with the fix.
+Forms requiring type information remain reported as `unused-export`. See [Effect schemas that the syntax does not prove](/guides/limits#effect-schemas-that-the-syntax-does-not-prove) for the full list and workarounds.

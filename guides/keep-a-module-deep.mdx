@@ -1,19 +1,19 @@
 ---
 title: "Keep a module deep"
 sidebarTitle: "Keep a module deep"
-description: "Make each module folder export through its index file, and fail CI when an import or a test bypasses it."
+description: "Require callers and external tests to import each module through its index file, and fail CI on bypasses."
 keywords: ["deep modules", "deep-modules", "module interface", "index file", "publicFiles", "presetPublicFiles", "boundary-violation", "shallow-directories", "narrow-interface"]
 icon: "box"
 ---
 
-You narrowed the interface of a module, but the next change can import an internal file again. At the end of this guide, each folder under `src/modules` is a module that other code imports only through its `index.ts`. CI fails on each import that bypasses it, also from a test outside the module.
+Once you've narrowed a module's interface, it only takes one hurried pull request for someone to import an internal file directly again. Enable the `deep-modules` boundary preset so every folder under `src/modules` is imported solely through its `index.ts`, and CI fails whenever external code or an outside test reaches around it.
 
-A [shallow directory](/rules/shallow-directory) finding tells you that an interface is too wide. This guide keeps it narrow after the fix.
+A [shallow directory](/rules/shallow-directory) finding flags an interface that's too wide. This guide locks it down once you've cleaned it up.
 
 ## Before you start
 
-- Put each module in its own folder under `src/modules`, or under `src/features`. Give each module an index file, for example `src/modules/billing/index.ts`, that exports its interface.
-- The examples use this project:
+- Put each module in its own folder under `src/modules` (or `src/features`), with an index file such as `src/modules/billing/index.ts` exporting its public interface.
+- The examples below use this layout:
 
 ```text
 src/main.ts                       imports from ./modules/billing and ./modules/billing/money
@@ -33,7 +33,7 @@ tests/billing.test.ts             imports ../src/modules/billing/money
 { "boundaries": { "preset": "deep-modules" } }
 ```
 
-The preset uses `src/modules`. When that folder does not exist or has no module folders, it uses `src/features`. When neither folder exists, fallow stops with exit code 2. When `compilerOptions.rootDir` in `tsconfig.json` names another source folder, the preset uses that folder in place of `src`.
+The preset looks for `src/modules` first. If that folder doesn't exist or contains no module subfolders, it falls back to `src/features`; if neither exists, fallow exits with code 2. If `compilerOptions.rootDir` in `tsconfig.json` points to a different source directory, the preset uses that directory in place of `src`.
 
 ### 2. Check the zones
 
@@ -56,32 +56,32 @@ Logical groups:
     children: modules/billing
 ```
 
-A file belongs to the first zone that matches it:
+Every file belongs to the first matching zone:
 
-- `modules/<name>`: one zone for each module folder. Its public file is the index file with a JavaScript or TypeScript extension. A file such as `index.internal.ts` is not public.
-- `modules`: the loose files directly in `src/modules`. They have no public file, so other code may import them.
-- `app`: the other files under `src`, such as `src/main.ts`.
-- `tests`: the test folders outside `src`.
+- `modules/<name>`: one zone per module folder. Its public entry is an index file with a JavaScript or TypeScript extension (files like `index.internal.ts` aren't public).
+- `modules`: loose files directly inside `src/modules`. They have no public-file restriction, so other code can import them.
+- `app`: all other files under `src`, such as `src/main.ts`.
+- `tests`: test folders outside `src`.
 
-A zone that you add to `zones` goes after `modules` and before `app` and `tests`, so it keeps its files.
+Any custom zone you add to `zones` is inserted after `modules` and before `app` and `tests`, so it keeps its files.
 
-No zone has a rule, so each zone may import each other zone. The only limit is the public file: an import from another zone into a module must use its index file.
+None of these zones restrict cross-zone imports. The only constraint is the public entry: imports into a module from another zone must go through its index file.
 
 ### 3. Keep tests on the interface
 
-A test next to the module code, such as `src/modules/billing/money.test.ts`, is in the zone of the module. It may import internal files, because it tests the module from the inside.
+Colocated tests inside a module folder, such as `src/modules/billing/money.test.ts`, belong to that module's zone and can import internal files to test internals directly.
 
-A test in `test/`, `tests/` or `e2e/` is in the `tests` zone. It must use the index file, as other code does. Do not add a pattern such as `**/*.test.ts` to the `tests` zone: the module zones come first, so a test next to the module code stays in its module.
+Tests under `test/`, `tests/`, or `e2e/` belong to the `tests` zone, so they must go through the module's index file just like application code. Don't add a pattern like `**/*.test.ts` to the `tests` zone: because module zones match first, colocated tests stay inside their own module anyway.
 
 ### 4. Fail CI on a bypass
 
-Add the check to CI:
+Add the boundary check to CI:
 
 ```bash
 npx fallow architecture --boundaries
 ```
 
-The command exits with code 1 when it finds a boundary violation. To start without a failure, set the rule to `warn`: `"rules": { "boundary-violation": "warn" }`. See [CI](/integrations/ci).
+Fallow exits with code 1 when it finds a boundary violation. To roll it out as a warning first, set `"rules": { "boundary-violation": "warn" }`. See [CI](/integrations/ci).
 
 ## Check the result
 
@@ -97,16 +97,16 @@ npx fallow architecture --boundaries
     src/modules/billing/money.ts is not a public entry file of zone 'modules/billing'; import it through src/modules/billing/index.ts
 ```
 
-The import of `./modules/billing` in `src/main.ts` and the colocated test give no finding. Export `roundCents` from `index.ts`, or move the test into the module, and import through the index file. The run then exits with code 0.
+Both `./modules/billing` in `src/main.ts` and the colocated test pass without findings. Export `roundCents` from `index.ts` (or move the test inside the module), update the import to go through `index.ts`, and the command exits with code 0.
 
 ## If it fails
 
-- **Each import into a module is a finding.** The module has no index file. Fallow then warns `sets publicFiles, but no file of the zone matches its globs`. Add the index file.
-- **Your modules are in another folder.** Replace the `modules` zone of the preset with your own zone of the same name, for example `{ "name": "modules", "patterns": ["src/domains/**"], "autoDiscover": ["src/domains"], "publicFiles": ["index.ts"] }`. See [Merge a preset with your zones](/configuration/boundaries#merging-presets-with-custom-config).
-- **You use the `bulletproof` or `feature-sliced` preset.** Add `"presetPublicFiles": true` to `boundaries`. Each feature, or each slice of `pages`, `widgets`, `features` and `entities`, then has its index file as its public file. The `@x` files of an entity stay public too. A fallow version without this key ignores it, so set [`minimumVersion`](/reference/config-files#minimumversion) to the version that added it.
+- **Every import into a module fails.** The module has no index file, and fallow prints `sets publicFiles, but no file of the zone matches its globs`. Add the index file.
+- **Your modules are in a different folder.** Override the preset's `modules` zone with your own zone of the same name, for example `{ "name": "modules", "patterns": ["src/domains/**"], "autoDiscover": ["src/domains"], "publicFiles": ["index.ts"] }`. See [Merge a preset with your zones](/configuration/boundaries#merging-presets-with-custom-config).
+- **You use the `bulletproof` or `feature-sliced` preset.** Add `"presetPublicFiles": true` under `boundaries`. Every feature, or every slice under `pages`, `widgets`, `features`, and `entities`, then treats its index file as its public entry, and `@x` files on entities stay public too. Older fallow versions ignore `presetPublicFiles`, so set [`minimumVersion`](/reference/config-files#minimumversion) accordingly.
 
 ## Related
 
 - [Public entry files](/configuration/boundaries#public-entry-files): how `publicFiles` works on any zone.
-- [Shallow directory](/rules/shallow-directory): the finding that shows an interface that is too wide.
-- [`fallow architecture`](/cli/architecture): the options and output of the command.
+- [Shallow directory](/rules/shallow-directory): the finding that spots an overly wide interface.
+- [`fallow architecture`](/cli/architecture): options and output for the command.

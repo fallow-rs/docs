@@ -1,21 +1,21 @@
 ---
 title: "Adopt fallow in an existing repository"
 sidebarTitle: "Adopt in an existing repo"
-description: "Adopt fallow in a repository with many findings: set a policy, fix the entry points, clean the backlog in order and stop new findings."
+description: "Adopt fallow in a repository with a large backlog: set a policy, fix entry points, clean findings in order, and block new ones."
 keywords: ["adoption", "existing codebase", "brownfield", "backlog", "policy", "cleanup", "rollout", "fallow audit"]
 icon: "rocket"
 ---
 
-On a repository that is some years old, the first run of fallow often lists hundreds of findings. Nobody can fix them in one sprint. If the team suppresses them one by one, the list of exceptions grows, and new findings hide between the old ones. At the end of this guide, your repository has a fallow policy in its config file and a backlog that you clean in a fixed order. A check stops new findings on each pull request.
+Running fallow on a multi-year repository often turns up hundreds of findings on day one. Nobody clears that backlog in a single sprint, and suppressing findings one by one just builds an exception list where new problems hide among old ones. Follow these steps to set a policy in your config file, work through the backlog in an order that avoids wasted effort, and block new findings on every pull request.
 
-The work has two parts. First you clean the whole repository once. Then a [changed-code check](/concepts/changed-code) keeps each change clean. You can turn on that check before the backlog is gone, so the backlog cannot grow while you clean it.
+Split the rollout into two tracks: clean up the repository once, and run a [changed-code check](/concepts/changed-code) on incoming pull requests. You can turn on the pull request check before the backlog is empty so the pile can't grow while you work through it.
 
 ## Before you start
 
 - Read [Entry points and reachability](/concepts/entry-points) and [Findings](/concepts/findings).
-- Install the dependencies of the project.
+- Install your project's dependencies.
 - Coming from knip? Run `fallow migrate` first. See [Migrate from knip](/migration/from-knip).
-- In a monorepo, do the steps for one package at a time. See [Set up fallow in a monorepo](/guides/monorepo).
+- Working in a monorepo? Walk through these steps one package at a time. See [Set up fallow in a monorepo](/guides/monorepo).
 
 ## Steps
 
@@ -25,24 +25,24 @@ The work has two parts. First you clean the whole repository once. Then a [chang
 npx fallow
 ```
 
-The last line of the report names each analysis with findings, and the file to start with. In the demo project, it reads:
+The summary line at the bottom lists every analysis with findings and suggests a file to start with. In the demo project, it prints:
 
 ```text
 Failed: dead-code (6 issues), dupes (1 clone group), health (1 above threshold): start with src/services/customers.ts
 ```
 
-Do not fix findings yet, because a finding that you fix before step 3 can be a false positive.
+Don't start fixing findings yet. Anything you delete before verifying your entry points in step 3 might be a false positive.
 
 ### 2. Decide the policy
 
-The first report shows how much work the cleanup is, and the team decides how to do it. Decide these points together:
+The first report shows how much cleanup lies ahead. Sit down with the team and agree on four things:
 
 - which issue types fail CI (`error`) and which only report (`warn`),
 - which files are generated or out of scope,
-- which packages ship an API to users outside the repository,
-- which complexity limits you enforce.
+- which packages publish an API for users outside the repository,
+- which complexity limits you want to enforce.
 
-Write the answers in the config file:
+Write those decisions into your config file:
 
 ```jsonc
 // .fallowrc.jsonc
@@ -59,19 +59,19 @@ Write the answers in the config file:
 }
 ```
 
-A [rule](/concepts/findings) with `warn` reports its findings, but they do not fail the run. With this policy, the 3 unused exports of the demo project end with a warning sign:
+A [rule](/concepts/findings) set to `warn` still reports findings without failing the run. With this policy, the demo project's three unused exports finish with a warning:
 
 ```text
 ⚠ 3 exports (0.02s)
 ```
 
-Use `warn` for the large categories while you clean them, and change them to `error` when they are clean. A rule that you do not list keeps its default. The complexity limits keep theirs too: a [cyclomatic complexity](/analysis/health) of 20 and a cognitive complexity of 15. Change a limit only when the team agrees on a new standard. [Rules](/configuration/rules) has each issue type and its default.
+Set large categories to `warn` while you burn them down, then flip each one to `error` once it's clean. Any rule you omit keeps its default, including the complexity limits: a [cyclomatic complexity](/analysis/health) of 20 and a cognitive complexity of 15. Change those limits only if the team agrees on a different standard. See [Rules](/configuration/rules) for every issue type and its default.
 
-If you do not own the policy, do steps 1 and 3 on a branch, and bring the findings to the discussion.
+If you don't own the team's policy, run steps 1 and 3 on a branch and bring the findings to the discussion.
 
 ### 3. Get the entry points right
 
-The policy says which findings count. Before you act on them, make sure that they are true. Each dead code finding depends on the [entry points](/concepts/entry-points): one missing entry point makes each file that it imports look unused. Check them first:
+Before you act on any findings, make sure fallow found every entry point. Every dead-code finding depends on your [entry points](/concepts/entry-points): miss a single one, and every file it imports looks unused. Check what fallow discovered:
 
 ```bash
 npx fallow list --entry-points
@@ -85,38 +85,38 @@ src/index.ts (package.json main)
 src/math.test.ts (vitest)
 ```
 
-Compare the list with the way your project starts: the app, the scripts, the workers, the tests. For each missing entry point, follow [Fix a false positive](/guides/false-positives). Then run step 1 again. The number of findings often drops a lot.
+Compare that list against how your project actually runs: the app itself, scripts, workers, and tests. If an entry point is missing, follow [Fix a false positive](/guides/false-positives) and re-run step 1. Fixing entry points alone often cuts the finding count sharply.
 
 ### 4. Clean the backlog in a fixed order
 
-With correct entry points, the findings are real, and you can remove them. The order matters, because each step removes findings that the next step would show. Commit after each step, and set the rule of each clean category to `error`, so that it cannot come back.
+Once your entry points are right, the remaining findings are real. Clean them in this order, because each pass removes code that would otherwise clutter the next one. Commit after each category and switch its rule to `error` to keep it from creeping back.
 
-1. **Unused files.** Delete them. A file that no entry point reaches cannot run. When you are not sure, [trace the file](/guides/trace-a-finding).
+1. **Unused files.** Delete them. No entry point reaches these files, so nothing can run them. If you're unsure about a file, [trace it first](/guides/trace-a-finding).
 
    ```bash
    npx fallow dead-code --unused-files
    ```
 
-2. **Dependencies.** Fix the unlisted dependencies and the unresolved imports first, because they are bugs that have not failed yet. Then remove the unused dependencies.
+2. **Dependencies.** Fix unlisted dependencies and unresolved imports first, since both are bugs waiting to break at runtime. Then remove the unused dependencies.
 
    ```bash
    npx fallow dead-code --unlisted-deps --unresolved-imports
    npx fallow dead-code --unused-deps
    ```
 
-3. **Unused exports.** This category is usually the largest. [`fallow fix`](/guides/auto-fix) removes the `export` keyword for you. For an export that users of a package need, use step 5.
+3. **Unused exports.** Usually the biggest list. Let [`fallow fix`](/guides/auto-fix) strip the `export` keyword for you. If callers outside the repository import a package export, handle it in step 5 instead.
 
    ```bash
    npx fallow dead-code --unused-exports --unused-types
    ```
 
-4. **Duplication.** Merge the copies that must change together. See [Duplication](/analysis/duplication).
+4. **Duplication.** Merge clone groups that need to change together. See [Duplication](/analysis/duplication).
 
    ```bash
    npx fallow dupes
    ```
 
-5. **Complexity.** Start with the refactoring targets of the report, not with each file above the average. See [Health](/analysis/health).
+5. **Complexity.** Start with the refactoring targets in the report; you don't need to rewrite every file above the average. See [Health](/analysis/health).
 
    ```bash
    npx fallow health
@@ -124,46 +124,46 @@ With correct entry points, the findings are real, and you can remove them. The o
 
 ### 5. Match each kept finding to the right mechanism
 
-Some findings stay after the cleanup. The code is in use in a way that fallow cannot see, or you keep it on purpose. For each one, find the reason, and use the mechanism for that reason. When you cannot give the reason in one sentence, you probably use the wrong mechanism.
+Some findings stay after cleanup, either because your code runs in a way static analysis can't trace or because you're keeping it deliberately. Match each one to the mechanism built for that reason. If you can't explain why you're keeping it in one sentence, you're probably reaching for the wrong tool.
 
 | Reason | Mechanism | Good example | Bad example |
 |:--|:--|:--|:--|
-| A framework or tool runs the file. | A [plugin](/guides/custom-plugins), [`entry`](/reference/config-files#entry) or [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded) | One `entry` pattern for the worker scripts | A suppression comment in each worker file |
-| Users outside the repository import the export. | The entry points of the package, [`publicPackages`](/reference/config-files#publicpackages), or a `/** @public */` tag | `publicPackages` for the one package that you publish | `ignoreExports` with `"*"` on each file of the package |
-| A tool generates the file. | [`ignorePatterns`](/reference/config-files#ignorepatterns) | `src/generated/**` | An `ignorePatterns` entry that excludes half of `src/` |
-| The runtime supplies the package. | [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies) | One package name | A glob that matches each package of a scope |
-| You keep an export for a consumer that does not exist yet. | `/** @expected-unused */` | One shim export | The same tag on each unused export |
-| One place is correct, and no config fits. | A [suppression comment](/guides/suppress) with a reason | One `fallow-ignore-next-line` with ` -- reason` | The same comment in twenty files: that is a config fact |
-| The team has another standard for a whole category. | [`rules`](/configuration/rules), [`overrides`](/reference/config-rules#overrides), health limits | `unused-exports: warn` for a legacy directory | A higher complexity limit to hide three functions |
+| A framework or tool runs the file. | A [plugin](/guides/custom-plugins), [`entry`](/reference/config-files#entry), or [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded) | One `entry` pattern for worker scripts | A suppression comment in every worker file |
+| Users outside the repository import the export. | Package entry points, [`publicPackages`](/reference/config-files#publicpackages), or a `/** @public */` tag | `publicPackages` for the one package you publish | `ignoreExports` with `"*"` on every file in the package |
+| A tool generates the file. | [`ignorePatterns`](/reference/config-files#ignorepatterns) | `src/generated/**` | An `ignorePatterns` entry excluding half of `src/` |
+| The runtime supplies the package. | [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies) | One package name | A glob matching every package in a scope |
+| You're keeping an export for a future caller that doesn't exist yet. | `/** @expected-unused */` | One shim export | The same tag on every unused export |
+| One spot is intentional, and no config rule fits. | A [suppression comment](/guides/suppress) with a reason | One `fallow-ignore-next-line` with ` -- reason` | The same comment in twenty files (put that in your config file) |
+| The team uses a different standard for a whole category. | [`rules`](/configuration/rules), [`overrides`](/reference/config-rules#overrides), health limits | `unused-exports: warn` for a legacy directory | Raising the complexity limit to hide three functions |
 
-Fallow reports a suppression comment and an `@expected-unused` tag that no longer match a finding as [stale](/rules/stale-suppression). Remove them when fallow reports them. [Suppression comments and tags](/configuration/suppression) has the syntax of each comment.
+When a suppression comment or `@expected-unused` tag stops matching a finding, fallow reports it as [stale](/rules/stale-suppression) so you can remove it. See [Suppression comments and tags](/configuration/suppression) for the full comment syntax.
 
 ### 6. Stop new findings while the backlog remains
 
-The cleanup takes weeks in a large repository, and each merge in that time can add a finding. Turn on the changed-code check in CI. It analyzes the files that a pull request changes, and only the findings that the change adds fail it:
+Cleaning up a large repository can take weeks, and normal development doesn't pause in the meantime. Add the changed-code check to CI so `fallow audit` checks the files a pull request touches and fails only on findings that the pull request introduces:
 
 ```bash
 npx fallow audit
 ```
 
-[Check each pull request](/start/first-ci) shows the job. To check the whole project on each run, and not only the changed files, save a [baseline](/guides/baselines) and compare with it.
+See [Check each pull request](/start/first-ci) for the workflow setup. If you want to check the whole repository on every run instead of only changed files, save a [baseline](/guides/baselines) and compare against it.
 
 ### 7. Define done
 
-A backlog without an end point never closes, so agree on what done means. Work in two stages. Turn on the check of step 6 at the end of stage 1, because new findings then cannot grow the backlog.
+A backlog without a finish line drags on forever, so agree on what done looks like. Split the rollout into two stages, and enable the CI check from step 6 at the end of stage 1 so new findings can't grow the backlog.
 
-**Stage 1: the check can run.**
+**Stage 1: ready for CI.**
 
-- The config file holds the policy. Suppression comments are few, and each one has a reason.
-- No unresolved imports and no unlisted dependencies are left.
-- The unused files and the unused dependencies are gone.
-- `fallow audit` runs in CI, and it passes for new changes.
+- Your config file captures the policy, suppression comments are rare, and every comment explains why.
+- Zero unresolved imports and zero unlisted dependencies remain.
+- Unused files and unused dependencies are gone.
+- `fallow audit` runs in CI and passes on clean changes.
 
-**Stage 2: the backlog is gone.**
+**Stage 2: backlog cleared.**
 
-- No function is above the complexity limits, or the team changed a limit on purpose and wrote down why.
-- The duplication is below your limit.
-- No stale suppression is left, and each rule is `error`.
+- No function exceeds the complexity limits, or the team explicitly raised a limit and documented why.
+- Duplication is below your threshold.
+- Zero stale suppressions remain, and every rule is set to `error`.
 
 ## Check the result
 
@@ -171,19 +171,19 @@ A backlog without an end point never closes, so agree on what done means. Work i
 npx fallow
 ```
 
-The run exits with code 0, or it fails only on the findings that stage 2 still lists.
+Fallow exits with code 0, or fails only on the stage 2 items you haven't tackled yet.
 
 ## If it fails
 
 | Problem | Cause | Fix |
 |:--|:--|:--|
-| Hundreds of unused files. | Fallow found the wrong entry points. | Go back to step 3. |
-| The same exception appears in many files. | The reason is a fact about the project. | Move it to the config file. |
-| The warnings never become errors. | Nobody owns the change. | Set a date for the change from `warn` to `error`. |
-| The baseline only grows. | CI saves a new baseline after each merge. | Save it on a schedule, and review the diff. See [Start with a baseline](/guides/baselines). |
+| Hundreds of unused files. | Fallow missed one or more entry points. | Go back to step 3. |
+| The same exception appears in many files. | The reason is a project-wide convention, not a one-off. | Move it to your config file. |
+| Warnings never become errors. | Nobody owns the switch. | Pick a target date to flip `warn` to `error`. |
+| The baseline keeps growing. | CI overwrites the baseline after every merge. | Refresh it on a schedule and review the diff. See [Start with a baseline](/guides/baselines). |
 
 ## Related
 
 - Next: [Check each pull request](/start/first-ci). Add the changed-code check to CI at the end of stage 1.
-- [Start with a baseline](/guides/baselines): check the whole project without the old findings.
-- [Fix a false positive](/guides/false-positives): the fix for each cause.
+- [Start with a baseline](/guides/baselines): check the whole repository without failing on old findings.
+- [Fix a false positive](/guides/false-positives): match each cause to its fix.

@@ -1,14 +1,14 @@
 ---
 title: "Boundary configuration"
 sidebarTitle: "Boundaries"
-description: "Find the boundaries config, with zones, import rules, presets, public entry files, zone coverage, forbidden calls and accepted cycles."
+description: "Configure boundary zones, import rules, presets, public entry files, zone coverage, forbidden calls, and accepted cycles."
 keywords: ["boundaries", "zones", "boundary rules", "presets", "layered", "hexagonal", "feature-sliced", "bulletproof", "publicFiles", "allowTypeOnly", "forbidden calls", "accepted cycles", "fallow list --boundaries"]
 icon: "layer-group"
 ---
 
-Your team agreed on an architecture: the report code and the service code use the shared helpers, and they do not use each other. Nothing in the build stops a new import that breaks the agreement, so the layers slowly grow together. The `boundaries` key of the [config file](/configuration/overview) writes the agreement down, and fallow checks each import against it. [Architecture](/analysis/architecture) explains the analysis and how to act on a finding.
+Suppose your team agreed on a clear split: report code and service code both use shared helpers, but they don't import each other. Without enforcement, the build won't stop a stray import that blurs those layers over time. Adding a `boundaries` section to your [config file](/configuration/overview) turns that agreement into a rule fallow checks on every import. See [Architecture](/analysis/architecture) for how the analysis works and how to respond to findings.
 
-In the demo project, this config gives the three parts of `src` a zone each:
+In the demo project, this setup assigns each part of `src` to its own zone:
 
 ```jsonc
 // .fallowrc.json
@@ -28,7 +28,7 @@ In the demo project, this config gives the three parts of `src` a zone each:
 }
 ```
 
-`fallow architecture` reports each import that a rule does not allow as a `boundary-violation` finding:
+`fallow architecture` flags any import that isn't allowed as a `boundary-violation` finding:
 
 ```text
 ● Boundary violations (2)
@@ -36,28 +36,28 @@ In the demo project, this config gives the three parts of `src` a zone each:
   src/reports/receipt.ts:1 → src/services/orders.ts (reports → services)
 ```
 
-Both invoice and receipt code import from `src/services/orders.ts`, and no rule allows `reports` to import `services`. [Type-only imports](#type-only-imports-across-boundaries) shows how to accept these two imports. The [`boundaries` reference](/reference/config-architecture#boundaries) has the type of each key.
+Both `invoice.ts` and `receipt.ts` import from `src/services/orders.ts`, and no rule lets `reports` import from `services`. [Type-only imports](#type-only-imports-across-boundaries) shows how to permit type imports like these. For full key types, see the [`boundaries` reference](/reference/config-architecture#boundaries).
 
 ## Zones {#zones}
 
-Each rule names zones, so the zones come first. A zone is a named set of files. Each entry of `zones` has these keys:
+Rules reference zones by name, so define your zones first. A zone is a named group of files, configured with these keys:
 
 | Key | Content |
 |:--|:--|
-| `name` | The name that rules use. |
-| `patterns` | Globs of the files in the zone, relative to the project root or to `root`. |
-| `autoDiscover` | Directories. Each child directory becomes its own zone. See [Auto-discovered zones](#auto-discovered-zones). |
-| `root` | A subdirectory. `patterns` and `autoDiscover` are then relative to it. |
-| `publicFiles` | Globs of the files that other zones may import. See [Public entry files](#public-entry-files). |
+| `name` | Zone name referenced in rules. |
+| `patterns` | Globs matching files in the zone, relative to the project root or to `root`. |
+| `autoDiscover` | Directories whose immediate subdirectories each become a zone. See [Auto-discovered zones](#auto-discovered-zones). |
+| `root` | Subdirectory that `patterns` and `autoDiscover` resolve relative to. |
+| `publicFiles` | Globs matching the files other zones are allowed to import. See [Public entry files](#public-entry-files). |
 
-- A file belongs to the first zone with a matching pattern. Put a specific zone before a broad zone.
-- A file that matches no zone has no restrictions. It can import each zone, and each zone can import it.
-- The patterns follow the [glob rules](/configuration/overview#path-globs).
-- A zone that matches no file gives the warning `boundary zone '<zone>' matched 0 files`.
+- A file belongs to the first matching zone, so list specific zones before broader ones.
+- Files outside every zone have no restrictions: they can import any zone, and any zone can import them.
+- Patterns follow the standard [glob rules](/configuration/overview#path-globs).
+- If a zone matches no files, fallow prints `boundary zone '<zone>' matched 0 files`.
 
-### One zone for each package {#monorepo-zones}
+### One zone per package {#monorepo-zones}
 
-In a [monorepo](/configuration/workspaces), give each package a zone with `root`. The `patterns` and the `publicFiles` of the zone are then relative to the package directory:
+In a [monorepo](/configuration/workspaces), use `root` to scope a zone to a package directory. Its `patterns` and `publicFiles` then resolve relative to that directory:
 
 ```jsonc
 // .fallowrc.json
@@ -72,61 +72,61 @@ In a [monorepo](/configuration/workspaces), give each package a zone with `root`
 }
 ```
 
-An import from `apps/web` into `packages/ui/src/internal/x.ts` is then a finding with `reason: "internal_file"`. [Public entry files](#public-entry-files) explains this reason.
+With this config, an import from `apps/web` into `packages/ui/src/internal/x.ts` produces a finding with `reason: "internal_file"`. See [Public entry files](#public-entry-files) for details.
 
-- `packages/app`, `packages/app/` and `./packages/app/` are the same `root`. Fallow also changes `\` to `/`. A file outside the `root` directory never matches the zone.
-- Do not repeat the root in the patterns. `root: "packages/app"` with `patterns: ["packages/app/src/**"]` stops the config load with `FALLOW-BOUNDARY-ROOT-REDUNDANT-PREFIX`. Write `patterns: ["src/**"]`.
+- `packages/app`, `packages/app/`, and `./packages/app/` all resolve to the same `root`, and fallow normalizes `\` to `/`. Files outside `root` never match the zone.
+- Don't repeat `root` inside `patterns`. Writing `root: "packages/app"` with `patterns: ["packages/app/src/**"]` stops config loading with `FALLOW-BOUNDARY-ROOT-REDUNDANT-PREFIX`. Write `patterns: ["src/**"]` instead.
 
 ## Rules {#rules}
 
-With the zones in place, the rules say which imports between them are allowed. Each entry of `rules` restricts one zone:
+Once your zones are defined, rules specify which cross-zone imports are allowed. Each entry in `rules` governs one source zone:
 
 | Key | Content |
 |:--|:--|
-| `from` | The zone that imports. |
-| `allow` | The zones that `from` may import. |
-| `allowTypeOnly` | Zones that `from` may import types from. See [Type-only imports](#type-only-imports-across-boundaries). |
+| `from` | The importing zone. |
+| `allow` | Zones that `from` is allowed to import. |
+| `allowTypeOnly` | Zones that `from` can import types from. See [Type-only imports](#type-only-imports-across-boundaries). |
 
-- A file can always import a file of its own zone.
-- A zone without a rule has no restrictions.
-- A rule with an empty `allow` list isolates the zone. It can import no other zone.
-- The rules apply to each analyzed file, also to a file that no entry point reaches.
-- An import that does not run its target is not checked, for example `require.resolve("./x")` or a webpack loader request such as `raw-loader!./x.js`.
-- Start with the rules of the lowest zones, the zones that may import nothing. Then add the rules of the zones above them.
+- Files can always import other files in the same zone.
+- A zone with no rule has no import restrictions.
+- An empty `allow` array isolates the zone so it can't import any other zone.
+- Rules check every analyzed file, including files that no entry point reaches.
+- Imports that don't execute their target are skipped, such as `require.resolve("./x")` or webpack loader requests like `raw-loader!./x.js`.
+- It's easiest to write rules bottom-up: start with the lowest zones that can't import anything else, then add rules for the layers above them.
 
 ### Re-export chains {#re-export-chains}
 
-A named or default import through a barrel file counts against the zone of the module that declares the name.
+When a file imports a named or default export through a barrel file, fallow checks the zone of the module where that export is declared.
 
-- `to_path` and `to_zone` name the module that declares the name. `via_path` names the barrel that the file imports, and the human output shows it as `via <path>`.
-- Fallow reports one finding for each importing file and declaring module. A direct import of the declaring module wins over an import through a barrel.
-- When a re-export in the barrel breaks a rule of the barrel zone, only the barrel gets a finding.
-- A namespace import (`import * as x`) or a side-effect import counts against its direct target.
-- The chain stops at the first [public entry file](#public-entry-files) of a zone.
+- `to_path` and `to_zone` identify the declaring module. `via_path` identifies the barrel file that was imported, shown as `via <path>` in human output.
+- Fallow reports one finding per pair of importing file and declaring module. If a file imports the declaring module both directly and through a barrel, the direct import takes precedence.
+- If a re-export inside the barrel breaks one of the barrel zone's own rules, fallow reports the finding on the barrel only.
+- Namespace imports (`import * as x`) and side-effect imports are checked against their direct target.
+- Tracing stops at the first [public entry file](#public-entry-files) of a zone.
 
 ## Type-only imports {#type-only-imports-across-boundaries}
 
-The two findings at the top of this page come from the same first line in `invoice.ts` and `receipt.ts`: `import type { Order } from "../services/orders"`. The report code needs the shape of an order, and it does not call the services. `allowTypeOnly` allows imports of types from a zone that is not in `allow`. TypeScript removes these imports, so they add no runtime dependency.
+The two findings at the top of this page come from the same line in `invoice.ts` and `receipt.ts`: `import type { Order } from "../services/orders"`. The report code only needs the `Order` type and never calls into services at runtime. Adding `allowTypeOnly` permits type imports from a zone that isn't in `allow`, since TypeScript erases them and they add no runtime dependency.
 
 ```jsonc
 // .fallowrc.json, in "rules"
 { "from": "reports", "allow": ["shared"], "allowTypeOnly": ["services"] }
 ```
 
-With this rule, `fallow architecture` reports no finding in the demo project. An import of a value from `services`, such as a function call, is still a finding:
+With that rule in place, `fallow architecture` reports zero findings on the demo project. Value imports from `services`, such as function calls, are still flagged:
 
 | Allowed by `allowTypeOnly` | Not allowed |
 |:--|:--|
-| `import type { Foo } from "..."` | `import { type Foo, Bar } from "..."`: `Bar` is a value |
+| `import type { Foo } from "..."` | `import { type Foo, Bar } from "..."` (`Bar` is a value) |
 | `import type * as ns from "..."` | `import { Foo } from "..."` |
-| `import { type Foo } from "..."`, when each name has `type` | `import "..."`: a side-effect import |
+| `import { type Foo } from "..."` (when every specifier has `type`) | `import "..."` (side-effect import) |
 | `export type { Foo } from "..."` | |
 
-A type-only import is allowed when its target zone is in `allow` or in `allowTypeOnly`. No preset sets `allowTypeOnly`.
+A type-only import is allowed if its target zone appears in either `allow` or `allowTypeOnly`. None of the built-in presets set `allowTypeOnly`.
 
 ## Public entry files {#public-entry-files}
 
-A rule allows a zone, but it does not say which files of that zone are the public interface. Without that limit, another zone can import an internal file, and a change to that file breaks code far away. `publicFiles` lists the files of a zone that other zones may import, for example an `index.ts`:
+An `allow` rule permits importing from a zone, but doesn't restrict which files inside that zone are fair game. Without that constraint, other zones can reach into internal modules, making refactors brittle. Use `publicFiles` to list the files other zones are allowed to import, such as an `index.ts`:
 
 ```jsonc
 // .fallowrc.json
@@ -141,17 +141,17 @@ A rule allows a zone, but it does not say which files of that zone are the publi
 }
 ```
 
-- An import from another zone into a file that is not public is a finding with `reason: "internal_file"`. The `public_files` field names the files to import.
-- An import that a rule does not allow is a finding without `reason`, also when the target is public.
-- A re-export chain stops at a public file. Fallow judges the import by the public file.
-- The check applies to imports from each other zone, also from a zone without a rule. Files outside each zone are not checked.
-- When no file of a zone matches its `publicFiles` globs, fallow writes a warning.
-- The globs use the same base as `patterns`: the project root, or `root` when the zone sets it. A zone can have more than one glob, for example `["index.ts", "*.routes.ts"]`.
-- On an `autoDiscover` zone, each glob is relative to each discovered directory. `["index.ts"]` gives each child zone its own `index.ts`. The files that only the `patterns` of such a zone match get no public entry files.
+- Importing a non-public file from another zone produces a finding with `reason: "internal_file"`, and `public_files` lists the allowed entry points.
+- Disallowed cross-zone imports produce a finding without `reason`, even if the target is listed in `publicFiles`.
+- Re-export tracing stops at a public file, so fallow evaluates the import against that public file.
+- `publicFiles` applies to imports from every other zone, including zones without rules. Files outside all zones aren't checked.
+- If a zone's `publicFiles` globs match nothing, fallow prints a warning.
+- Globs use the same base as `patterns`: the project root, or `root` if the zone sets one. You can pass multiple globs, such as `["index.ts", "*.routes.ts"]`.
+- On an `autoDiscover` zone, `publicFiles` resolves relative to each discovered directory, so `["index.ts"]` exposes each child zone's own `index.ts`. Files matched only by the parent zone's `patterns` don't get public entry files.
 
 ## Auto-discovered zones {#auto-discovered-zones}
 
-A project with many features needs one zone for each feature, and a new feature must not need a config change. `autoDiscover` makes each child directory its own zone, named `<zone>/<directory>`:
+In a codebase with dozens of features, updating the config file every time someone adds a feature folder gets tedious fast. `autoDiscover` turns each immediate child directory into its own zone named `<zone>/<directory>`:
 
 ```jsonc
 // .fallowrc.json
@@ -166,15 +166,15 @@ A project with many features needs one zone for each feature, and a new feature 
 }
 ```
 
-With `src/features/auth` and `src/features/billing`, the zones are `features/auth` and `features/billing`. An import from one feature into another is then a finding.
+Given `src/features/auth` and `src/features/billing`, fallow creates `features/auth` and `features/billing`, flagging any import between them.
 
-- A rule for the parent zone applies to each child zone. A rule for a child zone, such as `from: "features/auth"`, replaces it for that child.
-- The parent zone may import its child zones, so a barrel file in `src/features` can export each feature.
-- When the zone also has `patterns`, the files directly in `src/features` belong to the parent zone. Without `patterns`, these files are in no zone.
+- Rules targeting the parent zone apply to every discovered child zone. A rule targeting a specific child, such as `from: "features/auth"`, overrides the parent rule for that child.
+- The parent zone can import its child zones, so a barrel file in `src/features` can re-export from each feature.
+- If the zone also defines `patterns`, files directly inside `src/features` belong to the parent zone. Without `patterns`, those files aren't in any zone.
 
 ## Presets {#presets}
 
-When your project follows a known architecture, you do not need to write each zone. `preset` gives a set of zones and rules for a common architecture:
+If your project already follows a standard folder structure, you don't have to define every zone by hand. `preset` loads a built-in set of zones and rules:
 
 ```jsonc
 // .fallowrc.json
@@ -185,36 +185,36 @@ When your project follows a known architecture, you do not need to write each zo
 |:--|:--|:--|
 | `layered` | `presentation`, `application`, `domain`, `infrastructure` | `presentation` may import `application`. `application` may import `domain`. `infrastructure` may import `domain` and `application`. `domain` is isolated. |
 | `hexagonal` | `adapters`, `ports`, `domain` | `adapters` may import `ports`. `ports` may import `domain`. `domain` is isolated. |
-| `feature-sliced` | `app`, `pages`, `widgets`, `features`, `entities`, `shared` | Each layer may import each layer below it in this list. |
-| `bulletproof` | `app`, `features` (auto-discovered), `shared`, `server` | `app` may import `features`, `shared` and `server`. `features` may import `shared` and `server`. `server` may import `shared`. `shared` is isolated. |
-| `deep-modules` | `modules` (auto-discovered), `app`, `tests` | No rules. Other zones import a module only through its index file. See [Keep a module deep](/guides/keep-a-module-deep). |
+| `feature-sliced` | `app`, `pages`, `widgets`, `features`, `entities`, `shared` | Each layer may import any layer listed after it. |
+| `bulletproof` | `app`, `features` (auto-discovered), `shared`, `server` | `app` may import `features`, `shared`, and `server`. `features` may import `shared` and `server`. `server` may import `shared`. `shared` is isolated. |
+| `deep-modules` | `modules` (auto-discovered), `app`, `tests` | No import rules. Other zones can import a module only through its index file. See [Keep a module deep](/guides/keep-a-module-deep). |
 
-A preset zone has the pattern `<root>/<zone>/**`. The `shared` zone of `bulletproof` covers `components`, `hooks`, `lib`, `utils`, `utilities`, `providers`, `shared`, `types`, `styles` and `i18n`. `<root>` is the `compilerOptions.rootDir` of the `tsconfig.json` in the project root. When that value is missing, `.`, absolute or outside the project, `<root>` is `src`. Custom zones do not use `rootDir`.
+Each preset zone uses the pattern `<root>/<zone>/**`. In `bulletproof`, `shared` covers `components`, `hooks`, `lib`, `utils`, `utilities`, `providers`, `shared`, `types`, `styles`, and `i18n`. Fallow reads `<root>` from `compilerOptions.rootDir` in the root `tsconfig.json`. If that setting is missing, set to `.`, absolute, or points outside the project, `<root>` defaults to `src`. Custom zones don't use `rootDir`.
 
-The `deep-modules` preset discovers its modules in `<root>/modules`, or in `<root>/features` when `<root>/modules` does not exist or has no module folders. When neither folder exists, fallow stops with exit code 2. A zone of yours with the name `modules` replaces the discovery, and then no folder is necessary. Each module zone has its index file as its public file (`index.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`). The `app` zone holds the other files under `<root>`, and the `tests` zone holds `test/**`, `tests/**` and `e2e/**`. These two zones come after your zones, so a zone of yours keeps its files.
+The `deep-modules` preset looks for modules in `<root>/modules`, falling back to `<root>/features` if `<root>/modules` doesn't exist or has no subdirectories. If neither directory exists, fallow exits with code 2. You can skip directory discovery by defining your own `modules` zone. Each module zone exposes its index file (`index.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`) as its public file. The `app` zone covers the remaining files under `<root>`, and `tests` covers `test/**`, `tests/**`, and `e2e/**`. Both are appended after your custom zones, so custom zones match first.
 
 ### Public files for a preset {#preset-public-files}
 
-The `bulletproof` and `feature-sliced` presets have no public files by default. Set `presetPublicFiles` to give each feature or slice its index file as its public file:
+By default, `bulletproof` and `feature-sliced` don't restrict internal files. Set `presetPublicFiles` to make each feature or slice expose only its index file:
 
 ```jsonc
 // .fallowrc.json
 { "boundaries": { "preset": "feature-sliced", "presetPublicFiles": true } }
 ```
 
-- `bulletproof`: each zone under `features` gets `index.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`.
-- `feature-sliced`: each slice of `pages`, `widgets`, `features` and `entities` gets its index file. The `@x` files of an entity, such as `entities/user/@x/order.ts`, are public too. `app` and `shared` get no public files.
-- With the `layered` or `hexagonal` preset, or without a preset, the key stops the run with exit code 2. The `deep-modules` preset always has public files.
+- `bulletproof`: every zone under `features` gets `index.{ts,tsx,mts,cts,js,jsx,mjs,cjs}` as its public file.
+- `feature-sliced`: every slice in `pages`, `widgets`, `features`, and `entities` gets its index file, and entity `@x` files (such as `entities/user/@x/order.ts`) are public too. `app` and `shared` get no public files.
+- Using `presetPublicFiles` with `layered`, `hexagonal`, or no preset exits with code 2. `deep-modules` always enables public files.
 
-A fallow version without this key ignores it and reports the preset without public files. To make such a version stop with a message, set [`minimumVersion`](/reference/config-files#minimumversion).
+Older fallow versions that don't recognize `presetPublicFiles` ignore it and run the preset without public files. Set [`minimumVersion`](/reference/config-files#minimumversion) if you want older versions to exit with an upgrade message.
 
 ## Merge a preset with your zones {#merging-presets-with-custom-config}
 
-A preset rarely matches the folders of a real project in each detail. You can set `preset` together with `zones` and `rules`:
+Real projects rarely match a preset folder-for-folder. You can combine `preset` with your own `zones` and `rules`:
 
-- A zone with the name of a preset zone replaces the preset zone. It takes the place of your zone in the list.
-- A rule with the `from` of a preset rule replaces the preset rule.
-- Other zones and rules come after the preset zones and rules.
+- A custom zone with the same name as a preset zone replaces that preset zone at its position in your `zones` array.
+- A custom rule with the same `from` as a preset rule replaces that preset rule.
+- Any additional custom zones and rules are appended after the preset's zones and rules.
 
 ```jsonc
 // .fallowrc.json
@@ -226,16 +226,16 @@ A preset rarely matches the folders of a real project in each detail. You can se
 }
 ```
 
-This config keeps `adapters`, `ports` and the three rules, and puts the `domain` zone in `src/core`.
+This keeps `adapters`, `ports`, and all three hexagonal rules while pointing `domain` at `src/core`.
 
 ## Zone coverage {#boundary-coverage}
 
-A file in no zone has no restrictions (see [Zones](#zones)), so a new folder outside each zone escapes the check. `coverage` reports the files that are in no zone:
+Because files outside every zone have no restrictions (see [Zones](#zones)), a newly created folder outside your patterns won't be checked at all. Turn on `coverage` to catch unzoned files:
 
 | Key | Content |
 |:--|:--|
-| `requireAllFiles` | When `true`, each analyzed source file outside each zone is a `boundary-coverage` finding. Default `false`. |
-| `allowUnmatched` | Globs of the files that may stay outside each zone, for example generated code. |
+| `requireAllFiles` | If `true`, every analyzed source file outside all zones produces a `boundary-coverage` finding. Default `false`. |
+| `allowUnmatched` | Globs for files allowed to stay outside all zones, such as generated code. |
 
 ```jsonc
 // .fallowrc.json
@@ -247,11 +247,11 @@ A file in no zone has no restrictions (see [Zones](#zones)), so a new folder out
 }
 ```
 
-Coverage checks each analyzed file, also a file that no entry point reaches. For generated code, use `allowUnmatched` and not a suppression comment in each file: the config keeps the exception in one place. Use coverage together with [forbidden calls](#forbidden-calls), so that no file escapes a call policy.
+Coverage checks every analyzed file, including files no entry point reaches. For generated files, prefer `allowUnmatched` over per-file suppression comments to keep exceptions in one place. Combining `coverage` with [forbidden calls](#forbidden-calls) ensures no file slips past a call restriction.
 
 ## Forbidden calls {#forbidden-calls}
 
-An import rule cannot stop a call to a global, such as `process.exit`, because the code imports nothing. `calls.forbidden` bans calls in the files of a zone:
+Import rules can't block calls to globals like `process.exit`, since nothing is imported. Use `calls.forbidden` to ban specific calls inside a zone:
 
 ```jsonc
 // .fallowrc.json
@@ -268,27 +268,27 @@ An import rule cannot stop a call to a global, such as `process.exit`, because t
 }
 ```
 
-Each matching call or `new` expression is a `boundary-call-violation` finding. The finding names the callee, the pattern and the zone. A `new` expression has the prefix `new ` in `callee`, for example `new Date` for the pattern `Date`.
+Every matching call or `new` expression produces a `boundary-call-violation` finding listing the callee, pattern, and zone. For `new` expressions, `callee` starts with `new ` (for example, `new Date` for the pattern `Date`).
 
-- A pattern compares whole name segments. `fetch` matches `fetch` and not `myfetch`.
-- `object.*` matches each member of the object. `*.member` matches the member on each object.
-- A pattern follows imports: `child_process.*` also matches `execSync` from `import { execSync } from "node:child_process"`, the bare `child_process` specifier, a namespace import and a default import.
-- Fallow matches direct callee paths, also with `?.`. It does not follow a callee in a variable (`const run = cp.exec; run()`), a computed member or an injected object (`this.client.exec()`).
-- The policy applies only to files in a zone, also to a file that no entry point reaches. Use `coverage.requireAllFiles` to put each file in a zone.
-- Each call site is one finding, so `Date()` and `new Date()` on two lines give two findings. A `fallow-ignore-next-line` comment covers only the call site on its next line.
-- When two entries match a call, the first entry wins. A bare `*` pattern stops the config load.
+- Patterns match whole identifier segments: `fetch` matches `fetch`, not `myfetch`.
+- `object.*` matches any member on `object`, and `*.member` matches that member on any object.
+- Patterns follow imports: `child_process.*` also matches `execSync` from `import { execSync } from "node:child_process"`, the bare `child_process` specifier, namespace imports, and default imports.
+- Fallow matches direct call paths, including optional chaining (`?.`). It doesn't track callees reassigned to variables (`const run = cp.exec; run()`), computed member accesses, or injected objects (`this.client.exec()`).
+- Call rules apply only to files in a matching zone, including unreachable files. Enable `coverage.requireAllFiles` so every file belongs to a zone.
+- Each call site is a separate finding: `Date()` and `new Date()` on separate lines produce two findings, and a `fallow-ignore-next-line` comment suppresses only the call on the following line.
+- If multiple entries match a call, the first entry wins. A bare `*` pattern is rejected during config loading.
 
 ## Severity and suppression
 
-The import findings, the coverage findings and the call findings all use the `boundary-violation` rule. Its default is `error`. The `boundary-violation` token in a [suppression comment](/configuration/suppression) hides each of these findings on the line or in the file. The tokens `boundary-call-violation` and `boundary-call-violations` do the same.
+Import, coverage, and call findings all share the `boundary-violation` rule, which defaults to `error`. Using `boundary-violation` in a [suppression comment](/configuration/suppression) hides all three on that line or file; `boundary-call-violation` and `boundary-call-violations` work the same way.
 
-Because all boundary findings share one rule, `"boundary-violation": "warn"` also makes the import findings warnings. Use it while you triage the existing findings, then set the rule back to `error`.
+Because they share a single rule, setting `"boundary-violation": "warn"` lowers import findings to warnings too. That's useful while triaging an initial rollout before flipping the rule back to `error`.
 
 ## Common patterns {#common-patterns}
 
 ### A router that imports features {#trpc-router}
 
-In a tRPC app, the server router imports the routers of the feature modules. With the `bulletproof` preset, each of these imports is a `server → features` finding. Suppress the one file that combines the routers:
+In a tRPC app, the root server router imports routers from every feature module. With the `bulletproof` preset, each of those imports triggers a `server → features` finding. Suppress the single file that wires the routers together:
 
 ```ts
 // src/server/_app.ts
@@ -296,17 +296,17 @@ In a tRPC app, the server router imports the routers of the feature modules. Wit
 import { authRouter } from "../features/auth/router";
 ```
 
-A rule `{ "from": "server", "allow": ["shared", "features"] }` also removes the findings, but then each server file may import the features.
+Adding `{ "from": "server", "allow": ["shared", "features"] }` would also clear those findings, but it would allow every file in `server` to import from `features`.
 
 ### A test zone next to a preset {#test-zone-with-preset}
 
-Fallow puts the preset zones first and your zones after them, and a file belongs to the first zone that matches. So a `test` zone with `src/**/*.test.ts` matches only test files outside the preset directories, such as `src/__tests__/**`. A test file such as `src/features/auth/auth.test.ts` stays in the `features` zone.
+Fallow evaluates preset zones before your custom zones, and a file joins the first matching zone. That means adding a `test` zone with `src/**/*.test.ts` catches only test files outside the preset folders (like `src/__tests__/**`), while colocated tests like `src/features/auth/auth.test.ts` stay in `features`.
 
-To put the `test` zone first, list it first and then list each preset zone again with all its patterns. A zone with the name of a preset zone replaces it and keeps the place in your list, and the preset rules stay. Run `fallow list --boundaries` to check the order.
+To give `test` higher priority, list it first and then re-declare each preset zone with its patterns. Because a custom zone with a preset's name replaces it in place while keeping the preset rules, your order wins. Run `fallow list --boundaries` to verify the final order.
 
 ## Check the config {#inspect}
 
-A zone with a wrong pattern holds the wrong files, and its rules then check the wrong imports. Before you trust the findings, check the zones. `fallow list --boundaries` prints the zones after preset expansion and merge, with the number of files in each zone. For the demo config at the top of this page:
+If a zone pattern is wrong, it matches the wrong files and its rules check the wrong imports. Verify your zones before relying on the findings by running `fallow list --boundaries`, which prints the resolved zones after preset expansion and merging along with file counts. For the demo config at the top of this page:
 
 ```text
 Boundaries: 3 zones, 3 rules
@@ -322,22 +322,22 @@ Rules:
   shared               (isolated, no imports allowed)
 ```
 
-Add `--format json` for the same data as JSON. See [JSON output](/reference/json-output#list).
+Pass `--format json` for machine-readable output. See [JSON output](/reference/json-output#list).
 
 ## Accepted cycles {#accepted-cycles}
 
-The last two keys are not part of `boundaries`, but they also accept a structure that you keep on purpose. `circularDependencies.allow` lists [circular dependencies](/rules/circular-dependency) that you accept. Each entry is the list of files of one cycle, in import order, relative to the project root:
+The next two keys live outside `boundaries`, though they serve a similar purpose by letting you explicitly allow specific structures. `circularDependencies.allow` lists [circular dependencies](/rules/circular-dependency) you've decided to keep. Each entry lists the files in one cycle in import order, relative to the project root:
 
 ```jsonc
 // .fallowrc.json
 { "circularDependencies": { "allow": [["src/a.ts", "src/b.ts", "src/c.ts"]] } }
 ```
 
-The entry accepts only the cycle with these files in this order. The cycle can start at any of its files. An entry that matches no cycle gives a `circular-dependencies-allow-unmatched` warning. [`circularDependencies.allow`](/reference/config-architecture#circulardependencies-allow) has the limits.
+An entry matches only that exact cycle in that order, starting from any file in the loop. If an entry matches no cycle, fallow emits a `circular-dependencies-allow-unmatched` warning. See [`circularDependencies.allow`](/reference/config-architecture#circulardependencies-allow) for limits.
 
 ## Shared-state allowlist {#shared-state-allowlist}
 
-`sharedStateAllowlist` removes global properties from the shared-state report of `fallow architecture --shared-state`. Each entry is a pair: the global object and its property. Fallow compares each pair exactly, without globs.
+`sharedStateAllowlist` excludes specific global properties from `fallow architecture --shared-state`. Each entry is a `[globalObject, property]` pair matched verbatim, without globs:
 
 ```jsonc
 // .fallowrc.json
@@ -346,6 +346,6 @@ The entry accepts only the cycle with these files in this order. The cycle can s
 
 ## Related
 
-- Next: [Architecture](/analysis/architecture). Read it to decide what to do with each boundary finding.
-- [`fallow architecture`](/cli/architecture): the options and output of the command.
-- [Boundaries reference](/reference/config-architecture#boundaries): the type of each key.
+- Next: [Architecture](/analysis/architecture). Learn how to evaluate and fix boundary findings.
+- [`fallow architecture`](/cli/architecture): command options and output format.
+- [Boundaries reference](/reference/config-architecture#boundaries): schema and types for every key.

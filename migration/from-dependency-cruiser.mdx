@@ -1,44 +1,44 @@
 ---
 title: "Migrate from dependency-cruiser"
 sidebarTitle: "From dependency-cruiser"
-description: "Map the dependency-cruiser rules of a project to fallow cycles, boundaries and dependency checks, and write the boundary zones by hand."
+description: "Map dependency-cruiser rules to fallow's cycle, boundary, and dependency checks, and translate forbidden paths into boundary zones."
 keywords: ["dependency-cruiser", "depcruise", "architecture rules", "boundaries", "circular dependencies", "forbidden dependencies", "migrate from dependency-cruiser"]
 icon: "scale-balanced"
 ---
 
-Your dependency-cruiser config holds the import rules of your project: no cycles, no imports across layers, no package that `package.json` does not list. Fallow reports import cycles, imports across [architecture](/analysis/architecture) boundaries, and problems in `package.json` dependencies, so most of these rules have a fallow check. `fallow migrate` does not read a dependency-cruiser config, so you write the fallow config by hand. Most checks need no config at all. Only a `forbidden` rule between directories needs boundary zones.
+If you've been using dependency-cruiser, its config probably captures your team's core import rules: no circular imports, no reaching across architectural layers, and no importing unlisted packages. Fallow checks circular dependencies, [architecture](/analysis/architecture) boundaries, and `package.json` dependency hygiene out of the box, so most of those rules transfer directly. `fallow migrate` doesn't parse dependency-cruiser configs, which means you write the fallow config by hand. In practice, most checks need zero config at all; only directory-level `forbidden` rules need boundary zones.
 
 ## Before you start
 
-- A list of the rules in your dependency-cruiser config that you want to keep.
-- A fallow [config file](/configuration/overview), or a plan to create one.
+- A list of the dependency-cruiser rules you actually want to keep.
+- A fallow [config file](/configuration/overview) (or a plan to add one).
 
 ## What maps to what
 
-Find each rule of your list in the left column. The right column gives the fallow issue type that reports the same problem:
+Match your existing dependency-cruiser rules on the left to the equivalent fallow issue type on the right:
 
 | dependency-cruiser rule | fallow issue type |
 |:--|:--|
 | `no-circular` | [`circular-dependency`](/rules/circular-dependency) |
-| `no-orphans` | [`unused-file`](/rules/unused-file). See [What differs](#what-differs). |
+| `no-orphans` | [`unused-file`](/rules/unused-file) (see [What differs](#what-differs)) |
 | `not-to-unresolvable` | [`unresolved-import`](/rules/unresolved-import) |
 | `no-non-package-json` | [`unlisted-dependency`](/rules/unlisted-dependency) |
 | `not-to-dev-dep` | [`dev-dependency-in-production`](/rules/dev-dependency-in-production) |
-| A `forbidden` rule with `from` and `to` paths | [`boundary-violation`](/rules/boundary-violation), with zones in the `boundaries` config |
+| A `forbidden` rule with `from` and `to` paths | [`boundary-violation`](/rules/boundary-violation), configured via `boundaries` zones |
 | `not-to-spec`, `no-deprecated-core`, `not-to-deprecated`, `no-duplicate-dep-types`, `optional-deps-used`, `peer-deps-used` | No built-in issue type. |
 
 ## Steps
 
-The steps use the demo project of these docs. It imports `uuid` in `src/services/orders.ts`, and `package.json` does not list it. For the example, `src/lib/format.ts` also gets a `formatSku` function that imports `lookupPrice` from `src/services/catalog.ts`.
+The walkthrough below uses the demo project, where `src/services/orders.ts` imports `uuid` without listing it in `package.json`. For the boundary example, we also add a `formatSku` function in `src/lib/format.ts` that imports `lookupPrice` from `src/services/catalog.ts`.
 
-1. Run the checks that need no config:
+1. Start with the checks that need no configuration:
 
    ```bash
    npx fallow architecture --cycles
    npx fallow dead-code --unresolved-imports --unlisted-deps
    ```
 
-   The demo has no cycle, so the first command prints `✓ No issues found`. The second command reports the package that a `no-non-package-json` rule reports:
+   Because the demo has no cycles, the first command prints `✓ No issues found`. The second catches the same missing dependency that `no-non-package-json` flags:
 
    ```text
    ● Unlisted dependencies (1)
@@ -47,7 +47,7 @@ The steps use the demo project of these docs. It imports `uuid` in `src/services
      https://fallow.tools/docs/explanations/dead-code/#unlisted-dependencies
    ```
 
-2. Write a zone for each directory of a `forbidden` rule. The two tools state the rule from opposite sides. A dependency-cruiser `forbidden` rule says which imports are not allowed. A fallow boundary rule says which zones a zone can import from, and each other import between zones is a violation. This dependency-cruiser rule forbids imports from `src/lib` and `src/utils` into `src/services`:
+2. Define zones for the directories in your `forbidden` rules. The mental model flips here: dependency-cruiser lists what's forbidden, whereas fallow lists what each zone is allowed to import, flagging every other cross-zone import. Take a dependency-cruiser rule blocking `src/lib` and `src/utils` from importing `src/services`:
 
    ```json
    {
@@ -57,7 +57,7 @@ The steps use the demo project of these docs. It imports `uuid` in `src/services
    }
    ```
 
-   In fallow, the `lib` zone can import no other zone:
+   In fallow, isolate the `lib` zone by giving it an empty `allow` list:
 
    ```jsonc
    // .fallowrc.json
@@ -82,7 +82,7 @@ The steps use the demo project of these docs. It imports `uuid` in `src/services
 
 ## Check the result
 
-The import in `src/lib/format.ts` breaks the rule, so the boundary check reports it and exits with code 1:
+The import in `src/lib/format.ts` crosses out of `lib`, so fallow reports it and exits with code 1:
 
 ```text
 ● Boundary violations (1)
@@ -93,22 +93,22 @@ The import in `src/lib/format.ts` breaks the rule, so the boundary check reports
 ✗ 1 boundary violation (0.03s)
 ```
 
-Run the same check on a commit where dependency-cruiser reported a violation, and compare the two lists.
+Run the same command against a commit where dependency-cruiser flagged a broken rule and compare both lists side by side.
 
 ## What differs
 
-When the lists do not agree, look for one of these differences:
+If the two reports don't line up one-to-one, one of these differences is usually why:
 
-- Fallow zone patterns are globs, not regular expressions. A file that matches no zone has no restriction. [Boundaries](/configuration/boundaries) shows presets for common layouts and zones for each feature directory.
-- A boundary rule matches on the zone of the importing file and the zone of the imported file. The only condition on the kind of import is `allowTypeOnly`, which allows type-only imports from more zones.
-- dependency-cruiser reports an orphan when a module has no dependencies in either direction. Fallow reports an unused file when no [entry point](/concepts/entry-points) reaches it. So fallow reports a group of files that only import each other, and does not report an entry point that nothing imports.
+- Fallow zones use globs instead of regular expressions, and files outside every zone have no restrictions. See [Boundaries](/configuration/boundaries) for built-in architecture presets and auto-discovered feature zones.
+- Boundary rules match on source and target zones. The only import-kind filter is `allowTypeOnly`, which lets a zone import types from extra zones without allowing runtime imports.
+- dependency-cruiser's `no-orphans` flags files with no incoming or outgoing imports, while fallow's `unused-file` flags files unreachable from any [entry point](/concepts/entry-points). That means fallow catches isolated clusters of files that only import each other, while leaving unimported entry points alone.
 
 ## Run both tools for a while
 
-Each tool reads its own config, so you can run both in CI. Fallow does not report `.dependency-cruiser.js`, `.cjs`, `.mjs` or `.json` as an unused file when `dependency-cruiser` is a dependency. When the fallow checks cover your rules, remove dependency-cruiser. To start on a project with existing violations, save a [baseline](/guides/baselines).
+Both tools read separate config files, so you can run them side by side in CI during the transition. When `dependency-cruiser` is in `package.json`, fallow won't flag `.dependency-cruiser.js`, `.cjs`, `.mjs`, or `.json` as unused. Once fallow covers everything you care about, drop dependency-cruiser. If your repo has pre-existing boundary findings, save a [baseline](/guides/baselines) so CI only blocks new ones.
 
 ## Related
 
-- [Boundaries](/configuration/boundaries): read it next to model all your layers, or to start from a preset.
-- [Architecture](/analysis/architecture): cycles and boundaries.
-- [`fallow architecture`](/cli/architecture): each option and the output.
+- [Boundaries](/configuration/boundaries): model your full layer setup or start from a preset.
+- [Architecture](/analysis/architecture): how cycles and boundaries work together.
+- [`fallow architecture`](/cli/architecture): CLI flags and output reference.

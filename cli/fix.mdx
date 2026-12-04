@@ -1,13 +1,13 @@
 ---
 title: "fallow fix"
-description: "Find the options, output fields and exit codes of fallow fix, which removes unused exports, dependencies and enum members."
+description: "Options, output fields, safety guards, and exit codes for fallow fix, which removes unused exports, dependencies, and enum members."
 keywords: ["fallow fix", "auto-fix", "remove unused exports", "remove unused dependencies", "dry run", "cli reference"]
 icon: "terminal"
 ---
 
-Remove unused code that fallow can remove safely, and add config rules for duplicate exports.
+Automatically remove safe unused code and add config rules for duplicate exports.
 
-For what each fix changes and what it leaves alone, read [Auto-fix](/guides/auto-fix).
+For details on what each fix changes or skips, see [Auto-fix](/guides/auto-fix).
 
 ## Synopsis
 
@@ -37,25 +37,25 @@ The [global options](/cli/global-flags) are in these groups: [Project](/cli/glob
 
 {/* generated:end */}
 
-`--yes` also has the name `--force`. Without `--dry-run`, a run that has no terminal needs `--yes`. Else fallow exits with code 2.
+`--force` is an alias for `--yes`. Without `--dry-run`, non-TTY runs require `--yes` or exit with code 2.
 
-A run that writes changes reads and writes no parse or graph cache, as with `--no-cache`. A cache file in the checkout therefore never decides what fallow removes. On a large project such a run takes longer. `--dry-run` keeps the cache.
+Write runs bypass the parse and graph cache (equivalent to `--no-cache`) so stale cache files never influence code deletion; this makes write runs slower on large projects. `--dry-run` still uses the cache.
 
-Fallow fixes these issue types: [`unused-export`](/rules/unused-export), [`unused-dependency`](/rules/unused-dependency), [`unused-enum-member`](/rules/unused-enum-member), [`unused-catalog-entry`](/rules/unused-catalog-entry) and [`duplicate-export`](/rules/duplicate-export). It fixes [`unused-class-member`](/rules/unused-class-member) only after [type-aware analysis](/analysis/type-aware) found no reference.
+`fallow fix` handles [`unused-export`](/rules/unused-export), [`unused-dependency`](/rules/unused-dependency), [`unused-enum-member`](/rules/unused-enum-member), [`unused-catalog-entry`](/rules/unused-catalog-entry), and [`duplicate-export`](/rules/duplicate-export). It fixes [`unused-class-member`](/rules/unused-class-member) only when [type-aware analysis](/analysis/type-aware) confirms no references exist.
 
-A class field with no `;`, such as `value = 1`, continues into the next member when that member starts with `[` or `*`. When fallow removes a method after such a field, it writes a `;` in front of the next kept member, for example `;[key]() {}`, so the class still parses.
+Because a semicolon-free class field such as `value = 1` continues into a following member starting with `[` or `*`, removing an intervening method inserts a leading `;` before the next retained member (for example `;[key]() {}`) to keep the class valid.
 
 ## Option details
 
 ### Scope {#scope}
 
-These options narrow the fixes as they narrow the report: `--workspace`, `--changed-workspaces`, `--changed-since`, the package baselines of `workspaces.changedSince`, and a diff from `--diff-file`, `--diff-stdin` or `FALLOW_DIFF_FILE`. `fallow fix` plans only the findings that `fallow dead-code` reports with the same options. A workspace that does not exist stops the run with exit code 2.
+`--workspace`, `--changed-workspaces`, `--changed-since`, `workspaces.changedSince` package baselines, and diffs from `--diff-file`, `--diff-stdin`, or `FALLOW_DIFF_FILE` narrow fixes the same way they narrow reports: `fallow fix` acts only on findings that `fallow dead-code` would report under the same options. An unknown workspace exits with code 2.
 
-The `workspace` parameter of the MCP tools `fix_preview` and `fix_apply`, and the scope of the [GitHub Action](/integrations/ci-github) with `command: fix`, follow the same rule.
+The `workspace` parameter on the MCP `fix_preview` and `fix_apply` tools, as well as the [GitHub Action](/integrations/ci-github) with `command: fix`, follow the same scoping rules.
 
 ### Export lists {#export-lists}
 
-In an `export { ... }` list, on one line or on more lines, `fallow fix` removes only the unused names. It keeps the layout, the comments and the trailing commas of the names that stay. When no name stays, it deletes the statement. A re-export with a `from` clause also loads its module, so then `fallow fix` writes `import './module';` in its place, and a module with side effects still runs. It deletes the statement when another static import or re-export of the file loads the same module, when the re-export is type-only, or when the names come from a declaration file such as `types.d.ts`. It removes an aliased name, such as `export { a as b }`, by its exported name `b`.
+In single-line or multi-line `export { ... }` lists, `fallow fix` removes only unused specifiers while preserving formatting, comments, and trailing commas on kept entries. When no specifiers remain, it deletes the statement. For re-exports with a `from` clause, fallow replaces the deleted statement with `import './module';` so module side effects still execute, unless another static import or re-export already loads that module, the re-export is type-only, or it targets a declaration file such as `types.d.ts`. Aliased exports (`export { a as b }`) match by exported name (`b`).
 
 ```ts
 // Before: b is unused
@@ -74,51 +74,51 @@ export {
 
 ### Exports that a kept re-export names {#kept-re-exports}
 
-`fallow fix` does not remove the `export` keyword of a declaration while a re-export that it keeps still names the declaration. Else the type check of the fixed code fails, because the re-export names a name that the file no longer exports. A re-export stays, for example, when fallow skips its file as low confidence, or when `ignoreExports` hides its names. To remove the export, remove the re-export first, then run `fallow fix` again.
+`fallow fix` will not strip `export` from a declaration while a retained re-export still references it (for example when the re-exporting file was skipped as low confidence or covered by `ignoreExports`), avoiding type-check errors from dangling re-exports. Remove the re-export first, then run `fallow fix` again.
 
-A file in `ignorePatterns` is not in the module graph, so a re-export in that file cannot stop a removal. When such a file exports project code again, run the type check after `fallow fix`.
+Files excluded by `ignorePatterns` are absent from the module graph and cannot block removals; run your type checker after `fallow fix` if an ignored file re-exports project code.
 
 ### Declarations that export more than one name {#shared-declarations}
 
-One `export` keyword can export more than one name, for example `export const { a, b } = source;` or `export const a = 1, b = 2;`. `fallow fix` removes that keyword only when each name of the declaration is unused. It does not split the declaration, because a split runs the initializer twice. To remove one unused name, move it to its own declaration, then run `fallow fix` again.
+When one `export` keyword exports multiple bindings (such as `export const { a, b } = source;` or `export const a = 1, b = 2;`), `fallow fix` strips `export` only if every binding is unused. It does not split declarations because splitting would evaluate the initializer twice. Move the unused binding to its own declaration, then re-run `fallow fix`.
 
 ### Exports that test files import {#test-importers}
 
-With `--production`, fallow does not read test, story, fixture and bench files, the files of `production.ignore`, and the files that only a support entry point loads. An export that only these files import is unused in production, so `fallow dead-code --production` reports it. `fallow fix --production` does not remove the `export` keyword of such an export, because the import in the test file then fails. Only a file that an entry point reaches counts. An unused test helper does not stop a removal.
+Under `--production`, fallow ignores test, story, fixture, and benchmark files, `production.ignore` paths, and files loaded only by support entry points, so exports imported solely by those files show up as unused in `fallow dead-code --production`. `fallow fix --production` skips removing `export` from them so test imports do not break (only reachable test files count; unused test helpers do not block removal).
 
-To find these imports, a production run also builds the module graph without production mode. It keeps the caches of that graph in the `test-side-scan` folder of the cache directory. In the JSON output of `fallow dead-code --production`, the finding has a `test_importers` object with `files`, the first 5 importing files, and `remaining`, the number of other importing files. Its `remove-export` action has `auto_fixable: false`. To remove the export, change or remove the import in the test file first.
+To detect these imports, production runs also build a full module graph cached under `<cache>/test-side-scan`. In `fallow dead-code --production` JSON output, such findings include `test_importers` (`files`: first 5 importers, `remaining`: additional count) and mark `remove-export` with `auto_fixable: false`. Update or remove the test import first to remove the export.
 
 ### Catalog entries {#catalog-entries}
 
-Fallow removes a catalog entry from `pnpm-workspace.yaml` line by line, and keeps the other comments and the layout of the file. It removes an entry in object form as one block. When it removes the last entry of a catalog group, it writes `catalog: {}` (or `<name>: {}`), because pnpm fails to install with an empty `catalog:` key. After the change, fallow tells you to run `pnpm install`, so that `pnpm-lock.yaml` stays current.
+Fallow deletes catalog entries from `pnpm-workspace.yaml` line by line (or as one block for object entries), preserving surrounding comments and formatting. When removing the last entry of a catalog group, fallow writes `catalog: {}` (or `<name>: {}`) because pnpm rejects an empty `catalog:` key, and reminds you to run `pnpm install` to update `pnpm-lock.yaml`.
 
-Fallow reports and removes only an entry or a group in block style, with one key on each line. An entry inside a flow mapping, such as `ui: { react: "18" }`, gives no finding, because fallow cannot remove it line by line. An entry that a merge key (`<<`) adds also gives no finding. Fallow still resolves the `catalog:` references to these entries.
+Only block-style catalog entries and groups (one key per line) are reported and auto-fixed. Entries inside flow mappings (`ui: { react: "18" }`) or YAML merge keys (`<<`) are skipped for reporting and fixing, while `catalog:` references to them still resolve normally.
 
-Fallow also removes a block of comment lines directly above the entry. [`fix.catalog.deletePrecedingComments`](/reference/config-dead-code#fix) sets the policy:
+Fallow can also delete comment blocks directly above a removed entry according to [`fix.catalog.deletePrecedingComments`](/reference/config-dead-code#fix):
 
 | Value | Effect |
 |:--|:--|
-| `auto` (default) | Fallow removes the block when a blank line or the catalog header is above it. It keeps a banner block, whose text starts with three or more of `=`, `-`, `*`, `_`, `~`, `+` or `#`, for example `# === React 18 pins ===`. |
-| `always` | Fallow removes the block. |
-| `never` | Fallow keeps the block. |
+| `auto` (default) | Removes the comment block if preceded by a blank line or the catalog header, while keeping banner headers starting with three or more `=`, `-`, `*`, `_`, `~`, `+`, or `#` characters (such as `# === React 18 pins ===`). |
+| `always` | Always removes the comment block. |
+| `never` | Always keeps the comment block. |
 
-A `# fallow-keep` marker on a line of the block keeps the block with each policy. When fallow removes comment lines, the count line says so, for example `Fixed 1 issue(s) (+1 catalog comment line).` Fallow skips an entry that a workspace package still pins with a version (`hardcoded_consumers`), because the next install would fail.
+A `# fallow-keep` marker anywhere in the block preserves it under every policy. When comment lines are deleted, the summary notes them (for example `Fixed 1 issue(s) (+1 catalog comment line).`). Fallow skips any catalog entry still pinned by a workspace package (`hardcoded_consumers`) to avoid breaking installs.
 
-Before it writes the file, fallow parses the edited YAML and compares it with the original. It writes the change only when the requested entries are the only difference. Otherwise it skips the entry and gives the reason in `skip_reason`:
+Before writing, fallow re-parses the modified YAML and diffs it against the original, writing only if the removed entries are the sole change. Otherwise it skips the edit and sets `skip_reason`:
 
 | `skip_reason` | Cause |
 |:--|:--|
-| `not_found` | The catalog key is not in the file. The file changed after the analysis. |
-| `not_empty` | The catalog group has entries. The file changed after the analysis. |
-| `unsupported_yaml_style` | The file changed after the analysis, and the key is in a flow mapping. Or the catalog header has a value on its line, for example an anchor. Edit the catalog by hand. |
-| `unsafe_edit` | The edit would change other parts of the file, for example because another key is an alias of the removed entry. Edit the catalog by hand. |
-| `multi_document_yaml` | The file has a `---` document separator. |
+| `not_found` | Catalog key is missing (file changed after analysis). |
+| `not_empty` | Catalog group is no longer empty (file changed after analysis). |
+| `unsupported_yaml_style` | Key is inside a flow mapping after a concurrent edit, or the catalog header has an inline value such as an anchor. Edit by hand. |
+| `unsafe_edit` | Deletion would alter other parts of the file (for example a YAML alias referencing the removed entry). Edit by hand. |
+| `multi_document_yaml` | File contains a `---` document separator. |
 
-The editor quick fix uses the same check on the unsaved buffer. It offers no action when the check fails.
+The editor quick fix runs the same validation against the unsaved buffer and offers no action if it fails.
 
 ### Config file for duplicate exports {#missing-config-file}
 
-For a duplicate export, `fallow fix` adds an `ignoreExports` rule to your config file. When no config file exists, it creates `.fallowrc.json`, with the same content that [`fallow init`](/cli/init) writes. `--dry-run` shows the change as a unified diff. This sample leaves out the lines between `$schema` and `ignoreExports`:
+For duplicate exports, `fallow fix` adds `ignoreExports` rules to your config file. If no config file exists, it creates `.fallowrc.json` using the same template as [`fallow init`](/cli/init). `--dry-run` previews the change as a unified diff (lines between `$schema` and `ignoreExports` omitted below):
 
 ```diff
 Would create .fallowrc.json with 2 ignoreExports rule(s):
@@ -140,15 +140,15 @@ Would create .fallowrc.json with 2 ignoreExports rule(s):
 +}
 ```
 
-The JSON fix entry has the same diff in `proposed_diff`, and `created_files` names the new file.
+In JSON output, the fix entry places that diff in `proposed_diff`, and `created_files` lists the created file.
 
-Fallow does not create a config file in a package of a monorepo, so that the config does not split over the packages. A directory is in a monorepo when a directory above it has `pnpm-workspace.yaml`, `turbo.json`, `lerna.json`, `rush.json`, a Deno workspace, or a `package.json` with `workspaces`. Fallow then prints this message, and the JSON fix entry has `skip_reason: "monorepo_subpackage"`:
+To avoid scattering configs across packages, fallow refuses to create a config file inside a monorepo subpackage (detected by a parent `pnpm-workspace.yaml`, `turbo.json`, `lerna.json`, `rush.json`, Deno workspace, or `package.json` with `workspaces`). It prints the message below and sets `skip_reason: "monorepo_subpackage"`:
 
 ```text
 Skipped duplicate-export config fix: no fallow config file at packages/ui and the directory is inside a monorepo (workspace root: /repo). Run `fallow init` at the workspace root, or invoke `fallow fix` from /repo instead of from a subpackage.
 ```
 
-`--no-create-config` stops the creation of a config file in each case. Use it in a pre-commit hook, a CI job and `fallow watch`. Fallow then skips the config change, and makes the source changes as usual.
+`--no-create-config` prevents creating a new config file in all cases (recommended in pre-commit hooks, CI jobs, and `fallow watch`). Fallow skips the config update and applies all source edits normally.
 
 ## Output
 
@@ -164,48 +164,48 @@ Would remove `left-pad` from dependencies in package.json
 Dry run complete. No files were modified.
 ```
 
-Each line names one planned change, its file and its line. Without `--dry-run`, fallow writes the changes and prints one count line, for example `Fixed 4 issue(s).`
+Each line previews one change with its file and line number. Without `--dry-run`, fallow applies the edits and prints a summary such as `Fixed 4 issue(s).`
 
-With `--format json`, the output has these top-level fields:
+With `--format json`, the output includes these top-level fields:
 
 | Field | Content |
 |:--|:--|
-| `dry_run` | `true` for a run with `--dry-run`. |
-| `fixes` | One object for each change: `type`, `path`, `line`, `name`. A skipped change also has `applied: false`, `skipped: true` and a `skip_reason`. |
-| `total_fixed` | The number of changes that fallow wrote. |
-| `skipped` | The number of catalog and YAML changes that fallow did not write. |
-| `skipped_content_changed` | Files that changed on disk after the analysis. |
-| `skipped_mixed_line_endings` | Files with both CRLF and LF line endings, or with a line that ends in a bare CR. |
-| `skipped_low_confidence_exports` | Exports that fallow did not remove, because their file is in a fixture, mock or e2e directory, has an unresolved import, or has incomplete evidence. |
-| `skipped_low_confidence_dependencies` | Dependencies that fallow did not remove, because of incomplete evidence. |
-| `skipped_low_confidence_members` | Class and enum members that fallow did not remove, because of incomplete evidence. |
-| `skipped_kept_re_exports` | Exports that a kept re-export still names. |
-| `skipped_shared_declarations` | Unused names that share one `export` keyword with a used name. |
-| `skipped_test_importers` | Exports that a test, story or fixture file imports, in a run with `--production`. |
-| `created_files` | The config files that the run creates. Present only when fallow creates a file. |
-| `incomplete_analysis_diagnostics` | The diagnostics that hold back the `low_confidence_incomplete_analysis` changes. Each object has the fields of a `workspace_diagnostics` entry and an `action`, the step that unblocks the change. Present only when a change is held back for this reason. |
+| `dry_run` | `true` when running with `--dry-run`. |
+| `fixes` | Array of change objects (`type`, `path`, `line`, `name`). Skipped edits add `applied: false`, `skipped: true`, and `skip_reason`. |
+| `total_fixed` | Total edits written. |
+| `skipped` | Catalog and YAML edits not written. |
+| `skipped_content_changed` | Files modified on disk after analysis. |
+| `skipped_mixed_line_endings` | Files mixing CRLF and LF line endings or containing bare CR endings. |
+| `skipped_low_confidence_exports` | Exports skipped because their file is in a fixture, mock, or e2e directory, has unresolved imports, or has incomplete analysis evidence. |
+| `skipped_low_confidence_dependencies` | Dependencies skipped due to incomplete evidence. |
+| `skipped_low_confidence_members` | Class and enum members skipped due to incomplete evidence. |
+| `skipped_kept_re_exports` | Exports still referenced by a retained re-export. |
+| `skipped_shared_declarations` | Unused bindings sharing an `export` keyword with a used binding. |
+| `skipped_test_importers` | Exports imported by a test, story, or fixture file under `--production`. |
+| `created_files` | Newly created config files. Present only when files were created. |
+| `incomplete_analysis_diagnostics` | Diagnostics blocking `low_confidence_incomplete_analysis` fixes, each combining `workspace_diagnostics` fields with an `action` describing how to unblock it. Present only when fixes are held back for this reason. |
 
-A config change also has a `proposed_diff` field with the unified diff. A catalog change has `entry_line`, the line of the entry, next to `line`, the first line that fallow removes, which can be a comment line. The [JSON output reference](/reference/json-output) has each field.
+Config edits also include `proposed_diff` (unified diff). Catalog edits add `entry_line` (the catalog entry line) alongside `line` (the first deleted line, which may be a preceding comment). See the [JSON output reference](/reference/json-output) for all fields.
 
 ### Skipped changes {#skipped-changes}
 
-A skipped change has `skipped: true` and a `skip_reason`. The human output prints a line on stderr for each skipped file.
+Skipped edits set `skipped: true` and `skip_reason`, and human output logs one line to stderr per skipped file:
 
 | `skip_reason` | Cause | Exit code |
 |:--|:--|:--|
-| `content_changed` | The file changed on disk after the analysis, for example from an editor or a rebase. | 2 |
-| `mixed_line_endings` | The file has both CRLF and LF line endings, or a line that ends in a bare CR (`\r` without `\n`). A new run gives the same skip, until you change the file to one form, for example with `dos2unix`. | 2 |
-| `low_confidence_off_graph` | A directory of the path is `__mocks__`, `__fixtures__`, `fixtures`, `e2e`, `e2e-tests`, `cypress`, `playwright`, `examples`, `evals` or `golden`. Code that fallow does not see can import these files. `test`, `tests` and `__tests__` are not in the list. | 0 |
-| `low_confidence_unresolved_imports` | The file has an import that fallow cannot resolve, so its use of names is not complete. | 0 |
-| `low_confidence_incomplete_analysis` | The finding has `reachability_caveats`, because a file did not parse, could not be read, or was skipped. The `help` of the change and `incomplete_analysis_diagnostics` name the path and the step. See [Changes that an incomplete analysis holds back](#incomplete-analysis). | 0 |
-| `kept_re_export` | A re-export that the run keeps still names the export. See [Exports that a kept re-export names](#kept-re-exports). | 0 |
-| `shared_declaration_in_use` | The same `export` keyword also exports a name that is in use. See [Declarations that export more than one name](#shared-declarations). | 0 |
-| `generated_source` | The file is generated code. Its path has a `generated` or `__generated__` folder or a `.generated.` or `.gen.` name part, or its leading comment has `@generated`, or names the generator together with "do not edit", as in `// Generated by <tool>. Do not edit.` The generator writes the file again, so fallow keeps its exports, enum members and class members. Change the input of the generator, or add the file to [`ignoreExports`](/reference/config-dead-code#ignoreexports). | 0 |
-| `test_importers` | A test, story, fixture or other file that `--production` leaves out imports the export. See [Exports that test files import](#test-importers). | 0 |
+| `content_changed` | File changed on disk after analysis (for example from an editor or rebase). | 2 |
+| `mixed_line_endings` | File mixes CRLF and LF or has a bare CR (`\r` without `\n`). Repeats until normalized (for example with `dos2unix`). | 2 |
+| `low_confidence_off_graph` | Path includes `__mocks__`, `__fixtures__`, `fixtures`, `e2e`, `e2e-tests`, `cypress`, `playwright`, `examples`, `evals`, or `golden`, which external tooling may import (`test`, `tests`, and `__tests__` are excluded). | 0 |
+| `low_confidence_unresolved_imports` | File has an unresolved import, leaving usage incomplete. | 0 |
+| `low_confidence_incomplete_analysis` | Finding has `reachability_caveats` because another file failed to parse, could not be read, or was skipped. Check `help` and `incomplete_analysis_diagnostics` for the path and unblock step (see [Changes that an incomplete analysis holds back](#incomplete-analysis)). | 0 |
+| `kept_re_export` | A retained re-export still references the export (see [Exports that a kept re-export names](#kept-re-exports)). | 0 |
+| `shared_declaration_in_use` | The same `export` keyword exports another binding still in use (see [Declarations that export more than one name](#shared-declarations)). | 0 |
+| `generated_source` | Generated file: path contains `generated`, `__generated__`, `.generated.`, or `.gen.`, or its leading comment has `@generated` or names a generator with "do not edit" (such as `// Generated by <tool>. Do not edit.`). Because regeneration overwrites edits, fallow keeps its exports, enum members, and class members. Update the generator input or add the file to [`ignoreExports`](/reference/config-dead-code#ignoreexports). | 0 |
+| `test_importers` | Imported by a test, story, fixture, or other file excluded by `--production` (see [Exports that test files import](#test-importers)). | 0 |
 
 ### Changes that an incomplete analysis holds back {#incomplete-analysis}
 
-When fallow skips a hidden folder with sources, a large or minified file, or a file that it cannot read or parse, it does not see the imports of that file. A change that rests on those imports is held back. The output names each path and the step that unblocks the change:
+When fallow skips a hidden source directory, a large or minified file, or an unreadable or unparseable file, it cannot see that file's imports, so any fix relying on them is held back with the unblock step printed:
 
 ```text
 Fixes were held back because fallow did not fully analyze this path:
@@ -213,47 +213,47 @@ Fixes were held back because fallow did not fully analyze this path:
 Then run `fallow fix --dry-run` and review the new preview.
 ```
 
-The human output prints this list also with `--quiet`. A diagnostic that degrades the analysis but holds back no change, for example `undeclared-workspace`, is not in this list.
+Human output prints this notice even with `--quiet`. Diagnostics that degrade analysis without blocking fixes (such as `undeclared-workspace`) are excluded.
 
-A low-confidence skip is a choice, not an error, so `fallow dead-code` still reports the finding, and you can remove the code by hand. Check the `skipped_*` counters also when the command exits with code 0.
+Low-confidence skips are intentional safeguards, not errors, so `fallow dead-code` still reports them for manual cleanup. Check `skipped_*` counters even when the command exits with code 0.
 
-Fallow writes each changed file to a temporary file next to it first, and moves the temporary files to their paths after all are written. When a write fails, for example on a full disk, each file keeps its old content. Fallow reads `package.json` and `pnpm-workspace.yaml` again before it changes them, so an entry that is already gone changes nothing.
+Fallow stages each modified file to an adjacent temporary file and renames all files into place only after every write succeeds, keeping original files intact if a write fails (for example on a full disk). It also re-reads `package.json` and `pnpm-workspace.yaml` before editing so already-removed entries are left alone.
 
-Fallow edits UTF-8 files only. When a file starts with a byte order mark, fallow removes it before the analysis, so the line numbers do not move, and writes it back with the change.
+Fallow edits UTF-8 files only. Leading byte order marks are stripped during analysis to preserve line numbers and restored on write.
 
 ## Exit codes
 
 | Code | Meaning |
 |:--|:--|
-| `0` | The run completed. A skip of a low-confidence change does not change the code. |
-| `2` | Invalid input (for example a workspace that does not exist), a missing `--yes` without a terminal, a write error, or a file that fallow skipped because it changed on disk or has mixed line endings. |
+| `0` | Run completed (low-confidence skips still exit `0`). |
+| `2` | Invalid input (such as an unknown workspace), missing `--yes` in a non-TTY run, write error, or files skipped due to concurrent edits or mixed line endings. |
 
 See [Exit codes](/reference/exit-codes).
 
 ## Examples
 
 ```bash
-# Show the planned changes and write nothing
+# Preview planned changes without modifying files
 fallow fix --dry-run
 
-# Show the planned changes as JSON
+# Preview planned changes as JSON
 fallow fix --dry-run --format json
 
-# Apply the changes without a prompt
+# Apply changes without prompting
 fallow fix --yes
 
-# Apply the changes, and never create a config file
+# Apply changes without creating a config file
 fallow fix --yes --no-create-config
 
-# Fix only the findings in one directory
+# Fix findings in one directory only
 fallow fix src/services --yes
 
-# Show the changes for the files that changed since main
+# Preview fixes for files changed since main
 fallow fix --changed-since main --dry-run
 ```
 
 ## Related
 
-- [Auto-fix](/guides/auto-fix): what each fix changes, and the cases that fallow skips.
-- [`fallow dead-code`](/cli/dead-code): the findings that `fallow fix` acts on.
-- [`fix` config](/reference/config-dead-code#fix): the `fix.catalog.deletePrecedingComments` setting.
+- [Auto-fix](/guides/auto-fix): what each fix modifies and which cases are skipped.
+- [`fallow dead-code`](/cli/dead-code): findings that `fallow fix` acts on.
+- [`fix` config](/reference/config-dead-code#fix): configuring `fix.catalog.deletePrecedingComments`.

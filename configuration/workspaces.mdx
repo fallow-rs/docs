@@ -1,14 +1,14 @@
 ---
 title: "Workspace configuration"
 sidebarTitle: "Workspaces"
-description: "Find the options and config keys that scope a run to packages, add workspace patterns and set keys for some packages of a monorepo."
+description: "Scope runs to specific monorepo packages, register extra workspace patterns, and configure per-workspace settings and baselines."
 keywords: ["workspaces", "monorepo", "pnpm workspaces", "--workspace", "--changed-workspaces", "workspaces.patterns", "workspaces.settings", "workspaces.changedSince", "publicPackages", "per-package config"]
 icon: "folder-tree"
 ---
 
-A monorepo needs settings that a single package does not. One team wants the report of its own package only. A folder such as `tools/codegen` has a `package.json`, but no workspace pattern declares it, so its files show as unused. A library package has exports that only other repositories import. The examples below use the small monorepo of [Workspaces](/concepts/workspaces), which explains how fallow finds the packages and follows imports between them. [Analyze a monorepo](/guides/monorepo) shows the steps of a first run.
+Monorepos come with configuration needs that single packages don't hit: teams want reports scoped to their own package, folders like `tools/codegen` have a `package.json` outside any workspace glob so their files show up as unused, and published libraries export symbols only external repositories import. The examples below use the monorepo from [Workspaces](/concepts/workspaces), which explains how fallow discovers packages and traces cross-package imports. See [Analyze a monorepo](/guides/monorepo) for a first-run walkthrough.
 
-Start with the packages that fallow found:
+Start by checking which packages fallow discovered:
 
 ```bash
 npx fallow workspaces
@@ -24,13 +24,13 @@ Discovered 2 workspaces
 
 ## Scope a run to packages
 
-These options limit the report to some [workspaces](/concepts/workspaces). Fallow still analyzes each package, so an export that another package uses stays used. In the example monorepo, `fallow dead-code -w packages/web` reports only the unused `left-pad` dependency of `packages/web`, and leaves out `packages/ui/src/old-card.ts`.
+These CLI options filter output to selected [workspaces](/concepts/workspaces) while still analyzing the whole repository, so exports used by sibling packages stay marked as used. In the example monorepo, `fallow dead-code -w packages/web` reports only the unused `left-pad` dependency in `packages/web` and skips `packages/ui/src/old-card.ts`.
 
 | Option | Effect |
 |:--|:--|
-| `--workspace <PATTERN>`, `-w` | Report only the selected packages. A pattern is a package name, a workspace path, a glob or a `!` exclusion. Separate patterns with commas, or repeat the option. |
-| `--changed-workspaces <REF>` | Report only the packages with a file that changed since the Git ref. You cannot use it together with `--workspace`. |
-| `--group-by package` | Group the report by package. |
+| `--workspace <PATTERN>`, `-w` | Report only matching workspaces. Accepts package names, workspace paths, globs, or `!` exclusions. Separate patterns with commas or repeat the flag. |
+| `--changed-workspaces <REF>` | Report only workspaces with files changed since `<REF>`. Can't be combined with `--workspace`. |
+| `--group-by package` | Group findings by workspace package. |
 
 ```bash
 # All apps except one
@@ -40,27 +40,27 @@ fallow dead-code -w 'apps/*,!apps/legacy'
 fallow dead-code --changed-workspaces origin/main
 ```
 
-A package inside a selected package stays in the report. To leave it out, add a `!` pattern for it, for example `-w 'apps/web,!apps/web/plugin'`.
+Nested workspaces inside a selected workspace stay included unless you exclude them explicitly, such as `-w 'apps/web,!apps/web/plugin'`.
 
-Put a pattern with `!` or `*` in quotes, so that your shell does not change it. [Global options](/cli/global-flags) has each option.
+Quote patterns containing `!` or `*` so your shell doesn't expand them. See [Global options](/cli/global-flags) for all flags.
 
 ## Config keys
 
-An option changes one run. A setting that must apply to each run, for each person and each CI job, goes in the config file:
+CLI options affect a single run. Put persistent monorepo settings in your config file so every developer and CI job gets the same behavior:
 
 | Key | Use |
 |:--|:--|
-| [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) | Add packages that the package manager does not declare. |
-| [`workspaces.settings`](/reference/config-workspaces#workspaces-settings) | Set `ignoreDependencies` and `includeEntryExports` for some packages. |
-| [`workspaces.changedSince`](/reference/config-workspaces#workspaces-changedsince) | Give each package its own Git ref for the changed files. |
-| [`publicPackages`](/reference/config-files#publicpackages) | Keep the exports of packages that code outside the repository uses. |
-| [`overrides`](/configuration/rules#overrides) | Set rule severities for the files of some packages. |
+| [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) | Register packages that the package manager doesn't declare. |
+| [`workspaces.settings`](/reference/config-workspaces#workspaces-settings) | Configure `ignoreDependencies` and `includeEntryExports` per workspace. |
+| [`workspaces.changedSince`](/reference/config-workspaces#workspaces-changedsince) | Give individual workspaces their own Git comparison ref. |
+| [`publicPackages`](/reference/config-files#publicpackages) | Treat entry exports of published packages as public API. |
+| [`overrides`](/configuration/rules#overrides) | Adjust rule severities for files in specific workspaces. |
 
-Fallow loads one config file for each run. It looks in the project root and then in each parent directory. Thus a run in a package directory uses the root config when the package has no config file. [Config file names](/configuration/overview#config-file-names) has the order. The keys of a workspace, such as `workspaces.settings`, name each package by its path relative to the project root, as `fallow workspaces` prints it.
+Fallow loads a single config file per run, starting in the project root and walking up through parent directories. Running fallow inside a workspace directory picks up the root config file automatically if the package doesn't have its own (see [Config file names](/configuration/overview#config-file-names)). Workspace keys like `workspaces.settings` identify packages by their path relative to the project root, matching `fallow workspaces`.
 
 ## Additional workspace patterns {#additional-workspace-patterns}
 
-Fallow reads the workspace patterns of `package.json`, `pnpm-workspace.yaml`, a root `deno.json` and the `references` of `tsconfig.json`. In the example, none of them declares `tools/codegen`, so `fallow dead-code` reports `tools/codegen/index.js` as an unused file. Add the packages that none of these files declare:
+Fallow automatically reads workspace patterns from `package.json`, `pnpm-workspace.yaml`, a root `deno.json`, and `tsconfig.json` `references`. In the example above, none of those declare `tools/codegen`, so `fallow dead-code` flags `tools/codegen/index.js` as unused. Add extra globs in `workspaces.patterns`:
 
 ```jsonc
 // .fallowrc.json
@@ -78,11 +78,11 @@ Discovered 3 workspaces
   @acme/codegen -> tools/codegen
 ```
 
-With the pattern, the `main` file of `tools/codegen/package.json` becomes an entry point, so `tools/codegen/index.js` is reachable and is not an unused file. A package that a pattern finds is a full workspace. It gets its own plugins, entry points and dependency checks. `--workspace`, `--changed-workspaces`, `--group-by package` and `fallow workspaces` use it too.
+With that pattern added, `tools/codegen/package.json`'s `main` field becomes an entry point, making `tools/codegen/index.js` reachable. Packages discovered this way behave like any other workspace: they get their own plugins, entry points, and dependency checks, and work with `--workspace`, `--changed-workspaces`, `--group-by package`, and `fallow workspaces`.
 
 ## Per-workspace settings {#per-workspace-settings}
 
-Packages differ: a server app needs a native package that no file imports, and a library must check the exports of its entry files. `workspaces.settings` sets two keys for the packages that a key selects. A key is a workspace path or a glob over workspace paths.
+Packages often have different needs: a backend server might rely on a native addon that isn't imported directly, while shared libraries want strict checks on entry exports. `workspaces.settings` configures those two options per workspace path or path glob:
 
 ```jsonc
 // .fallowrc.json
@@ -96,13 +96,13 @@ Packages differ: a server app needs a native package that no file imports, and a
 }
 ```
 
-- `ignoreDependencies`: a package gets the global list and the list of each key that selects it.
-- `includeEntryExports`: an exact path wins over a glob, and a longer glob wins over a shorter glob. A package that no key selects uses the global value. The `--include-entry-exports` option turns the check on in each package.
-- The root package uses only the global keys. A key that selects no package gives a warning.
+- `ignoreDependencies`: merges the global list with every matching workspace entry.
+- `includeEntryExports`: exact paths override globs, and longer globs override shorter ones. Unmatched workspaces inherit the global setting, and `--include-entry-exports` overrides everything.
+- The root package uses only global settings. A key matching no workspaces produces a warning.
 
 ## Per-package change baselines {#per-package-change-baselines}
 
-In a large monorepo, the packages are often at different stages of a cleanup. A team that starts today wants to see only the findings of its new work. `workspaces.changedSince` gives a package its own Git ref. For that package, fallow reports only the findings in files that changed since the ref. Other packages and the files outside each package stay in full scope.
+Large monorepos rarely clean up every package at once. Teams adopting fallow incrementally can set `workspaces.changedSince` so each package only reports findings in files changed since its own Git ref, while unlisted packages and root files stay in full scope:
 
 ```jsonc
 // .fallowrc.json
@@ -116,13 +116,13 @@ In a large monorepo, the packages are often at different stages of a cleanup. A 
 }
 ```
 
-- `fallow dead-code`, `fallow dupes`, the bare `fallow` run and the editor read the map. `fallow audit`, `fallow health` and `fallow security` do not read it.
-- A `--changed-since` option replaces the map for the run.
-- `--no-package-baselines` or `FALLOW_PACKAGE_BASELINES=false` turns the map off.
-- A key that names no package, or a ref that Git cannot find, turns the map off for the run. Fallow writes a warning, and the report covers each package.
-- A malformed key or ref, such as an absolute path or a ref with a space, stops the run with exit code 2.
+- Used by `fallow dead-code`, `fallow dupes`, bare `fallow`, and the editor. Ignored by `fallow audit`, `fallow health`, and `fallow security`.
+- Passing `--changed-since` on the CLI overrides the entire map for that run.
+- Passing `--no-package-baselines` or setting `FALLOW_PACKAGE_BASELINES=false` disables the map.
+- If a key matches no workspace or Git can't resolve a ref, fallow prints a warning and falls back to full scope across all packages.
+- Malformed keys or refs (such as absolute paths or refs containing spaces) exit with code 2.
 
-The map also limits a saved [baseline](/concepts/changed-code#baselines). To save a baseline of the whole project, add `--no-package-baselines`:
+This map also scopes saved [baselines](/concepts/changed-code#baselines). Pass `--no-package-baselines` when saving a full-repository baseline:
 
 ```bash
 fallow dead-code --no-package-baselines --save-baseline fallow-baselines/dead-code.json
@@ -130,44 +130,42 @@ fallow dead-code --no-package-baselines --save-baseline fallow-baselines/dead-co
 
 ## Public packages {#public-packages}
 
-A library package can have exports that only code outside the repository uses. List the package in `publicPackages`, and fallow treats its entry points and exports as used:
+If a workspace package is published for external callers, list its name (or a glob over package names) in `publicPackages` so fallow treats its entry points and exports as used:
 
 ```jsonc
 // .fallowrc.json
 { "publicPackages": ["@acme/sdk", "@acme/ui-*"] }
 ```
 
-A value is a package name or a glob over package names.
-
-Fallow treats a workspace package as internal unless `publicPackages` lists it. Some packages look published: the `package.json` is not `"private": true` and has an `exports`, `main` or `module` field. When such a package has findings on the exports or members that its entry publishes, fallow names the package in a note:
+By default, fallow treats every workspace package as internal. When a package isn't marked `"private": true`, defines `exports`, `main`, or `module`, and produces findings on its published entry exports or members, fallow prints a hint:
 
 ```text
 Note: these workspace packages look published, but publicPackages does not list them: @acme/sdk (12 findings on the exports or members of its entry). If a package is published, add it to publicPackages, so fallow treats its entry exports as public API.
 ```
 
-If the project publishes the package, add it to `publicPackages`. If the package is internal, set `"private": true` in its `package.json`. The note changes no finding and no exit code. A `--workspace` run shows the note only for the selected packages, and a `--changed-since`, diff or `--file` run does not show it. JSON output has the same hint as a [`public-package-candidate`](/reference/json-output#workspace-diagnostics) entry in `workspace_diagnostics`.
+Add published packages to `publicPackages`, or set `"private": true` in `package.json` for internal ones. This note doesn't change findings or exit codes. Runs scoped with `--workspace` show it only for selected packages, while `--changed-since`, diff, and `--file` runs omit it. JSON output includes the same hint as a [`public-package-candidate`](/reference/json-output#workspace-diagnostics) entry in `workspace_diagnostics`.
 
 ## Details {#details}
 
-When a package in your repository has an unusual layout, find its case in this table:
+For less common repository layouts, check how fallow handles these cases:
 
 | Topic | Fact |
 |:--|:--|
-| Nested projects | A folder with its own `package.json` and also a `pnpm-workspace.yaml` or a lockfile (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock` or `bun.lockb`), which no root pattern declares, is an independent project. Fallow looks for these folders up to two levels below the root, and only when the root declares workspace patterns. The project is a workspace with a `nested-project-root` diagnostic, which is information only. Framework plugins activate from its dependencies, for example Docusaurus for a docs site in `docs/`. With a `pnpm-workspace.yaml`, the members of its `packages` list are workspaces too, and its `catalog:` references use its own catalog. A folder with a `package.json` and no lockfile gets `undeclared-workspace`. To leave a project out, add it to `ignorePatterns`. |
-| Gitignored workspace members | In a Git repository, fallow does not read the files of a member in a folder that `.gitignore` excludes, for example an upstream repository that CI clones into the workspace. Fallow then does not report the dependencies of that member as unused. The member is still a workspace, so imports and catalog references reach its `package.json`. |
-| Workspace aliases | A dependency such as `"vite": "workspace:@myorg/core@*"` installs the workspace `@myorg/core` under the name `vite`. Fallow resolves `vite/<subpath>` through the `exports` of `@myorg/core`, also when another workspace has the name `vite`. The use counts for the dependency `vite`. |
-| Members of nested npm and Yarn projects | Fallow reads the members of a nested project only through its `pnpm-workspace.yaml`. It does not read the `workspaces` field of a nested `package.json`. |
-| Nested package manifests | Fallow checks the imports of a file against the nearest `package.json` in the project, also when no workspace pattern declares that package. That `package.json` does not make the folder a workspace. |
-| Symlinks and the pnpm store | An import of a workspace package resolves through the link in `node_modules` to the real source file, and the use counts there. Fallow also maps a path in the `.pnpm` virtual store of pnpm back to the source file of the workspace. |
-| `exports` subpaths | Fallow resolves the `exports` field of each workspace, with conditions and subpath patterns. With `"./theme/*": "./src/theme/*.ts"`, an import of `@acme/ui/theme/dark` resolves to `packages/ui/src/theme/dark.ts`. |
-| Output folders | A `package.json` target in `dist`, `build`, `out`, `esm` or `cjs` maps to the same path under `src/`. Fallow tries the extensions `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs`. This also applies to a nested path and to a type target: `dist/index.d.ts` maps to `src/index.ts`. A target in `lib/` maps to `src/` only when the `lib/` file is not in the analyzed files, for example before the build. A package with hand-written source in `lib/` keeps its files. |
-| Path aliases of a workspace | Fallow uses the nearest `tsconfig.json` of each file, so the `paths` of a workspace apply to the files of that workspace. A framework alias of a workspace, such as SvelteKit `$lib` or Nuxt `~/`, also applies only to the files of that workspace. |
-| Dependency declarations | The workspace of a file must declare each package that the file imports, also a workspace package. This applies to the project root too. A private workspace, or a test, config or build file, can use a declaration of a parent workspace or of the root. A production file of a publishable workspace needs its own declaration. A package can import itself by name. When your project permits an import without a declaration, add the package to `ignoreDependencies`. |
-| Deno workspaces | Fallow reads the `workspace` field of a root `deno.json` or `deno.jsonc`, as an array or as `{ "members": [...] }`. The `name` and `exports` of a member work like the same fields of `package.json`. When a member has both files, `package.json` gives the package name. Member names count as declared dependencies. A malformed root Deno config stops the run with exit code 2. A Deno project without a `package.json` gets no diagnostic for a missing `node_modules`. |
-| Deno import maps | Fallow resolves the `imports` of the root and member configs. An exact match wins. Else the longest matching entry that ends with `/` applies. |
+| Nested projects | A directory up to two levels below a workspace root that has its own `package.json` alongside a `pnpm-workspace.yaml` or lockfile (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, or `bun.lockb`), and isn't matched by root workspace patterns, is treated as an independent nested project. Fallow registers it as a workspace with an informational `nested-project-root` diagnostic and activates framework plugins from its dependencies (for example, Docusaurus in `docs/`). If it has a `pnpm-workspace.yaml`, its `packages` entries become workspaces too and `catalog:` references resolve against its own catalog. Folders with a `package.json` and no lockfile get `undeclared-workspace` instead. Add nested projects to `ignorePatterns` to skip them. |
+| Gitignored workspace members | Inside a Git repository, fallow skips reading files in workspace directories excluded by `.gitignore` (such as an upstream checkout cloned during CI) and won't report their dependencies as unused. The workspace remains registered so imports and catalog references still resolve against its `package.json`. |
+| Workspace aliases | Dependencies like `"vite": "workspace:@myorg/core@*"` install `@myorg/core` under the alias `vite`. Fallow resolves `vite/<subpath>` through `@myorg/core`'s `exports`, even if another workspace is named `vite`, and credits usage to the `vite` dependency. |
+| Members of nested npm and Yarn projects | Fallow discovers members inside a nested project only from `pnpm-workspace.yaml`, not from a nested `package.json` `workspaces` field. |
+| Nested package manifests | Fallow checks imports against the nearest `package.json` even when no workspace pattern declares that directory; having a `package.json` alone doesn't turn the directory into a workspace. |
+| Symlinks and the pnpm store | Workspace imports resolve through `node_modules` symlinks back to the real source files, and paths inside pnpm's `.pnpm` virtual store map back to the workspace source files too. |
+| `exports` subpaths | Fallow resolves every workspace's `exports` field, including conditions and subpath patterns. With `"./theme/*": "./src/theme/*.ts"`, importing `@acme/ui/theme/dark` resolves to `packages/ui/src/theme/dark.ts`. |
+| Output folders | `package.json` targets in `dist`, `build`, `out`, `esm`, or `cjs` map to the matching path under `src/`, trying `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, and `.cjs` (including nested paths and type targets like `dist/index.d.ts` mapping to `src/index.ts`). A `lib/` target maps to `src/` only when the `lib/` file isn't present in the analyzed files (for example, before a build), preserving hand-written source in `lib/`. |
+| Path aliases of a workspace | Fallow resolves TypeScript `paths` from each file's nearest `tsconfig.json`, and scopes framework aliases like SvelteKit `$lib` or Nuxt `~/` to the workspace that defines them. |
+| Dependency declarations | Every workspace (including the project root) must declare the packages its files import, including sibling workspaces. Private workspaces and test, config, or build files can inherit declarations from a parent workspace or the root, whereas production files in publishable workspaces need their own declarations. Packages can import themselves by name. Add intentional undeclared imports to `ignoreDependencies`. |
+| Deno workspaces | Fallow reads the `workspace` field of a root `deno.json` or `deno.jsonc` (either an array or `{ "members": [...] }`). Member `name` and `exports` behave like `package.json` (with `package.json` winning for the package name if both exist), and member names count as declared dependencies. Malformed root Deno configs exit with code 2; Deno projects without `package.json` don't get a missing-`node_modules` diagnostic. |
+| Deno import maps | Fallow resolves `imports` from both root and member Deno configs. Exact matches win; otherwise the longest matching entry ending in `/` applies. |
 
 ## Related
 
-- Next: [Analyze a monorepo](/guides/monorepo). Follow it for the first run on your own monorepo.
-- [Workspaces](/concepts/workspaces): how fallow finds the packages.
-- [`fallow workspaces`](/cli/workspaces): list the packages and the discovery problems.
+- Next: [Analyze a monorepo](/guides/monorepo). Walk through your first monorepo run.
+- [Workspaces](/concepts/workspaces): how fallow discovers packages and traces imports.
+- [`fallow workspaces`](/cli/workspaces): list discovered workspaces and diagnostics.

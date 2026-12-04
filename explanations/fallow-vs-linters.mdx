@@ -1,63 +1,63 @@
 ---
 title: "Fallow and linters"
 sidebarTitle: "Fallow and linters"
-description: "A linter checks one file at a time and fallow checks the whole project, so see which problem needs which tool and run both in CI."
+description: "Linters check one file at a time while fallow analyzes the whole module graph. See which tool catches which problems and how to run both in CI."
 keywords: ["fallow vs eslint", "fallow vs biome", "fallow vs oxlint", "linter", "static analysis", "dead code", "unused exports", "module graph"]
 icon: "scale-balanced"
 ---
 
-You run a linter already, and you want to know what fallow adds. A linter reads one file and checks it against rules. Fallow reads the whole project: it starts at the [entry points](/concepts/entry-points) and follows each import. Some problems exist only between files, so a check of one file at a time cannot find them. That is why you use a linter and fallow together.
+If you already run a linter, you might wonder what fallow adds. Linters inspect one file at a time against a set of rules. Fallow inspects the whole project, starting from your [entry points](/concepts/entry-points) and following every import across the repository. Some problems only exist between files, so a single-file check can never catch them. Running a linter alongside fallow covers both layers.
 
 ## The problem
 
-In the demo project, `src/services/orders.ts` exports `cancelOrder`, and no file imports it. The export looks correct in its own file, so a linter that reads only that file sees nothing wrong. To know that nothing imports `cancelOrder`, a tool must read each file that could import it. The same is true for `src/utils/legacy-currency.ts`, which no code reaches, and for `left-pad`, a package in `package.json` that no file imports.
+In the demo project, `src/services/orders.ts` exports `cancelOrder`, and nothing imports it. Inside `orders.ts` alone, that export looks completely fine, so a file-scoped linter sees nothing wrong. Proving that nothing imports `cancelOrder` requires inspecting every file that could import it. The same goes for `src/utils/legacy-currency.ts`, which no entry point reaches, and `left-pad`, listed in `package.json` with zero imports anywhere.
 
 ## Which tool finds which problem
 
-The "Needs" column gives the reason for each row. A tool that reads one file at a time finds only the problems that need one file.
+The "Needs" column explains the split: any tool inspecting one file at a time can only catch problems visible inside a single file.
 
 | Problem | Needs | Tool |
 |:--|:--|:--|
-| A variable that the file never uses | One file | Linter |
-| A missing dependency of a React hook | One file | Linter |
-| `==` where `===` is meant | One file | Linter |
+| A variable never used inside its file | One file | Linter |
+| A missing dependency in a React hook | One file | Linter |
+| `==` where `===` was intended | One file | Linter |
 | Inconsistent code style | One file | Formatter |
-| An export that no file imports | The whole project | Fallow |
-| A file that no entry point reaches | The whole project | Fallow |
-| A package in `package.json` that no file imports | The whole project | Fallow |
-| An import of a package that `package.json` does not declare | The whole project | Fallow, or a linter with a plugin |
-| A circular import chain through many files | The whole project | Fallow, or a linter with a plugin |
-| An import across an architecture boundary | The whole project | Fallow, or a linter with a plugin |
-| A block of code that is copied in several files | The whole project | Fallow |
-| A complex function | One function | Fallow, or a linter |
-| A complex file that changes often | The project and its git history | Fallow |
-| New unused code in a pull request | The project and the change | Fallow, with a [changed-code check](/concepts/changed-code) |
+| An export nothing imports | The whole project | Fallow |
+| A file no entry point reaches | The whole project | Fallow |
+| A package in `package.json` nothing imports | The whole project | Fallow |
+| An import of a package missing from `package.json` | The whole project | Fallow, or a linter with a plugin |
+| A circular import chain spanning multiple files | The whole project | Fallow, or a linter with a plugin |
+| An import crossing an architecture boundary | The whole project | Fallow, or a linter with a plugin |
+| A code block duplicated across several files | The whole project | Fallow |
+| An overly complex function | One function | Fallow, or a linter |
+| A complex file that changes frequently | The project and its git history | Fallow |
+| Newly introduced dead code in a pull request | The project and the diff | Fallow, with a [changed-code check](/concepts/changed-code) |
 
-Some linter plugins also build the import graph, for example to find cycles. Fallow builds the graph once for each run and uses it for all of its checks.
+A few linter plugins build an import graph too (for example to detect cycles). Fallow builds that graph once per run and reuses it across every analysis.
 
 ## How fallow checks the project
 
-Each row with "The whole project" needs one view of all files and their imports. Fallow parses each file once and builds a graph of the imports of the project. It follows re-export chains through [barrel files](/concepts/entry-points), and it resolves the path aliases of `tsconfig.json`. Its [plugins](/concepts/plugins) find the entry points of frameworks, such as the pages of Next.js. Then it reads the graph:
+Every row marked "The whole project" requires a unified view of all files and imports. Fallow parses every file once, builds the repository's import graph, follows re-export chains through [barrel files](/concepts/entry-points), and resolves `tsconfig.json` path aliases. Its [plugins](/concepts/plugins) discover framework entry points automatically, such as Next.js pages. From that single graph, fallow flags:
 
-- An export that no reachable file imports is an [unused export](/rules/unused-export), such as `cancelOrder`.
-- A file that no entry point reaches is an [unused file](/rules/unused-file), such as `src/utils/legacy-currency.ts`.
-- A loop in the graph is a [circular dependency](/rules/circular-dependency). Fallow finds loops of each length, through `import` and `require()`.
-- An import between two zones of your [boundaries](/configuration/boundaries) config, that the rules do not allow, is a [boundary violation](/rules/boundary-violation). For an import through a barrel file, fallow checks the zone of the file that declares the name.
+- [Unused exports](/rules/unused-export), like `cancelOrder`, when no reachable file imports an exported symbol.
+- [Unused files](/rules/unused-file), like `src/utils/legacy-currency.ts`, when no entry point reaches a file.
+- [Circular dependencies](/rules/circular-dependency), catching cycles of any length across both `import` and `require()`.
+- [Boundary violations](/rules/boundary-violation), when an import crosses disallowed zones in your [boundaries](/configuration/boundaries) configuration (tracing through barrel files to the file that actually defines the symbol).
 
 ## What fallow cannot do
 
-The graph shows how the files use each other. It does not show what happens inside one file, and it does not know the code outside the project:
+The module graph captures how files connect, not what happens inside a single file or outside your repository:
 
-- Fallow does not check style, scope or the logic inside one file. Keep your linter for that.
-- An export that code outside the project imports, such as the public API of a library, looks unused. Mark it with `/** @public */`, or make its file an entry point.
-- Some cycles are intentional, for example in a framework with dependency injection. Fallow cannot tell an intentional cycle from a mistake. Accept a known cycle in [`circularDependencies.allow`](/reference/config-architecture#circulardependencies-allow).
+- Fallow doesn't check formatting, local variable scope, or single-file logic bugs. Keep your linter and formatter for those.
+- Exports imported by external callers (such as a published library's public API) look unused statically. Mark them with `/** @public */` or configure their file as an entry point.
+- Some cycles are intentional, such as inside dependency-injection frameworks, and fallow can't tell intentional cycles from accidental ones. Allow known cycles in [`circularDependencies.allow`](/reference/config-architecture#circulardependencies-allow).
 
 ## Run both in CI
 
-Each tool finds problems that the other does not, so CI needs both. Run the formatter, the linter and fallow as separate jobs. They do not depend on each other, so they can run in parallel. [Run fallow in CI](/integrations/ci) shows how to add fallow to a pipeline. To start on a project with many findings, save a [baseline](/guides/baselines), so that CI fails only on new findings.
+Because each tool catches problems the other misses, run your formatter, linter, and fallow as separate parallel jobs in CI. See [Run fallow in CI](/integrations/ci) to add fallow to your pipeline. If you're adopting fallow on a repository with existing findings, save a [baseline](/guides/baselines) so CI fails only on new ones.
 
 ## Next
 
-- Next: [First run](/quickstart). Run fallow on your own project and see which of these problems it has.
-- [Run fallow in CI](/integrations/ci): add fallow to your pipeline.
-- [Dead code](/analysis/dead-code): how fallow finds unused code.
+- Next: [First run](/quickstart). Run fallow on your own repository and see what turns up.
+- [Run fallow in CI](/integrations/ci): add fallow alongside your linter in CI.
+- [Dead code](/analysis/dead-code): how fallow finds unused files and exports.

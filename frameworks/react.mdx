@@ -1,14 +1,14 @@
 ---
 title: "React and Next.js"
 sidebarTitle: "React and Next.js"
-description: "Find the React and Next.js issue types of fallow, which packages turn them on, and which React code fallow counts as used."
+description: "See which React and Next.js findings fallow reports, what packages activate them, and which router conventions stay marked as used."
 keywords: ["React", "Next.js", "React Server Components", "App Router", "use client", "use server", "server actions", "route collision", "prop drilling", "component props", "Remix", "TanStack Router", "React Router"]
 icon: "atom"
 ---
 
-In a Next.js app, no file imports a page. Next.js loads each `page.tsx` from its place in the `app/` folder, so fallow needs the Next.js [plugin](/concepts/plugins) to know that the page is in use. With the plugin, fallow also finds mistakes that Next.js reports only in the build or at run time.
+In a Next.js app, nothing in your codebase imports `page.tsx`. Next.js discovers routes from the `app/` directory, so fallow relies on its Next.js [plugin](/concepts/plugins) to recognize those pages as entry points. Once the plugin is active, fallow also catches Next.js mistakes that normally only surface during a build or at runtime.
 
-To see both, add `next` to the dependencies of the demo project, and add this page:
+To see the difference, add `next` to the demo project's dependencies along with this page:
 
 ```tsx
 // app/orders/page.tsx
@@ -24,7 +24,7 @@ export default function OrdersPage() {
 }
 ```
 
-Without `next` in `package.json`, no plugin knows the page, and `fallow dead-code --unused-files` reports it:
+Without `next` in `package.json`, no plugin claims the page, so `fallow dead-code --unused-files` flags it:
 
 ```text
 ● Unused files (2)
@@ -32,7 +32,7 @@ Without `next` in `package.json`, no plugin knows the page, and `fallow dead-cod
   src/utils/legacy-currency.ts
 ```
 
-With `next`, the plugin makes the page an [entry point](/concepts/entry-points), and the default export counts as used. The plugin also knows which other exports Next.js reads from a page, so fallow checks the rest:
+With `next` installed, the plugin marks `app/orders/page.tsx` as an [entry point](/concepts/entry-points) and credits its default export. Because the plugin also knows which named exports Next.js reads from a page, fallow still checks everything else:
 
 ```text
   4 entry points detected (2 package.json, 2 plugin)
@@ -48,57 +48,57 @@ With `next`, the plugin makes the page an [entry point](/concepts/entry-points),
   this at build time)
 ```
 
-Next.js does not read `pageSize`, and no file imports it, so it is an unused export. `metadata` is a name that only a server file can export, so the build fails on this page.
+Next.js doesn't read `pageSize` and nothing imports it, so fallow flags it as unused. Meanwhile `metadata` can only be exported from a server module, which would fail your Next.js build.
 
-Fallow reads the whole project, so it also finds React and Next.js problems that span files. Examples are two route files with one URL, a prop that goes through a chain of components, or a server action that no code calls. The sections below list these issue types. The rule page of each issue type has the example, the fix and the facts.
+Because fallow analyzes the entire project graph, it catches cross-file React and Next.js bugs too: colliding routes that resolve to the same URL, props drilled through several intermediate components, or server actions nothing ever calls. Each rule page linked below includes a full example and fix.
 
-Each issue type runs only when the project declares the package that it needs. In a project without React or Next.js, these issue types report nothing.
+Every check runs only when your project declares the required package. Non-React projects never see these findings.
 
 ## Server Components directives {#server-components-directives}
 
-The `"use client"` and `"use server"` lines tell the bundler where a file runs. These issue types check how the files use these lines:
+`"use client"` and `"use server"` tell the bundler where each module runs. These checks validate how your codebase uses them:
 
 | Issue type | Finding | Runs when the project declares |
 |:--|:--|:--|
-| [`invalid-client-export`](/rules/invalid-client-export) | A `"use client"` file exports a name that only a server file can export, such as `metadata` or `GET`. The build fails. | `next` |
-| [`mixed-client-server-barrel`](/rules/mixed-client-server-barrel) | A barrel file re-exports a `"use client"` file and a server-only file. | `next`, `waku`, `@lazarv/react-server`, `@vitejs/plugin-rsc` or a `react-server-dom-*` package |
-| [`misplaced-directive`](/rules/misplaced-directive) | A `"use client"` or `"use server"` line comes after another statement, so the bundler ignores it. | `next`, `waku`, `@lazarv/react-server`, `@vitejs/plugin-rsc` or a `react-server-dom-*` package |
-| [`unused-server-action`](/rules/unused-server-action) | No code calls an export of a `"use server"` file. | `next` |
+| [`invalid-client-export`](/rules/invalid-client-export) | A `"use client"` file exports a server-only symbol like `metadata` or `GET`, which fails the build. | `next` |
+| [`mixed-client-server-barrel`](/rules/mixed-client-server-barrel) | A barrel file re-exports both a `"use client"` module and a server-only module. | `next`, `waku`, `@lazarv/react-server`, `@vitejs/plugin-rsc`, or any `react-server-dom-*` package |
+| [`misplaced-directive`](/rules/misplaced-directive) | `"use client"` or `"use server"` appears after another statement, so the bundler ignores it. | `next`, `waku`, `@lazarv/react-server`, `@vitejs/plugin-rsc`, or any `react-server-dom-*` package |
+| [`unused-server-action`](/rules/unused-server-action) | Nothing calls an exported function from a `"use server"` file. | `next` |
 
-`mixed-client-server-barrel` checks only the files that the barrel re-exports directly, and only project files. It skips a type-only re-export, and a re-export through a webpack inline loader such as `export * from "raw-loader!./server"`, because the loader forwards its output and not the module.
+`mixed-client-server-barrel` inspects direct re-exports of project files only. It skips type-only re-exports and webpack inline loaders like `export * from "raw-loader!./server"`, since the loader forwards its own output instead of executing the target module.
 
-An unused export of a `"use server"` file is an `unused-server-action` finding, not an `unused-export` finding. Its default severity is `warn`. To fail a run on it, set `unused-server-action` to `error` in [`rules`](/reference/config-rules#rules).
+An unused export inside a `"use server"` file reports as `unused-server-action` (`warn` by default), not `unused-export`. Set `unused-server-action` to `error` in [`rules`](/reference/config-rules#rules) if you want unused server actions to fail CI.
 
 ## App Router routes {#app-router-routes}
 
-The directives decide where code runs. The App Router also decides which file answers a URL, and two issue types check that each URL has one clear answer:
+Two checks verify that every App Router URL resolves cleanly to a single route:
 
 | Issue type | Finding | Default severity |
 |:--|:--|:--|
-| [`route-collision`](/rules/route-collision) | Two or more route files resolve to the same URL. The build fails and names only one file. Fallow lists each file. | `error` |
-| [`dynamic-segment-name-conflict`](/rules/dynamic-segment-name-conflict) | Two dynamic segments at one position have different names, such as `[id]` and `[slug]`. The build passes, and the route fails on its first request. | `error` |
+| [`route-collision`](/rules/route-collision) | Two or more route files resolve to the same URL. Next.js fails the build and names only one file; fallow lists all of them. | `error` |
+| [`dynamic-segment-name-conflict`](/rules/dynamic-segment-name-conflict) | Sibling dynamic segments use different names at the same position (such as `[id]` and `[slug]`). The build succeeds, then the route fails on the first request. | `error` |
 
-Both issue types run when the project declares `next`. Fallow checks each app separately, by workspace. Route groups `(name)` do not change the URL. Fallow leaves out private `_folders` and intercepting routes.
+Both checks activate when `next` is declared and run per workspace. Route groups like `(name)` are transparent to the URL, and private `_folders` and intercepting routes are skipped.
 
 ## Components {#components}
 
-The checks above look at files and routes. The next issue types look inside the components, at the props that flow between them. For React and Preact components, they run when the project declares `react`, `react-dom`, `next` or `preact`. `unused-component-prop` also checks Vue and Svelte components, and `absent-component-prop` checks the components of more frameworks. Their rule pages list each framework.
+The component checks inspect props flowing between components. For React and Preact, they activate when your project declares `react`, `react-dom`, `next`, or `preact`. `unused-component-prop` also covers Vue and Svelte, and `absent-component-prop` covers additional frameworks listed on its rule page.
 
 | Issue type | Finding | Default severity |
 |:--|:--|:--|
-| [`unused-component-prop`](/rules/unused-component-prop) | A component takes a prop from its first parameter and never reads it. | `warn` |
-| [`absent-component-prop`](/rules/absent-component-prop) | A component reads an optional prop, and no known caller passes it. | `off` |
-| [`prop-drilling`](/rules/prop-drilling) | A prop goes through a chain of components that only pass it on. | `off` |
-| [`thin-wrapper`](/rules/thin-wrapper) | A component only renders one other component with all of its props. | `off` |
-| [`duplicate-prop-shape`](/rules/duplicate-prop-shape) | Three or more components in two or more files declare the same prop names. | `off` |
+| [`unused-component-prop`](/rules/unused-component-prop) | A component destructures a prop from its first parameter and never reads it. | `warn` |
+| [`absent-component-prop`](/rules/absent-component-prop) | A component reads an optional prop that no known caller ever passes. | `off` |
+| [`prop-drilling`](/rules/prop-drilling) | A prop passes untouched through a chain of intermediate components. | `off` |
+| [`thin-wrapper`](/rules/thin-wrapper) | A component only renders one child component while forwarding all of its props. | `off` |
+| [`duplicate-prop-shape`](/rules/duplicate-prop-shape) | Three or more components across two or more files declare identical prop names. | `off` |
 
-For a React or Preact component, `unused-component-prop` checks the props that the first parameter destructures. It reports nothing for a component that is exported, because its props are part of a public contract. It also reports nothing for a component whose props it cannot list with certainty:
+For React and Preact components, `unused-component-prop` checks props destructured from the first parameter. It skips exported components (whose props are part of a public API) and any component whose full prop set can't be determined reliably:
 
-- a rest element, such as `{ ...rest }`, or a rest parameter;
-- a props parameter without destructuring, as with `forwardRef` or `memo` over an imported interface;
-- an array pattern, a computed key, or a nested destructuring that fallow cannot flatten.
+- rest elements (`{ ...rest }`) or rest parameters,
+- undestructured props parameters (common with `forwardRef` or `memo` wrapping an imported interface),
+- array patterns, computed keys, or nested destructuring that fallow can't flatten.
 
-Four of these issue types are `off` by default. To turn one on, set it in your config file:
+Four of these rules are `off` by default. Enable whichever ones fit your team in your config file:
 
 ```jsonc
 // .fallowrc.json
@@ -111,34 +111,34 @@ Four of these issue types are `off` by default. To turn one on, set it in your c
 }
 ```
 
-When `prop-drilling` is on, each chain also costs one point of the [health score](/analysis/health), at most five points.
+When `prop-drilling` is enabled, each detected chain deducts one point from your [health score](/analysis/health), capped at five points.
 
 ### Component render fan-in {#component-render-fan-in}
 
-The [fan-in of a file](/explanations/health#file-health-scores) counts the files that import it. A shared component such as `<Button>` is rendered in more places than it is imported. So, in a React or Preact project, `fallow health` also counts the parents that render each component. A parent is one component in one file, or the top level of a file. Fallow leaves out test, spec, story and fixture files.
+Standard [file fan-in](/explanations/health#file-health-scores) counts how many files import a module, but a shared component like `<Button>` is often rendered in far more components than the import count suggests. In React and Preact projects, `fallow health` also counts distinct parent components (or file top levels) that render each component, excluding test, spec, story, and fixture files.
 
 | Field of `vital_signs` | Content |
 |:--|:--|
-| `max_render_fan_in` | The highest number of parents of one component. |
-| `p95_render_fan_in` | The 95th percentile of the number of parents. |
-| `render_fan_in_high_pct` | The percentage of components with more parents than the larger of `p95_render_fan_in` and 10. |
-| `top_render_fan_in` | The components with the most parents: `component`, `path`, `distinct_parents`, and `render_sites` (each render, also repeats in one parent). |
+| `max_render_fan_in` | Highest distinct parent count for any single component. |
+| `p95_render_fan_in` | 95th percentile of distinct parent counts. |
+| `render_fan_in_high_pct` | Percentage of components with more parents than the larger of `p95_render_fan_in` and 10. |
+| `top_render_fan_in` | Most-rendered components, listing `component`, `path`, `distinct_parents`, and `render_sites` (total renders, including repeats in one parent). |
 
-The human output prints the top five components on one `Render fan-in:` line. A complexity finding in a file that declares a component with many renders also has a `blast radius:` line. These numbers are context: they are no gate and no finding. Fallow counts only the renders that it can follow. It does not count a render through a JSX spread, through `createElement` with a variable, or through a member tag such as `<Lib.Button />`.
+Human output prints the top five components on a single `Render fan-in:` line, and complexity findings in heavily rendered components include a `blast radius:` line. These metrics are purely informational: they never fail a gate or create a finding. Fallow tracks direct JSX renders only, skipping JSX spreads, dynamic `createElement` calls with variables, and member tags like `<Lib.Button />`.
 
 ## What fallow counts as used {#what-counts-as-used}
 
-The example at the top showed one convention: Next.js loads a page by its path. The [plugins](/concepts/plugins) of fallow know how each router reaches code, so fallow does not report these files and exports as unused:
+Fallow's [plugins](/concepts/plugins) recognize router conventions out of the box so framework-loaded files and exports aren't reported as unused:
 
-- Next.js App Router: the convention files (`page`, `layout`, `loading`, `error`, `route` and the metadata files), the route segment config, `middleware`, `proxy` and `instrumentation`.
-- Next.js Pages Router: each file under `pages/`, and the data functions that Next.js calls by name, such as `getStaticProps`.
-- Server actions: an `action={fn}` binding, a `<form action={fn}>`, an import and call, a prop that passes the action on, and a wrapped action factory.
-- React Router, Remix and TanStack Router: the route modules of each router.
+- Next.js App Router: convention files (`page`, `layout`, `loading`, `error`, `route`, metadata files), route segment configs, `middleware`, `proxy`, and `instrumentation`.
+- Next.js Pages Router: every file under `pages/`, plus framework data functions like `getStaticProps`.
+- Server actions: `action={fn}` bindings, `<form action={fn}>`, direct imports and calls, actions passed via props, and wrapped action factories.
+- React Router, Remix, and TanStack Router: each router's route modules.
 
-When fallow reports a file that your router loads, first check that `fallow list --plugins` shows the plugin. [Built-in plugins](/frameworks/built-in) names the packages that turn each plugin on. When fallow misses a convention of your project, add the file to [`entry`](/reference/config-files#entry), or write a [custom plugin](/guides/custom-plugins).
+If fallow flags a file your router loads, run `fallow list --plugins` first to confirm the plugin is active (see [Built-in plugins](/frameworks/built-in) for activation packages). For custom conventions, add the files to [`entry`](/reference/config-files#entry) or write a [custom plugin](/guides/custom-plugins).
 
 ## Related
 
-- [Built-in plugins](/frameworks/built-in): check that the plugin of your router is on.
-- [Dead code and architecture issue types](/explanations/dead-code): the meaning of each finding.
-- [Issue types](/reference/issue-types): each issue type of each command.
+- [Built-in plugins](/frameworks/built-in): verify which packages activate your router's plugin.
+- [Dead code and architecture issue types](/explanations/dead-code): what each finding means.
+- [Issue types](/reference/issue-types): full list of issue types across all commands.

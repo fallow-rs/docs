@@ -1,21 +1,21 @@
 ---
 title: "Migrate from jscpd"
 sidebarTitle: "From jscpd"
-description: "Convert a jscpd config to the duplicates settings of fallow with fallow migrate, check the result, and run both tools for a while."
+description: "Convert your jscpd config into fallow's duplicates settings with fallow migrate, verify the findings, and transition CI safely."
 keywords: ["jscpd", "migration", "duplication", "config conversion", "migrate from jscpd", "fallow migrate"]
 icon: "right-left"
 ---
 
-Your project has a jscpd config with a threshold, a minimum size for a copy, and a list of ignored files. Your CI fails when the share of duplicated code goes above the threshold. `fallow migrate` reads that config and writes the same limits into the `duplicates` section of a fallow [config file](/configuration/overview). Then `fallow dupes` fails at the same threshold. [Duplication](/analysis/duplication) explains how fallow compares code.
+If your CI runs jscpd with a duplication threshold, minimum token size, and ignore list, you don't need to rebuild those settings from scratch. `fallow migrate` reads your jscpd config and writes matching `duplicates` rules into a fallow [config file](/configuration/overview), so `fallow dupes` enforces the same threshold right away. See [Duplication](/analysis/duplication) for how fallow matches clone groups.
 
 ## Before you start
 
-- A jscpd config: `.jscpd.json`, or the `jscpd` field of `package.json`.
-- No fallow config file in the project. `fallow migrate` does not overwrite one.
+- An existing `.jscpd.json` file or `jscpd` field in `package.json`.
+- No existing fallow config file in the repo (`fallow migrate` won't overwrite one).
 
 ## What maps to what
 
-Most jscpd options have a fallow key with the same name. The options that change how code is compared go to `duplicates.normalization`:
+Most jscpd options map directly to a matching key under `duplicates`, while token comparison options move to `duplicates.normalization`:
 
 | jscpd | fallow |
 |:--|:--|
@@ -28,18 +28,18 @@ Most jscpd options have a fallow key with the same name. The options that change
 | `ignoreIdentifiers: true` or `"consistent"` | `duplicates.normalization.ignoreIdentifiers` and `consistentIdentifiers`, both `true` |
 | `ignoreIdentifiers: "blind"` | `duplicates.normalization.ignoreIdentifiers: true` |
 | `ignoreLiterals: true` | `duplicates.normalization.ignoreStringValues` and `ignoreNumericValues`, both `true` |
-| `format` | Nothing. Fallow finds the JavaScript and TypeScript files itself. |
-| `maxLines`, `maxSize`, `ignorePattern`, `reporters`, `output`, `gitignore` and the other options | Nothing. The migration prints a warning for each one. For `ignorePattern`, it proposes a [range suppression](/guides/suppress). |
+| `format` | Nothing; fallow discovers JavaScript and TypeScript files automatically. |
+| `maxLines`, `maxSize`, `ignorePattern`, `reporters`, `output`, `gitignore`, and other options | Nothing; `fallow migrate` prints a warning for each (suggesting a [range suppression](/guides/suppress) for `ignorePattern`). |
 
 ## Steps
 
-The steps use the demo project of these docs, with this `.jscpd.json` in the project root:
+The example below uses the demo project with this `.jscpd.json` at the root:
 
 ```json
 { "threshold": 5, "minTokens": 60, "minLines": 6, "mode": "weak", "ignore": ["**/*.generated.ts"], "ignoreIdentifiers": true, "format": ["typescript"] }
 ```
 
-1. Preview the config. The command writes no file:
+1. Preview the generated config without writing anything to disk:
 
    ```bash
    npx fallow migrate --dry-run
@@ -72,17 +72,15 @@ The steps use the demo project of these docs, with this `.jscpd.json` in the pro
      [jscpd] `format`: fallow auto-detects JS/TS files
    ```
 
-   The config has `mode: "weak"` and no `ignoreLiterals`, so the migration adds `ignoreStringValues: false`. [What differs](#what-differs) gives the reason.
+   Because the source config sets `mode: "weak"` without `ignoreLiterals`, `fallow migrate` adds `ignoreStringValues: false` (see [What differs](#what-differs)).
 
-2. Write the config file:
+2. Write the config file (add `--toml` if you prefer `fallow.toml`):
 
    ```bash
    npx fallow migrate
    ```
 
-   Add `--toml` to write `fallow.toml`.
-
-3. Run the analysis:
+3. Run duplication analysis:
 
    ```bash
    npx fallow dupes
@@ -103,11 +101,11 @@ The steps use the demo project of these docs, with this `.jscpd.json` in the pro
    Duplication (40.7%) exceeds threshold (5.0%)
    ```
 
-   The migrated `threshold` of 5 percent makes the run fail. `invoice.ts` and `receipt.ts` use other names for the same code, and the migrated `ignoreIdentifiers` lets fallow match them. With these settings, the group of `export.ts` and `summary.ts` gets another [handle](/analysis/duplication) than in a run with the default settings.
+   The 5% `threshold` fails the run as expected. `invoice.ts` and `receipt.ts` use different variable names for the same logic, and the migrated `ignoreIdentifiers` setting lets fallow catch them. Changing normalization settings also changes the [handle](/analysis/duplication) of `export.ts` and `summary.ts` compared to default settings.
 
 ## Check the result
 
-Compare the clone groups of fallow with the result of jscpd on the same commit. The warning about `mode` tells you to try a second mode. The fallow modes `strict` and `mild` (the default) give the same result, because fallow compares parsed code. To also match copies with other names, try the `semantic` mode:
+Compare fallow's clone groups against jscpd on the same commit. As the `mode` warning suggests, test a second mode if the counts look off: fallow's `strict` and `mild` (default) modes produce the same result because fallow compares parsed code. To catch blocks that differ only in variable or function names, try `semantic` mode:
 
 ```bash
 npx fallow dupes --mode semantic
@@ -115,16 +113,16 @@ npx fallow dupes --mode semantic
 
 ## What differs
 
-- The fallow `weak` mode ignores the text of strings. When the jscpd config has `mode: "weak"` without `ignoreLiterals: true`, the migration adds `ignoreStringValues: false`, so that strings stay compared.
-- Fallow compares parsed code, so comments and formatting never hide a copy.
-- An `ignoreIdentifiers` value other than `true`, `false`, `"consistent"` or `"blind"` gets a warning, and the migration skips it.
+- Fallow's `weak` mode ignores string values by default. When your jscpd config has `mode: "weak"` without `ignoreLiterals: true`, `fallow migrate` sets `ignoreStringValues: false` so string differences still count.
+- Because fallow parses source code instead of scanning raw text, comments and formatting changes never hide duplicated code.
+- If `ignoreIdentifiers` has a value other than `true`, `false`, `"consistent"`, or `"blind"`, `fallow migrate` warns and skips it.
 
 ## Run both tools for a while
 
-`fallow migrate` does not change or delete the jscpd config, so you can run both tools in CI. When the results agree, remove jscpd and its config.
+`fallow migrate` leaves your jscpd config untouched, so you can run both checks in CI side by side. Once the numbers line up, remove jscpd and delete its config.
 
 ## Related
 
-- [Duplication](/analysis/duplication): read it next to decide which copies to merge and which to keep.
-- [`fallow migrate`](/cli/migrate): each option of the command.
-- [`fallow dupes`](/cli/dupes): each option and the output.
+- [Duplication](/analysis/duplication): decide which clone groups to refactor and which to keep.
+- [`fallow migrate`](/cli/migrate): all migration flags.
+- [`fallow dupes`](/cli/dupes): CLI flags and output reference.

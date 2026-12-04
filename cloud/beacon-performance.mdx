@@ -1,18 +1,18 @@
 ---
 title: "Runtime coverage overhead of the beacon"
 sidebarTitle: "Beacon overhead"
-description: "Measured production overhead of the Fallow Cloud beacon per runtime and mode, compared with a baseline without the beacon, and the settings that lower the cost."
+description: "Measured production overhead of the Fallow Cloud beacon across Node, Bun, and browsers, where the cost comes from, and how to lower it."
 keywords: ["fallow beacon", "beacon overhead", "runtime coverage cost", "v8 coverage overhead", "istanbul overhead", "beacon benchmark", "production coverage overhead"]
 icon: "gauge"
 ---
 
-Before you add the beacon to a production service or page, you want to know what it costs in throughput, latency, memory and bundle size. The beacon measures how often each function runs in production. Optional entry points also record error groups, branch-level usage and CPU time per function. This work has a cost in each process and each page that runs the beacon.
+Before dropping a runtime beacon into production, you need honest numbers on throughput, latency, memory, and bundle size. The beacon tracks function execution counts, and its optional entry points add error groups, branch coverage, and per-function CPU profiling. All of that adds real overhead.
 
-The sections below give the measured cost per runtime and mode, then the source of each cost, then the settings that make it smaller. Start with the test conditions, because they decide how far the numbers apply to your service.
+Below are our measured numbers for Node, Bun, and the browser, followed by where each cost comes from and which knobs reduce it. Read the test conditions first so you can judge how closely our benchmark matches your own workload.
 
 ## Test conditions
 
-All numbers on this page come from one benchmark run on 2026-10-27:
+Every measurement below comes from a single benchmark run on 2026-10-27:
 
 | Item | Value |
 | :--- | :---- |
@@ -23,19 +23,19 @@ All numbers on this page come from one benchmark run on 2026-10-27:
 | Instrumenter | `oxc-coverage-instrument` 0.18.0 |
 | Beacon | `@fallow-cli/beacon` 0.6.6 |
 
-Each mode ran 5 times. The runs were interleaved: every run executed each mode one time, and each run started one mode later. Each server run had a 5 s warm-up, a 20 s measured window, 32 keep-alive connections from a separate Node process, and a beacon snapshot every 5 s. Each browser run was a 20 s session in a new browser context.
+Each mode ran 5 times in interleaved order (each pass executed every mode once, rotating the starting mode by one) so background machine noise wouldn't skew a single mode. Server runs used a 5 s warm-up, a 20 s measurement window, 32 keep-alive connections from a separate Node load generator, and a beacon snapshot every 5 s. Browser runs used a 20 s session in a fresh browser context.
 
-Each cell is the median of the 5 runs. The range of the 5 runs is in brackets. When the ranges of two modes overlap, the difference is inside the noise of the machine.
+Every table cell shows the median of the 5 runs with the min-max range in brackets. When two modes' ranges overlap, treat the difference as noise.
 
 <Warning>
-Each runtime started only at a 1-minute load average of 2 or less (Node 1.89 after a 180 s wait, Bun 1.65, browser 1.85 after a 60 s wait). The 1-minute load average per run was 1.85 to 2.91 for Node, 1.61 to 3.37 for Bun and 1.09 to 1.85 for the browser. Use these numbers as a guide, and measure the effect on your own service before you decide. See [How we measured](#how-we-measured).
+Each runtime waited for a 1-minute load average of 2 or less before starting (Node 1.89 after a 180 s wait, Bun 1.65, browser 1.85 after a 60 s wait). Observed 1-minute load averages during runs were 1.85 to 2.91 for Node, 1.61 to 3.37 for Bun, and 1.09 to 1.85 for the browser. Treat these figures as a guide and benchmark your own service before rolling out. See [How we measured](#how-we-measured).
 </Warning>
 
-The server target is a small JSON API with about 0.12 ms CPU per request. On this target, the relative cost is high. For a service with more work per request, the relative numbers below are an upper bound.
+Our server target is a lightweight JSON API spending about 0.12 ms of CPU per request. Because the baseline work per request is tiny, relative overhead looks high here; on a real service doing database queries or heavier work, treat these percentages as an upper bound.
 
 ## Node
 
-Node has the most modes, because the beacon can read V8 coverage or Istanbul counters there. The baseline has no beacon and no coverage.
+Node supports both V8 native coverage and build-time Istanbul counters. Baseline runs without the beacon or coverage.
 
 | Mode | Throughput (req/s), vs baseline | p99 latency (ms) | CPU per request (ms) |
 | :-- | :-- | :-- | :-- |
@@ -57,20 +57,20 @@ Node has the most modes, because the beacon can read V8 coverage or Istanbul cou
 | `oxc-coverage-instrument` (Istanbul) | 4.8 [4.5-5.2] | 11.6 |
 | Reference: binary V8 coverage, no beacon | 5.0 [3.6-5.5] | 16.1 |
 
-The modes:
+What each mode tests:
 
-- **V8**: the process starts with `NODE_V8_COVERAGE`, and the beacon runs in V8 mode.
-- **V8 + `captureBlocks`**: as V8, plus branch-level usage. The throughput and CPU cost are inside the noise of V8. The payload per snapshot doubles.
-- **V8 + errors entry**: as V8, plus `withErrorCapture` from `@fallow-cli/beacon/errors`, and `captureError` for each failed request. The difference from V8 is inside the noise.
-- **V8 + profiler window**: as V8, plus `createCpuProfiler` from `@fallow-cli/beacon/profiler`. The benchmark keeps one profiler window open for the full measured window, so this row is the cost while a window is open. The difference from V8 is inside the noise.
-- **Istanbul**: the target is built with `oxc-coverage-instrument`, and the beacon reads the Istanbul counters.
-- **Binary V8 coverage**: this mode has no beacon. It starts precise coverage through `node:inspector` with `callCount: false` and `detailed: false`, so V8 records only if a function ran. It shows how much of the V8 cost comes from call counts and block ranges. Its throughput and CPU per request ranges do not overlap the baseline ranges, so this mode also has a measurable cost. The beacon does not use this mode.
+- **V8**: process launched with `NODE_V8_COVERAGE` and the beacon in V8 mode.
+- **V8 + `captureBlocks`**: adds branch-level ranges. Throughput and CPU stay within V8's noise, while payload size doubles.
+- **V8 + errors entry**: adds `withErrorCapture` from `@fallow-cli/beacon/errors` and calls `captureError` on failed requests; overhead stays within V8's noise.
+- **V8 + profiler window**: adds `createCpuProfiler` from `@fallow-cli/beacon/profiler` with a profiler window held open for the entire 20 s measurement window (representing worst-case active-window cost); overhead stays within V8's noise.
+- **Istanbul**: app pre-instrumented with `oxc-coverage-instrument`, with the beacon reading Istanbul counters.
+- **Binary V8 coverage**: reference run with no beacon, enabling `node:inspector` coverage with `callCount: false` and `detailed: false` so V8 records only hit/miss. Its throughput and CPU ranges still separate cleanly from baseline, isolating how much V8 overhead comes from call counts and block ranges. The beacon doesn't use this mode.
 
-Inside one snapshot, `v8.takeCoverage()` took 2.1 ms median [2.1-2.3]. The full snapshot (collect, diff, queue) blocked the event loop for 10.0 ms median in V8 mode and 4.8 ms in Istanbul mode. The peak RSS was 153 MB [152-154] for the baseline, 162 MB [162-165] for V8 and 159 MB [159-160] for Istanbul.
+Within a snapshot, `v8.takeCoverage()` itself took a median of 2.1 ms [2.1-2.3]. The full snapshot cycle (collect, diff, queue) blocked the event loop for a median of 10.0 ms in V8 mode and 4.8 ms in Istanbul mode. Peak RSS was 153 MB [152-154] for baseline, 162 MB [162-165] for V8, and 159 MB [159-160] for Istanbul.
 
 ## Bun
 
-Bun does not implement `v8.takeCoverage()`, so Bun has no V8 mode. The Istanbul modes instrument the code at module load with a Bun preload that runs `oxc-coverage-instrument`.
+Bun doesn't implement `v8.takeCoverage()`, so there is no V8 mode. Instead, a Bun preload script instruments modules at load time using `oxc-coverage-instrument`.
 
 | Mode | Throughput (req/s), vs baseline | p99 latency (ms) | CPU per request (ms) |
 | :-- | :-- | :-- | :-- |
@@ -86,11 +86,11 @@ Bun does not implement `v8.takeCoverage()`, so Bun has no V8 mode. The Istanbul 
 | Istanbul + errors entry | 158 [152-164] | 29.2 [27.0-39.3] | 0.21 [0.20-0.23] |
 | Istanbul + profiler window | 232 [222-244] | 29.0 [28.6-42.3] | 0.21 [0.20-0.23] |
 
-On Bun, the throughput and CPU per request ranges of each beacon mode do not overlap the baseline ranges. The p99 ranges overlap the baseline range. The startup time includes the instrumentation at module load. While a profiler window is open, the peak RSS is 232 MB against 148 MB for Istanbul alone. That is the clearest cost of the profiler on Bun. The payload per snapshot was 16.5 KB for Istanbul.
+On Bun, throughput and CPU per request separate cleanly from baseline across every mode, while p99 latency ranges overlap baseline. Startup time reflects module-load instrumentation. The standout cost of profiling on Bun is memory: peak RSS jumps from 148 MB to 232 MB while a profiler window is open. Snapshot payloads averaged 16.5 KB for Istanbul.
 
 ## Browser
 
-The browser target is a small shop page: a product grid with filters, sort, search and a cart. Vite built it two times: a plain build, and a build with Istanbul counters from `oxc-coverage-instrument` plus the browser beacon. Each session ran a fixed cycle of clicks and input for 20 s.
+Our browser target is a small storefront page with a product grid, filters, sorting, search, and a cart. We built it twice with Vite (plain, and instrumented with `oxc-coverage-instrument` plus the browser beacon) and drove a scripted 20 s loop of clicks and typing.
 
 | Mode | JS bundle gzip (bytes) | Script at load (ms) | Script in session (ms) |
 | :-- | :-- | :-- | :-- |
@@ -104,17 +104,17 @@ The browser target is a small shop page: a product grid with filters, sort, sear
 | Instrumented, `sampleRate: 1.0` | 60 [56-60] | 16 | 4 (14093) |
 | Instrumented, `sampleRate: 0.01` | 60 [56-60] | 16 | 0 (0) |
 
-No session had a long task. The LCP median is 4 ms higher with instrumentation, but the ranges overlap, so the difference is inside the noise. INP is 16 ms in every mode. The app is small, so most of the bundle growth is the beacon and the coverage map. In your app, the counter cost grows with the amount of instrumented code that runs.
+None of the runs produced a long task. Median LCP ticks up by 4 ms, though the ranges overlap baseline so that difference is within noise, and INP stays flat at 16 ms. Because the demo storefront is tiny, the beacon and coverage map account for most of the bundle jump; in a real app, counter execution scales with how much instrumented code runs.
 
-At `sampleRate: 0.01`, about 99 of 100 page loads do not start the beacon, so they send nothing. These page loads still download the larger bundle and run the coverage counters.
+With `sampleRate: 0.01`, roughly 99 out of 100 page loads skip starting the beacon and send zero ingest requests, though visitors still download the instrumented bundle and increment counters.
 
 ## Bundle size
 
-The browser numbers above include the bytes of the beacon. Each beacon entry point has a min+gzip size budget. The beacon build checks it with `bun run size` against `size-budget.json` in the beacon package source. You pay only for the entries that you import. The sizes below are min+gzip, measured on 2026-10-27.
+Each beacon entry point is guarded by a min+gzip size budget checked via `bun run size` against `size-budget.json` in the beacon package. You only pay for the entry points you import (measured min+gzip on 2026-10-27):
 
 | Entry | Import | min+gzip (bytes) |
 | :---- | :----- | :--------------- |
-| Node | `@fallow-cli/beacon` | 9190 (V8 path; a host with instrumented code loads about 8243) |
+| Node | `@fallow-cli/beacon` | 9190 (V8 path; hosts with instrumented code load about 8243) |
 | Browser | `@fallow-cli/beacon/browser` | 6271 |
 | Errors | `@fallow-cli/beacon/errors` | 4080 |
 | Profiler | `@fallow-cli/beacon/profiler` | 7526 |
@@ -125,67 +125,67 @@ The browser numbers above include the bytes of the beacon. Each beacon entry poi
 
 ## Where the cost comes from
 
-The tables above show how much each mode costs. This table shows why, so that you know which setting changes which cost:
+Knowing where each cost comes from makes it straightforward to tune the right setting:
 
 | Source | Where | What you pay |
 | :----- | :---- | :----------- |
-| V8 precise coverage | Node with `NODE_V8_COVERAGE` | `NODE_V8_COVERAGE` starts precise coverage with call counts and block ranges for the whole process. V8 counts every call, so the cost is on each request, also between snapshots. On the benchmark this is the largest cost. |
-| Istanbul counters | Instrumented code in Node, Bun and the browser | `oxc-coverage-instrument` adds a counter update to each function, statement and branch. The cost is on each request and each interaction, and it grows with the amount of instrumented code that runs. |
-| `takeCoverage` and the snapshot diff | Each snapshot | In V8 mode, `v8.takeCoverage()` is synchronous and blocks the event loop. The beacon then compares the snapshot with the last one and queues a payload. This was 10.0 ms per snapshot in V8 mode and 4.8 ms in Istanbul mode on Node, and 0.20 ms on Bun. |
-| Payload upload | Each snapshot with new data | One `POST /v1/ingest` per snapshot. On the benchmark, each server mode sent 720 requests per hour at the 5 s interval. The size per snapshot is in the tables above. `captureBlocks` doubled it on Node. |
-| Profiler window | Only while a window is open | The V8 CPU profiler samples at a 1 ms interval. The default is one 10 s window every 5 min. The benchmark kept one window open for the full measured time, so with the defaults the averaged cost is about 1/30 of the measured window cost. On Bun, the peak RSS grew while the window was open. |
-| Instrumentation bytes | The browser bundle | Instrumented code is larger, and the coverage map and the beacon add bytes. Every page load downloads and parses them, also a page load that the sample rate skips. |
+| V8 precise coverage | Node with `NODE_V8_COVERAGE` | Enables precise call counts and block ranges process-wide. V8 updates counters on every call (even between snapshots), making this the single biggest cost in our Node benchmark. |
+| Istanbul counters | Instrumented code in Node, Bun, and browsers | `oxc-coverage-instrument` injects counters into every function, statement, and branch, scaling with how much instrumented code executes per request or interaction. |
+| `takeCoverage` and snapshot diff | Every snapshot | In V8 mode, `v8.takeCoverage()` runs synchronously on the main thread before the beacon diffs and queues the payload: 10.0 ms per snapshot in V8 mode on Node, 4.8 ms in Istanbul mode on Node, and 0.20 ms on Bun. |
+| Payload upload | Every snapshot with new hits | One `POST /v1/ingest` per snapshot (720 requests/hour at our 5 s benchmark cadence). `captureBlocks` doubles payload size on Node. |
+| Profiler window | Only while a window is open | The V8 CPU profiler samples every 1 ms. Default cadence is one 10 s window every 5 min, so amortized cost is roughly 1/30 of our full-window benchmark. On Bun, peak RSS climbs while a window is open. |
+| Instrumentation bytes | Browser bundle | Coverage counters, the coverage map, and the beacon increase bundle size for every page load, including sessions skipped by `sampleRate`. |
 
-The benchmark took a snapshot every 5 s, so a short run had more than one snapshot. The default schedule takes one snapshot every 60 s. Scale the per-snapshot costs to your own interval: at 60 s, the beacon takes 60 snapshots per hour instead of 720.
+Our benchmark snapped every 5 s so a 20 s run captured multiple snapshots. By default the beacon snaps every 60 s (60 snapshots/hour instead of 720), so scale per-snapshot costs to your own cadence.
 
 ## Lower the cost
 
-Each setting below acts on a source of the table above:
+Tune these knobs to target the specific cost that matters for your app:
 
-- **Sample browser sessions.** Set `sampleRate` to a value from 0 to 1. A skipped session sends nothing. The bundle bytes and the counters stay.
-- **Take fewer snapshots.** `snapshotSchedule` controls when the beacon takes a snapshot:
-  - `"idle"` (default): one snapshot every 60 s, on a timer that does not keep the process alive.
+- **Sample browser sessions.** Set `sampleRate` between 0 and 1 so skipped sessions send zero ingest traffic (bundle size and counters still apply).
+- **Take fewer snapshots.** Configure `snapshotSchedule`:
+  - `"idle"` (default): one snapshot every 60 s on an unref'd timer that won't keep Node alive.
   - `"interval"`: one snapshot every `flushIntervalMs` (default 30 s).
-  - `"manual"`: no automatic snapshot. You call `flush()`, for example after a batch job or before shutdown.
+  - `"manual"`: no automatic timer; call `flush()` yourself after batch jobs or on shutdown.
 
-  Fewer snapshots mean fewer event-loop blocks and fewer ingest requests. The per-request cost of the coverage counters does not change.
-- **Leave the opt-ins off.** `captureBlocks`, the errors entry and the profiler are off by default. Turn on only the signal that you use. `captureBlocks` doubled the Node payload. The profiler costs memory and CPU while a window is open. Use `profileWindowMs` and `profileIntervalMs` to change the window length and the time between windows.
-- **Pick the coverage source on Node.** On this benchmark, the Istanbul mode cost less than the V8 mode:
+  Fewer snapshots cut event-loop pauses and ingest traffic, though per-request counter overhead stays the same.
+- **Keep optional signals off unless you use them.** `captureBlocks`, error capture, and CPU profiling are all off by default. `captureBlocks` doubles Node payloads, and the profiler adds CPU and memory while a window is open; tune `profileWindowMs` and `profileIntervalMs` to adjust sampling frequency.
+- **Compare Istanbul vs. V8 on Node.** In our benchmark, Istanbul beat V8 across the board:
 
   | Node mode | Throughput vs baseline | CPU per request | Snapshot block | Payload per snapshot |
   | :-------- | :--------------------- | :-------------- | :------------- | :------------------- |
   | V8 | -31% | 0.171 ms | 10.0 ms | 34.3 KB |
   | Istanbul | -17% | 0.144 ms | 4.8 ms | 11.6 KB |
 
-  The throughput ranges ([5721-5929] and [6786-7339]) and the CPU per request ranges of the two modes do not overlap. Istanbul needs a build step with `oxc-coverage-instrument`, and it counts only the code that you instrument. V8 mode needs no build change, but `NODE_V8_COVERAGE` must be set before the process starts. Measure both on your own service, because the Istanbul cost grows with the amount of instrumented code that runs.
+  Both throughput ([5721-5929] vs. [6786-7339]) and CPU-per-request ranges separate cleanly. Istanbul requires adding `oxc-coverage-instrument` to your build and tracks only instrumented code, whereas V8 requires zero build changes (only setting `NODE_V8_COVERAGE` at process start). Because Istanbul scales with executed instrumented code, benchmark both against your own service.
 
 ## How we measured
 
-We compared each beacon setup, a mode, with a baseline without the beacon in the same run. A mode is one runtime with one beacon configuration, for example Node with `NODE_V8_COVERAGE` or Bun with Istanbul counters and error capture.
+Every beacon configuration ("mode") was benchmarked against a clean baseline on the same runtime within the same run set:
 
-- **Server.** A small JSON API ran in Node and in Bun. A separate Node process sent load over 32 keep-alive connections. Each run had a 5 s warm-up and then a 20 s measured window. We measured throughput, p99 latency, CPU time per request, peak RSS, the time that each snapshot blocked the process, and the payload size per snapshot.
-- **Browser.** A small shop page ran in headless Chromium with a 4x CPU throttle. Each run was a 20 s session in a new browser context. We measured the gzip size of the JavaScript bundle, the script time at load, LCP, INP and the number of ingest requests.
-- **Order.** Each mode ran 5 times. The runs were interleaved: every run executed each mode one time, and each run started one mode later. So a slow period of the machine affected all modes, not one mode.
-- **Load gate.** Each runtime started only at a 1-minute load average of 2 or less. We recorded the load average of each run, and the [test conditions](#test-conditions) give the values.
-- **Results.** Each cell is the median of the 5 runs, with the range of the runs in brackets. We compared each mode only with the baseline of the same runtime and the same run set.
+- **Server.** Lightweight JSON API in Node and Bun, driven by a separate Node load generator over 32 keep-alive connections (5 s warm-up, 20 s measured window), recording throughput, p99 latency, CPU per request, peak RSS, snapshot event-loop block time, and snapshot payload size.
+- **Browser.** Small storefront page in headless Chromium with 4x CPU throttling (20 s session in a fresh browser context), recording gzipped JS bundle size, script time at load, LCP, INP, and ingest request count/bytes.
+- **Interleaving.** Five runs per mode, rotated so each pass ran every mode once in shifted order, preventing temporary machine slowdowns from biasing a single mode.
+- **Load gate.** Each runtime waited until the 1-minute load average dropped to 2 or below, recording per-run load averages (listed under [Test conditions](#test-conditions)).
+- **Aggregation.** Cells report the median of 5 runs with the full min-max range in brackets, compared strictly against the same runtime's baseline.
 
-The hardware and the versions are in the [test conditions](#test-conditions). The tables above list every measured mode.
+Hardware and exact package versions are listed in [Test conditions](#test-conditions).
 
 ## See also
 
-When the cost fits your service, set up the beacon. Then measure the effect on your own traffic.
+Once the overhead fits your budget, add the beacon and verify the impact on your own staging or production traffic.
 
 <CardGroup cols={2}>
   <Card title="Cloud beacon setup" icon="tower-broadcast" href="/cloud/beacon">
-    Set up the beacon in a browser or Node service and confirm the first ingest.
+    Install the beacon in Node.js or browser apps and verify the first ingest.
   </Card>
   <Card title="Runtime coverage" icon="chart-network" href="/analysis/runtime-coverage">
-    Use the runtime data in `fallow health` for hot paths and cold paths.
+    Bring production data into `fallow health` for hot and cold paths.
   </Card>
   <Card title="MCP server" icon="robot" href="/integrations/mcp">
-    Read the runtime data of Fallow Cloud from an agent with `get_cloud_runtime_context`.
+    Query Fallow Cloud runtime data from your agent via `get_cloud_runtime_context`.
   </Card>
   <Card title="fallow coverage" icon="terminal" href="/cli/coverage">
-    Upload the static inventory and source maps.
+    Upload static inventories and source maps from CI.
   </Card>
 </CardGroup>

@@ -1,177 +1,177 @@
 ---
 title: "Dead code and architecture issue types"
 sidebarTitle: "Dead code and architecture issue types"
-description: "Learn what each dead code, dependency, architecture and framework finding of fallow means, and what to do about it."
+description: "What every dead code, dependency, architecture, and framework finding means, and how to act on it."
 keywords: ["dead code", "issue types", "unused exports", "unused files", "unused dependencies", "unused class members", "circular dependencies", "findings"]
 icon: "skull-crossbones"
 ---
 
-You probably came here from a link in the output of `fallow dead-code` or `fallow architecture`. In the demo project, the unused export `cancelOrder` has the link `https://fallow.tools/docs/explanations/dead-code/#unused-exports` below it. The section at each link tells you what the finding means and what to do now. It also links to the rule page of the issue type. The rule page has an example, the fix and the facts: the default severity, the config key and the suppression comment.
+You likely landed here from a link printed by `fallow dead-code` or `fallow architecture`. In the demo project, the unused export `cancelOrder` prints `https://fallow.tools/docs/explanations/dead-code/#unused-exports` right below it. Each section below explains what that finding means and what to do next, then links to the issue type's rule page for a code example, fix steps, default severity, config key, and suppression comment.
 
-A finding can be wrong when a tool loads the code in a way that the source text does not show. So check a finding before you remove code. [Find why fallow reports a finding](/guides/trace-a-finding) shows each trace command, and [Dead code](/analysis/dead-code) explains how fallow decides that code is unused.
+Static analysis can occasionally miss code loaded indirectly by a tool or at runtime, so double-check a finding before deleting code. See [Find why fallow reports a finding](/guides/trace-a-finding) for trace commands, and [Dead code](/analysis/dead-code) for how fallow determines whether code is unused.
 
 ## Files and exports {#files-and-exports}
 
 ### Unused files {#unused-files}
 
-No [entry point](/concepts/entry-points) reaches the file: no reachable file imports it, and no plugin or `entry` pattern names it. In the demo project, nothing imports `src/utils/legacy-currency.ts`, but the file still shows in each search, and people still read it.
+No [entry point](/concepts/entry-points) can reach this file: no reachable file imports it, and neither a plugin nor an `entry` pattern registers it. In the demo project, nothing imports `src/utils/legacy-currency.ts`, yet it still turns up in searches and teammates still waste time reading it.
 
-Check first: `fallow dead-code --trace-file <path>` shows the exports of the file, its imports and the files that import it. Then delete the file. When a tool or a script loads the file without an import, tell fallow about that loader.
+Check first: run `fallow dead-code --trace-file <path>` to inspect the file's exports, its imports, and anything importing it. Then delete the file. If an external tool or script loads the file without a static import, add it to your config file so fallow knows about it.
 
 Full reference: [Unused files](/rules/unused-file)
 
 ### Unused exports {#unused-exports}
 
-A reachable file exports a name, and no other file imports it. In the demo project, nothing imports `cancelOrder` from `src/services/orders.ts`. People read each export as part of the API of the module, so they keep `cancelOrder` working each time they change `Order`.
+A reachable file exports a symbol that no other file imports. In the demo project, nothing imports `cancelOrder` from `src/services/orders.ts`. Readers treat exported functions as part of a module's public contract and keep updating `cancelOrder` whenever `Order` changes.
 
-Check first: `fallow dead-code --trace src/services/orders.ts:cancelOrder` shows the importers of the name, or the reason that it has none. Then remove the export, or remove the `export` keyword when the file uses the name itself. Code outside the project can import the name, for example when you publish the package. Then put `/** @public */` on the line above the export, and fallow does not report it.
+Check first: run `fallow dead-code --trace src/services/orders.ts:cancelOrder` to see its importers or why fallow found none. Then remove the export, or drop just the `export` keyword if the file uses it internally. If external code imports the symbol (for example in a published package), add `/** @public */` above the export so fallow skips it.
 
 Full reference: [Unused exports](/rules/unused-export)
 
 ### Unused types {#unused-types}
 
-A type alias or an interface is exported, and no file uses it. The module then seems to offer a type that no code needs. Check first: `fallow dead-code --trace <file>:<type>` shows `Namespace: type` and the importers. Then remove the type, or remove its `export` keyword. When a package publishes the type for its users, keep it and put `/** @public */` above it.
+An exported type alias or interface has no importers anywhere in the project, making the module look like it exposes a type nothing relies on. Check first: `fallow dead-code --trace <file>:<type>` shows `Namespace: type` along with any importers. Then delete the type or remove its `export` keyword. For published package types meant for external callers, keep the export and mark it with `/** @public */`.
 
 Full reference: [Unused types](/rules/unused-type)
 
 ### Namespace escapes {#namespace-escapes}
 
-A file imports a module as a namespace (`import * as Ns`) and uses `Ns` as a whole value, for example `Object.keys(Ns)`, `{ ...Ns }` or `fn(Ns)`. The code can then read any member through a computed key, so fallow counts each export of the module as used. One such line turns off the unused-export check for the whole module, also for a package entry with many `export *` lines.
+A file imports a module as a namespace (`import * as Ns`) and passes or inspects `Ns` as a whole object, such as `Object.keys(Ns)`, `{ ...Ns }`, or `fn(Ns)`. Because runtime code could read any property dynamically, fallow marks every export on that module as used. A single escape disables unused-export detection for the entire module, including a package entry point re-exporting dozens of symbols with `export *`.
 
-This check reports the import and the count of exports that fallow does not check because of it. A binding that hides no export is not reported. Read the members by name, or import them by name, so that fallow checks the other exports. When the whole object is the intent, put `// fallow-ignore-next-line namespace-escape` above the import. Set the rule to `error` to fail a CI gate on a new escape. This check is off by default.
+This check flags the namespace import along with how many exports it hides from dead-code analysis. (An import that hides zero exports isn't reported.) Access or import members by name so fallow can check the remaining exports. If passing the whole namespace object is intentional, add `// fallow-ignore-next-line namespace-escape` above the import. Set the rule to `error` to block new escapes in CI. Off by default.
 
 Full reference: [Namespace escapes](/rules/namespace-escape)
 
 ### Test-only exports {#test-only-exports}
 
-An exported value that production code does not use, while a test, story, fixture or test-helper file does. In the default mode the tests keep such an export alive, so fallow does not report it as an unused export. The export is often dead code that its tests keep alive, or a seam that a test uses to reach past the public interface of the module.
+An exported value is never used by production code, while a test, story, fixture, or test-helper file imports it. In default mode, those test imports keep the export reachable, so fallow doesn't flag it as unused. Often that export is dead code kept around only by its tests, or an internal detail exposed just so tests can bypass the module's public interface.
 
-The check is off by default. Turn it on with `"test-only-exports": "warn"` in `rules`. It runs only without `--production`. A `--production` run reports the same export as an unused export. Only values are checked, not types. Each finding lists up to five test-side importers and tells whether each importer is next to the module (`colocated_only`).
+This check is off by default; enable it with `"test-only-exports": "warn"` in `rules`. It runs only without `--production`, because `--production` already flags the same export as an unused export. It checks values only, not types. Each finding lists up to five test-side importers and indicates whether every importer is next to the module (`colocated_only`).
 
-Remove the export together with its tests, or test through the public functions of the module and make the item internal. A removal of the export alone breaks the tests, so `fallow fix` does not apply it.
+Delete the export together with its tests, or test through the module's public API and make the helper unexported. Because removing the export alone would break tests, `fallow fix` doesn't auto-fix it.
 
 Full reference: [Test-only exports](/rules/test-only-export)
 
 ### Private type leaks {#private-type-leaks}
 
-An exported function, class or value has a signature that uses a type of the same file, and that type is not exported. Users of the export cannot name the type. Export the type, or change the signature. This check is off by default.
+An exported function, class, or value mentions a non-exported type from the same file in its signature, leaving callers unable to name that type. Export the type or simplify the signature. Off by default.
 
 Full reference: [Private type leaks](/rules/private-type-leak)
 
 ### Deprecated exports in use {#deprecated-exports-in-use}
 
-An export has a `@deprecated` JSDoc tag, and reachable files still use it. The finding lists these files. Move each one to the replacement API, then remove the export. This check is off by default.
+An export marked with `@deprecated` in JSDoc is still imported by reachable files. The finding lists every calling file so you can migrate them to the replacement API and delete the export. Off by default.
 
-- A use in an unreachable file does not count, because that file has its own `unused-file` finding.
-- A deprecated export without uses is an [unused export](#unused-exports), with the note `(marked @deprecated)`. When the last use is gone, remove the export.
-- With `--changed-since` and in `fallow audit`, the finding counts only when the file that declares the export changed. A change that only adds a use does not bring the finding into scope.
-- The editor shows no diagnostic for this finding, because TypeScript already strikes through deprecated names.
+- References inside unreachable files don't count, since those files already receive an `unused-file` finding.
+- A deprecated export with zero references is reported as an [unused export](#unused-exports) with the note `(marked @deprecated)`. Once the last caller is gone, delete the export.
+- Under `--changed-since` and `fallow audit`, this finding only appears when the file declaring the export changed; adding a new caller in another file doesn't bring it into scope.
+- Editors don't show a diagnostic for this finding, because TypeScript already renders deprecated symbols with strikethrough.
 
-[Opt-in issue types](/cli/dead-code#opt-in-issue-types) has the fields of the finding.
+See [Opt-in issue types](/cli/dead-code#opt-in-issue-types) for the output fields.
 
 Full reference: [Deprecated exports in use](/rules/deprecated-export-in-use)
 
 ### Duplicate exports {#duplicate-exports}
 
-Two or more files export the same name. An auto-import can then pick the wrong file. Keep one export of the name, and import it from that file in all other places.
+Two or more files export the same symbol name, which can cause IDE auto-imports to pick the wrong file. Keep a single canonical export and import it from there everywhere else.
 
 Full reference: [Duplicate exports](/rules/duplicate-export)
 
 ### Duplicate export aliases {#duplicate-export-aliases}
 
-One file exports one value under two or more names, for example `export { a, a as b }`. Keep one name, and change the imports of the other names.
+A single file exports the same value under multiple names, such as `export { a, a as b }`. Pick one name and update imports of the extra aliases.
 
 Full reference: [Duplicate export aliases](/rules/duplicate-export-alias)
 
 ### Unresolved imports {#unresolved-imports}
 
-Fallow cannot find the file or the package of an import. The code probably fails when it runs. Correct the path, install the package, or add the path alias to `tsconfig.json`.
+Fallow can't locate the file or package referenced by an import, which usually means the code will fail at runtime. Fix the path, install the missing package, or configure the path alias in `tsconfig.json`.
 
 Full reference: [Unresolved imports](/rules/unresolved-import)
 
 ## Members {#members}
 
-The issue types above look at whole files and exports. An export can be in use while a part of it is not. The next issue types look at one member of an enum, a class, a namespace or a store.
+The issue types above operate on whole files and exports. Even when an export is used, individual members inside it can still go unused. These issue types inspect members of enums, classes, namespaces, and stores.
 
 ### Unused enum members {#unused-enum-members}
 
-No code uses a member of an enum. A reader of the enum then sees a value that the code never uses. Check first: `fallow dead-code --trace <file>:<member>` names the enum and the files that import it. Then remove the member. Keep it when stored data or another system still sends its value.
+Nothing in the codebase references this enum member, leaving an option that appears active even though no code handles it. Check first: `fallow dead-code --trace <file>:<member>` shows the enum and every file importing it. Then remove the member, unless stored data or an external system still produces its value.
 
 Full reference: [Unused enum members](/rules/unused-enum-member)
 
 ### Unused class members {#unused-class-members}
 
-No code uses a public method or property of the class. A use through `this` inside the class counts as a use. Check first: `fallow dead-code --trace <file>:<member>` names the class and the files that import it. Then remove the member, or make it `private`. A member that a framework calls at run time can be a false positive: tell fallow about it.
+Nothing references this public method or property of the class (internal `this` references count as used). Check first: `fallow dead-code --trace <file>:<member>` shows the class and every file importing it. Then remove the member or narrow it to `private`. If a framework invokes the method at runtime, configure fallow to recognize it.
 
 Full reference: [Unused class members](/rules/unused-class-member)
 
 ### Unused protected class members {#unused-protected-class-members}
 
-The class and its subclasses never read a `protected` member. Remove the member, or make it `private`. This check is off by default.
+Neither the class nor any of its subclasses ever reads this `protected` member. Remove it or narrow it to `private`. Off by default.
 
 Full reference: [Unused protected class members](/rules/unused-protected-class-member)
 
 ### Unused namespace members {#unused-namespace-members}
 
-No code reads a member of an exported TypeScript namespace. Remove the member, or remove its `export` keyword when only the namespace uses it.
+Nothing reads this member of an exported TypeScript namespace. Delete the member, or remove its `export` keyword if only the namespace itself uses it.
 
-Full reference: [Unused namespace members](/rules/unused-namespace-member). [Namespace members](/cli/dead-code#namespace-members) has the rules for a use of a member and for an alias.
+Full reference: [Unused namespace members](/rules/unused-namespace-member). See [Namespace members](/cli/dead-code#namespace-members) for how member usage and aliases are matched.
 
 ### Unused store members {#unused-store-members}
 
-No code reads a `state` key, a getter or an action of a Pinia store. Remove the member. Suppress the finding when a Pinia plugin or a dynamic call uses the member.
+Nothing reads this `state` property, getter, or action on a Pinia store. Remove it, or suppress the finding if a Pinia plugin or dynamic call accesses it at runtime.
 
 Full reference: [Unused store members](/rules/unused-store-member)
 
 ## Dependencies {#dependencies}
 
-Code can also depend on a package that `package.json` does not list, or list a package that no code uses. [Dependencies](/analysis/dependencies) explains how fallow compares `package.json` with the imports.
+Package manifests drift from source code too: `package.json` can list packages nothing imports, or source files can import packages missing from `package.json`. See [Dependencies](/analysis/dependencies) for how fallow compares `package.json` against imports.
 
 ### Unused dependencies {#unused-dependencies}
 
-A package in `dependencies` has no import, and no `package.json` script runs it. In the demo project, `left-pad` is such a package, and each install still downloads it. Check first: `fallow dead-code --trace-dependency left-pad` shows the imports of the package and the `package.json` that lists it. Then remove it from `package.json`. When another workspace imports it, move it to that workspace.
+A package in `dependencies` is never imported and never invoked by a `package.json` script. In the demo project, `left-pad` is listed in `dependencies` and gets downloaded on every install for nothing. Check first: `fallow dead-code --trace-dependency left-pad` shows any imports of the package and which `package.json` declares it. Then remove it from `package.json`, or move it if only another workspace imports it.
 
 Full reference: [Unused dependencies](/rules/unused-dependency)
 
 ### Unused devDependencies {#unused-devdependencies}
 
-A package in `devDependencies` has no import, and no script or tool config uses it. Remove it from `package.json`.
+A package in `devDependencies` has no imports, script references, or tool config references. Remove it from `package.json`.
 
 Full reference: [Unused devDependencies](/rules/unused-dev-dependency)
 
 ### Unused optionalDependencies {#unused-optionaldependencies}
 
-A package in `optionalDependencies` has no import. Make sure that no supported platform needs it, then remove it.
+A package in `optionalDependencies` has no imports. Confirm no supported platform depends on it, then remove it.
 
 Full reference: [Unused optionalDependencies](/rules/unused-optional-dependency)
 
 ### Type-only dependencies {#type-only-dependencies}
 
-A package in `dependencies` has only `import type` imports, so it never loads at run time. Move it to `devDependencies`. The rule has the severity `warn` by default, and fallow reports this issue type only in [production mode](/concepts/production-mode).
+A package in `dependencies` is only ever imported with `import type`, so it's stripped at build time and never loaded at runtime. Move it to `devDependencies`. This rule defaults to `warn` and only runs in [production mode](/concepts/production-mode).
 
 Full reference: [Type-only dependencies](/rules/type-only-dependency)
 
 ### Test-only dependencies {#test-only-dependencies}
 
-Only test files import a package in `dependencies`. Move it to `devDependencies`. Fallow does not report this issue type in production mode, because that mode leaves out the test files.
+A package in `dependencies` is imported only by test files. Move it to `devDependencies`. Fallow skips this check in production mode because test files are excluded there.
 
 Full reference: [Test-only dependencies](/rules/test-only-dependency)
 
 ### Dev dependencies in production {#dev-dependencies-in-production}
 
-Production code imports a package of `devDependencies` as a value. An install without dev packages, such as `npm install --omit=dev`, then breaks that import. Move the package to `dependencies`, unless your build puts the package into its output.
+Production code imports a package from `devDependencies` as a runtime value. Installing without dev dependencies (such as `npm install --omit=dev`) will break that import. Move the package to `dependencies`, unless your build step bundles it into the output.
 
 Full reference: [Dev dependencies used in production](/rules/dev-dependency-in-production)
 
 ### Unlisted dependencies {#unlisted-dependencies}
 
-Code imports a package that its `package.json` does not declare, as `src/services/orders.ts` of the demo project does with `uuid`. The import can work through a package that another workspace installs, and fail in a clean install. Declare the package in the `package.json` that owns the file.
+Source code imports a package missing from its `package.json`, just as `src/services/orders.ts` in the demo project imports `uuid`. The import may work locally by accident through hoisting from another workspace and fail on a clean install. Add the package to the workspace's `package.json`.
 
 Full reference: [Unlisted dependencies](/rules/unlisted-dependency)
 
 ### Unlisted binaries {#unlisted-binaries}
 
-A `package.json` script or a process call runs a command, and no installed or declared package supplies it. Add the package to `devDependencies`. When the operating system or the CI image supplies the command, add its name to `ignoreBinaries`.
+A `package.json` script or spawned command runs a binary that no installed or declared package provides. Add the providing package to `devDependencies`, or add the command name to `ignoreBinaries` if the OS or CI image supplies it.
 
 Full reference: [Unlisted binaries](/rules/unlisted-binary)
 
@@ -179,220 +179,220 @@ Full reference: [Unlisted binaries](/rules/unlisted-binary)
 
 ### Unused catalog entries {#unused-catalog-entries}
 
-A package in a catalog of `pnpm-workspace.yaml` (or of a Bun root `package.json`) has no `catalog:` reference. Remove the entry. When a workspace pins the package with a version, change it to `catalog:` first.
+A package defined in a `pnpm-workspace.yaml` catalog (or a Bun root `package.json` catalog) has no `catalog:` reference anywhere in the repo. Remove the catalog entry, or switch workspaces that pin a version directly over to `catalog:` first.
 
 Full reference: [Unused catalog entries](/rules/unused-catalog-entry)
 
 ### Empty catalog groups {#empty-catalog-groups}
 
-A named group under `catalogs:` has no packages. Remove the group.
+A named group under `catalogs:` defines no packages. Remove the empty group.
 
 Full reference: [Empty catalog groups](/rules/empty-catalog-group)
 
 ### Unresolved catalog references {#unresolved-catalog-references}
 
-A `package.json` uses `catalog:` or `catalog:<name>` for a package, and that catalog does not declare the package. The install fails. Add the package to the catalog, use another catalog, or pin a version.
+A `package.json` references `catalog:` or `catalog:<name>` for a package that isn't defined in that catalog, causing installs to fail. Add the package to the catalog, switch to the right catalog name, or pin an explicit version.
 
 Full reference: [Unresolved catalog references](/rules/unresolved-catalog-reference)
 
 ### Dependency overrides {#pnpm-dependency-overrides}
 
-Fallow checks the override entries of pnpm, npm and Bun. Two issue types report problems with them.
+Fallow validates dependency override entries for pnpm, npm, and Bun through two issue types.
 
 #### Unused dependency overrides {#unused-dependency-overrides}
 
-An override targets a package that no workspace declares and the lockfile does not hold. Remove the override. When it pins a version of a package that the lockfile holds, fallow does not report it.
+An override targets a package that no workspace declares and that isn't present in the lockfile. Remove the stale override. (Overrides pinning a transitive dependency that exists in the lockfile aren't flagged.)
 
 Full reference: [Unused dependency overrides](/rules/unused-dependency-override)
 
 #### Misconfigured dependency overrides {#misconfigured-dependency-overrides}
 
-The key or the value of an override is not valid for the package manager, for example an empty value. Correct the entry, or remove it.
+An override's key or value isn't valid for the package manager, such as an empty version string. Fix the entry or remove it.
 
 Full reference: [Misconfigured dependency overrides](/rules/misconfigured-dependency-override)
 
 #### Override sources and the pnpm version {#pnpm-override-sources}
 
-Each pnpm version reads other override sources. Fallow reads the pnpm version from the `packageManager` field of the root `package.json`. Fallow checks only the sources that this version reads. This applies to the override checks and to the catalog checks.
+Different pnpm versions read different override locations. Fallow reads your pnpm version from the `packageManager` field in the root `package.json` and checks only the sources active for that version, for both overrides and catalogs:
 
 | Source | Fallow skips it for |
 |:--|:--|
-| `overrides` in `pnpm-workspace.yaml` | pnpm before 10.5.1. Also pnpm 10 or earlier when the root `package.json` declares `pnpm.overrides` or `resolutions`. |
+| `overrides` in `pnpm-workspace.yaml` | pnpm before 10.5.1, plus pnpm 10 or earlier when the root `package.json` declares `pnpm.overrides` or `resolutions`. |
 | `pnpm.overrides` in the root `package.json` | pnpm 11 and later. |
-| `resolutions` in the root `package.json` (catalog checks) | pnpm 11 and later, and a project without a pnpm version. |
+| `resolutions` in the root `package.json` (catalog checks) | pnpm 11 and later, and projects without a declared pnpm version. |
 
-When fallow skips the `overrides` of `pnpm-workspace.yaml`, it records the `pnpm-workspace-overrides-ignored` workspace diagnostic. pnpm itself prints no warning for this case.
+When fallow skips `overrides` in `pnpm-workspace.yaml`, it emits a `pnpm-workspace-overrides-ignored` workspace diagnostic. pnpm itself stays silent in that case.
 
 ## Architecture {#architecture}
 
-The issue types above are about code that nothing uses. The next ones are about imports that exist but form a loop or cross a line that your team drew. [`fallow architecture`](/cli/architecture) reports them, and [Architecture](/analysis/architecture) explains them.
+While the issue types above find unused code, these catch live imports that create cycles or cross boundaries your team wants to enforce. [`fallow architecture`](/cli/architecture) reports them, and [Architecture](/analysis/architecture) explains how to configure them.
 
 ### Circular dependencies {#circular-dependencies}
 
-Files import each other in a loop, directly or through other files. A file in the loop can then read a value before the value exists. Move the shared code to a new file, or reverse one import. Fallow does not report a loop of `import type` imports.
+Two or more files import one another in a loop, directly or through intermediate files, which can cause a module to read a value before it initializes. Extract the shared code into a separate file or invert one import. Fallow ignores cycles made purely of `import type` statements.
 
 Full reference: [Circular dependencies](/rules/circular-dependency)
 
 ### Re-export cycles {#re-export-cycles}
 
-Barrel files re-export from each other in a loop, or one barrel file re-exports from itself. No file in the loop declares the names, so an import from the loop gets nothing. Remove one `export ... from` statement of the loop.
+Barrel files re-export from each other in a loop, or a barrel re-exports from itself. Because no file in the cycle actually defines the symbol, importing from it resolves to nothing. Remove at least one `export ... from` statement to break the loop.
 
 Full reference: [Re-export cycles](/rules/re-export-cycle)
 
 ### Package cycles {#package-cycles}
 
-The [workspaces](/concepts/workspaces) of a monorepo import each other in a loop. A build tool then cannot build them in order. Move the shared code to a package that both import, or reverse the imports of one step.
+Monorepo [workspaces](/concepts/workspaces) import one another in a loop, preventing build tools from determining a clean build order. Move shared code into a package both can depend on, or invert one cross-package dependency.
 
 Full reference: [Package cycles](/rules/package-cycle)
 
 ### Boundary violations {#boundary-violations}
 
-A file imports a file of a zone that your `boundaries` config does not allow. Change the import. When the import is correct, change the boundary rules. Two related issue types use the same suppression token: a file outside each zone while `boundaries.coverage.requireAllFiles` is on, and a call that `boundaries.calls.forbidden` names.
+A file imports from a zone disallowed by your `boundaries` configuration. Update the import, or adjust your boundary rules if the dependency is intentional. Two related issue types share the same suppression token: files left outside every zone when `boundaries.coverage.requireAllFiles` is enabled, and calls matching `boundaries.calls.forbidden`.
 
 Full reference: [Boundary violations](/rules/boundary-violation), [Boundary coverage](/rules/boundary-coverage), [Boundary call violations](/rules/boundary-call-violation)
 
 ### Policy violations {#policy-violations}
 
-A call, an import or an export breaks a rule of a rule pack in your `rulePacks` config. The message of the finding names the rule and the allowed alternative. Follow it, or limit the rule to other files.
+A call, import, or export violates a rule from one of the packs configured in `rulePacks`. The finding message names the rule and the preferred alternative; switch to it, or narrow the rule's scope if this file should be exempt.
 
 Full reference: [Policy violations](/rules/policy-violation)
 
 ## Framework rules {#framework-rules}
 
-A framework adds rules that plain imports do not show, for example which exports a `"use client"` file may have. Fallow runs these issue types only when the project declares the framework as a dependency. [React and Next.js](/frameworks/react) shows a Next.js example, and [Built-in plugins](/frameworks/built-in) names the package that turns on each plugin.
+Frameworks enforce rules beyond plain module imports, such as which exports a `"use client"` file may declare. Fallow activates these checks only when your project depends on the matching framework. See [React and Next.js](/frameworks/react) for a Next.js walkthrough, and [Built-in plugins](/frameworks/built-in) for which package activates each plugin.
 
 ### Invalid client exports {#invalid-client-exports}
 
-A `"use client"` file of a Next.js app exports a name that only a server file can export, such as `metadata` or `GET`. The build fails. Move the export to a file without the directive.
+A Next.js `"use client"` file exports a server-only symbol such as `metadata` or `GET`, which fails the build. Move that export to a file without the `"use client"` directive.
 
 Full reference: [Invalid client exports](/rules/invalid-client-export)
 
 ### Mixed client/server barrels {#mixed-client-server-barrels}
 
-One barrel file re-exports a `"use client"` file and a server-only file. An import from the barrel can then carry server code into the client, or the reverse. Split the barrel into a client barrel and a server barrel.
+A single barrel file re-exports both `"use client"` modules and server-only modules. Importing from that barrel can pull server code into a client bundle or vice versa. Split it into separate client and server barrels.
 
 Full reference: [Mixed client/server barrels](/rules/mixed-client-server-barrel)
 
 ### Misplaced directives {#misplaced-directives}
 
-A `"use client"` or `"use server"` line comes after an import or another statement. The bundler then ignores it without a message. Move the directive to the first line of the file.
+A `"use client"` or `"use server"` directive appears after an import or another statement, causing the bundler to ignore it silently. Move the directive to the very top of the file.
 
 Full reference: [Misplaced directives](/rules/misplaced-directive)
 
 ### Route collisions {#route-collisions}
 
-Two or more route files of a Next.js App Router resolve to the same URL, for example through two route groups. The build fails. Move or merge files, so that each URL has one route file.
+Two or more Next.js App Router route files resolve to the same URL, often through overlapping route groups, failing the build. Move or merge the files so each URL maps to a single route file.
 
 Full reference: [Route collisions](/rules/route-collision)
 
 ### Dynamic segment name conflicts {#dynamic-segment-name-conflicts}
 
-Two dynamic route segments at the same position use different names, such as `[id]` and `[slug]`. The build passes, and the route fails on its first request. Give the segments one name.
+Two dynamic route segments at the same path level use different parameter names, such as `[id]` and `[slug]`. The build succeeds, then the route breaks on its first request. Standardize on one segment name.
 
 Full reference: [Dynamic segment conflicts](/rules/dynamic-segment-name-conflict)
 
 ### Unused server actions {#unused-server-actions}
 
-No code calls an export of a `"use server"` file. Next.js still accepts requests for the action. Call the action from code, or remove it.
+Nothing in the codebase calls an exported function in a `"use server"` file, yet Next.js still exposes an HTTP endpoint for it. Call the action from your code or delete it.
 
 Full reference: [Unused server actions](/rules/unused-server-action)
 
 ### Unprovided injects {#unprovided-injects}
 
-A Vue `inject(KEY)` or a Svelte `getContext(KEY)` reads a key that no `provide()` or `setContext()` supplies. The read returns `undefined` at run time. Add the provider, or remove the read.
+A Vue `inject(KEY)` or Svelte `getContext(KEY)` reads a key that no `provide()` or `setContext()` supplies, returning `undefined` at runtime. Add the missing provider or remove the read.
 
 Full reference: [Unprovided injects](/rules/unprovided-inject)
 
 ### Unrendered components {#unrendered-components}
 
-A barrel file keeps a component reachable, and no file renders it. Render the component where it belongs, or delete it and its re-export.
+A barrel file keeps a component reachable, yet nothing renders it. Render the component where it belongs, or delete both the component and its re-export.
 
 Full reference: [Unrendered components](/rules/unrendered-component)
 
 ### Unused component props {#unused-component-props}
 
-A component declares a prop and never reads it. Use the prop, or remove it from the declaration.
+A component declares a prop that it never reads. Use the prop or remove it from the component's definition.
 
 Full reference: [Unused component props](/rules/unused-component-prop)
 
 ### Absent component props {#absent-component-props}
 
-A component reads an optional prop, and no known caller passes it. The default value then always applies. Decide if the prop still has a purpose. This check is off by default.
+A component reads an optional prop that no known caller ever passes, meaning its default value always wins. Decide whether the prop is still needed. Off by default.
 
-Fallow reports a prop only when it knows at least one reachable caller and can see each caller of the component. It skips a component that a package exports for users outside the project, because those callers are unknown. A required prop that a caller leaves out is a task for the type checker, and a prop that the component never reads is an [unused component prop](#unused-component-props).
+Fallow flags an optional prop only when it finds at least one reachable caller and can account for every caller of the component. It skips components exported from a package's public API because external callers aren't visible. Missing required props are a job for the type checker, and props the component never reads are flagged as [unused component props](#unused-component-props).
 
-- The check covers React, Preact, Solid, Qwik, Vue, Svelte, Astro, Angular, Lit and Ember components.
-- A caller that passes `compact={false}` or `compact={undefined}` supplies the prop.
-- A spread supplies props only when fallow can see each key of the object: a literal, or a local constant that the code does not change. An unknown spread, a dynamic component, a wrapper that fallow does not know, or a prop that the component passes on stops the check for that component.
-- Fallow does not remove a prop. The finding does not prove that conditional UI never runs.
+- Covers React, Preact, Solid, Qwik, Vue, Svelte, Astro, Angular, Lit, and Ember components.
+- Passing `compact={false}` or `compact={undefined}` counts as supplying the prop.
+- Spread attributes count only when fallow can see every key (an object literal or an immutable local constant). An opaque spread, dynamic component, unrecognized wrapper, or prop forwarding disables this check for that component.
+- Fallow never auto-removes a prop, since this finding can't prove conditional UI branches are unwanted.
 
 Full reference: [Absent optional component props](/rules/absent-component-prop)
 
 ### Unused component emits {#unused-component-emits}
 
-A Vue component declares an event with `defineEmits` and never emits it. Emit the event where it must fire, or remove it from the declaration.
+A Vue component declares an event via `defineEmits` that it never emits. Emit the event where appropriate or drop it from `defineEmits`.
 
 Full reference: [Unused component emits](/rules/unused-component-emit)
 
 ### Unused Svelte events {#unused-svelte-events}
 
-A Svelte component dispatches an event with `createEventDispatcher`, and no component listens for it. Add the listener, or remove the dispatch.
+A Svelte component dispatches an event with `createEventDispatcher` that no parent listens for. Add a listener or remove the dispatch.
 
 Full reference: [Unused Svelte events](/rules/unused-svelte-event)
 
 ### Unused component inputs {#unused-component-inputs}
 
-An Angular component declares an input and never reads it in its class or its template. Read the input, or remove it.
+An Angular component declares an input that neither its class nor its template ever reads. Use the input or remove it.
 
 Full reference: [Unused component inputs](/rules/unused-component-input)
 
 ### Unused component outputs {#unused-component-outputs}
 
-An Angular component declares an output and never emits it. Emit the output where it must fire, or remove it.
+An Angular component declares an output that it never emits. Emit it where needed or remove it.
 
 Full reference: [Unused component outputs](/rules/unused-component-output)
 
 ### Unused load data keys {#unused-load-data-keys}
 
-A route data function returns a key that no page reads. The rule checks a SvelteKit `load()` function and a React Router or Remix `loader`. The server still gets the data on each request. Remove the key and its fetch, or read the key in the page.
+A SvelteKit `load()` function or a React Router or Remix `loader` returns a key that no page component reads, so the server fetches and serializes unused data on every request. Remove the key and its fetch, or read it in the page.
 
-The rule skips a React Router or Remix resource route: a route module with a `loader` and no default export component. It also skips the body of a `Response.json(...)` return. An HTTP client reads that body, not a page.
+This rule skips React Router and Remix resource routes (route modules exporting a `loader` with no default export component) and `Response.json(...)` bodies, since HTTP clients read those payloads instead of a page component.
 
 Full reference: [Unused load data keys](/rules/unused-load-data-key)
 
 ### Prop drilling {#prop-drilling}
 
-A React prop goes through a chain of components that only pass it on. Move the component that uses the prop closer to the data, or give the value through a context. This check is off by default.
+A React prop gets threaded through a chain of intermediate components that only forward it along. Move the reading component closer to the data source or pass the value through context. Off by default.
 
 Full reference: [Prop drilling](/rules/prop-drilling)
 
 ### Thin wrapper {#thin-wrapper}
 
-A React component only renders one other component with all of its props. Render the other component directly, and delete the wrapper. This check is off by default.
+A React component does nothing except render another component with all of its props forwarded unchanged. Render the inner component directly and delete the wrapper. Off by default.
 
 Full reference: [Thin wrappers](/rules/thin-wrapper)
 
 ### Duplicate prop shape {#duplicate-prop-shape}
 
-Three or more React components in two or more files declare the same set of prop names. Make one shared props type. This check is off by default.
+Three or more React components across at least two files declare the exact same set of prop names. Extract a shared props type. Off by default.
 
 Full reference: [Duplicate prop shapes](/rules/duplicate-prop-shape)
 
 ### Unused Effect layers {#unused-effect-layers}
 
-An Effect `Layer` is used only by other layers that nothing uses, so it never runs. Remove the unused layers, or provide the layer to a runtime.
+An Effect `Layer` is referenced only by other unused layers, so it never runs. Delete the unused layers or provide the layer to a runtime.
 
 Full reference: [Unused Effect layers](/rules/unused-effect-layer)
 
 ### Unused tagged errors {#unused-tagged-errors}
 
-Types and `catchTag` handlers name an Effect tagged error, and no code creates it. The failure never happens. Fail with the error where the problem occurs, or remove the class and its handlers.
+Type annotations and `catchTag` handlers reference an Effect tagged error that no code ever constructs, meaning that failure path can never happen. Fail with the error where needed, or remove the class and its handlers.
 
 Full reference: [Unused tagged errors](/rules/unused-tagged-error)
 
 ### Unproduced catch tags {#unproduced-catch-tags}
 
-A `catchTag` handler waits for an error tag of the project that no code produces. The handler never runs. Remove the handler, or fail with the error where the problem occurs.
+A `catchTag` handler listens for a project error tag that no code ever produces, so the handler never executes. Remove the handler or produce the error where that failure occurs.
 
 Full reference: [Unproduced catch tags](/rules/unproduced-catch-tag)
 
@@ -400,36 +400,36 @@ Full reference: [Unproduced catch tags](/rules/unproduced-catch-tag)
 
 ### Constant parameters {#constant-parameters}
 
-Each call of a function passes the same value for a parameter, or no call passes an optional parameter. A branch that tests the parameter can then never run. Remove the parameter or the dead branch, or keep the parameter when it is a deliberate option. This check is off by default.
+Every call to a function passes the exact same value for a parameter, or no call ever passes an optional parameter, leaving branches that test that parameter dead. Remove the parameter or dead branch, or keep it if it's a deliberate extensibility option. Off by default.
 
-Fallow reports two reasons. With `identical-argument`, each call passes the same literal, such as `true`, `null`, a number or a string, or the same `const` with a literal value or enum member. With `never-passed`, the parameter is optional or has a default, and no call passes it. When the parameter is an object pattern, such as `{ retries = 3, signal }`, fallow checks each key on its own. It does that only when each call passes an object literal without a spread or a computed key, and the parameter has no default or the default `{}`.
+Fallow reports two causes. `identical-argument` means every call passes the same literal (`true`, `null`, a number, or a string) or the same `const` referencing a literal or enum member. `never-passed` means an optional or defaulted parameter is omitted at every call site. For destructured object parameters such as `{ retries = 3, signal }`, fallow inspects each property individually, provided every call passes an object literal without spreads or computed keys and the parameter has either no default or `{}`.
 
-The finding claims that fallow sees each call of the function. So fallow does not report a function when one of these is true:
+Because this finding asserts that fallow saw every call site, fallow skips a function whenever any of these apply:
 
-- The function is in the public API of a package, is an export of an entry point, or a plugin marks the export as used.
-- A dynamic import, a `require`, a CommonJS export or a framework auto-import can reach its module.
-- A module loads code from a path that fallow cannot resolve, such as `import(name)`, and reads a name of the same function on the result.
-- An import with a query, such as `./runtime.ts?raw`, or a webpack loader such as `raw-loader!./runtime.ts`, reads its module as text.
-- Code uses the function as a value: a callback, an object property, an alias, or a call through `call`, `apply` or `bind`.
-- A template, a component file or an inline script can call the function, or its module has a direct `eval` or can be a classic script.
-- A file of the project has a parse error.
-- The function reads `arguments`, has overloads or decorators, is a generator, or code assigns its binding again.
-- The function has fewer than 2 calls.
+- It's part of a package's public API, exported from an entry point, or marked used by a plugin.
+- Its module can be reached via dynamic import, `require`, CommonJS export, or a framework auto-import.
+- Another module loads an unresolved dynamic path like `import(name)` and accesses a property with the same name as the function.
+- Its module is read as raw text through a query import (`./runtime.ts?raw`) or webpack loader (`raw-loader!./runtime.ts`).
+- The function is passed as a value (callback, object property, alias, or invoked via `call`, `apply`, or `bind`).
+- A template, component file, or inline script could invoke it, or its module contains a direct `eval` or could run as a classic script.
+- Any file in the project has a parse error.
+- The function reads `arguments`, has overloads or decorators, is a generator, or gets its binding reassigned.
+- The function has fewer than 2 call sites.
 
-Fallow also skips a rest parameter, an array pattern and a parameter that the function writes. A recursive call that passes the parameter on unchanged does not count as a call. Without type-aware analysis, the rule checks only module-scope functions: function declarations and `const` bindings with a function. Fallow does not report a function that a test file declares. In the default mode, a call in a test file counts. With `--production`, fallow ignores test files.
+Fallow also skips rest parameters, array destructuring patterns, and parameters mutated inside the function. Recursive calls that forward a parameter unchanged don't count as call sites. Without type-aware analysis, the rule checks module-scope function declarations and `const` function bindings only, and never flags functions declared inside test files. Test-file call sites count in default mode and are ignored under `--production`.
 
-[Opt-in issue types](/cli/dead-code#opt-in-issue-types) has the fields of the finding.
+See [Opt-in issue types](/cli/dead-code#opt-in-issue-types) for the output fields.
 
 Full reference: [Constant parameters](/rules/constant-parameter)
 
 ### With type evidence {#with-type-evidence}
 
-With [type-aware analysis](/analysis/type-aware), the constant parameter check also reports a default value that no call needs, and it checks the methods of exported classes. These findings show `(type evidence)` in the output. A type does not prove a value at run time, so check the calls before you remove a default.
+With [type-aware analysis](/analysis/type-aware), constant parameters also catches unnecessary default values and checks methods on exported classes, labeling those findings `(type evidence)`. Because static types can't guarantee runtime values, verify call sites before removing a default.
 
-- `unused-default`: the parameter has a default, and each call passes a value whose type excludes `undefined`. The default never applies.
-- A method of an exported class can get `never-passed` or `unused-default`. The checker finds the calls through the type of the receiver, for example `this.store.save(id)`.
+- `unused-default`: the parameter has a default, yet every caller passes a value whose type excludes `undefined`, so the default never triggers.
+- Exported class methods can receive `never-passed` or `unused-default` findings, resolved through the receiver's type (such as `this.store.save(id)`).
 
-Without `--type-aware`, the result of the rule does not change.
+Without `--type-aware`, the rule's output stays unchanged.
 
 Full reference: [Constant parameters](/rules/constant-parameter)
 
@@ -437,12 +437,12 @@ Full reference: [Constant parameters](/rules/constant-parameter)
 
 ### Stale suppressions {#stale-suppressions}
 
-A `fallow-ignore` comment or an `@expected-unused` tag matches no finding. The code changed, and the comment stayed. Remove the comment. When the comment names an unknown issue type, correct the name. A related issue type reports a suppression comment without a reason, when your config requires one.
+A `fallow-ignore` comment or `@expected-unused` tag doesn't match any finding because the code changed while the comment stayed behind. Remove the comment, or fix the issue type name if it has a typo. When your config requires explanations on suppressions, a related issue type flags suppression comments missing a reason.
 
 Full reference: [Stale suppressions](/rules/stale-suppression), [Missing suppression reasons](/rules/missing-suppression-reason)
 
 ## Related
 
-- [Find why fallow reports a finding](/guides/trace-a-finding): check a finding before you remove code.
-- [Dead code](/analysis/dead-code): how fallow finds unused code.
-- [Suppress a finding](/guides/suppress): keep code that fallow reports, on purpose.
+- [Find why fallow reports a finding](/guides/trace-a-finding): inspect a finding before deleting code.
+- [Dead code](/analysis/dead-code): how fallow detects unused code.
+- [Suppress a finding](/guides/suppress): intentionally keep code that fallow flags.

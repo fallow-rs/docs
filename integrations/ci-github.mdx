@@ -1,21 +1,21 @@
 ---
 title: "Fallow in GitHub Actions"
 sidebarTitle: "GitHub Actions"
-description: "Add the fallow GitHub Action to check each pull request, with code scanning, review comments, monorepo jobs, inputs and outputs."
+description: "Add fallow's GitHub Action to audit every pull request, with code scanning, inline review comments, monorepo jobs, inputs, and outputs."
 keywords: ["GitHub Actions", "fallow-rs/fallow", "GitHub Action", "pull request", "SARIF", "code scanning", "check run", "review comments", "permissions", "action inputs"]
 icon: "github"
 ---
 
-Your repository runs on GitHub, and you want each pull request checked before a reviewer reads it. The fallow GitHub Action runs the [changed-code check](/concepts/changed-code) and posts the result on the pull request: a comment, a check named **Fallow**, and an annotation on each finding line. The reviewer then sees a new unused export, such as `cartTotalCents` in the demo project, without a look into the job log. This page gives the workflow first, then the variants, the permissions and each input.
+The fallow GitHub Action runs a [changed-code check](/concepts/changed-code) on every pull request and posts the results right where reviewers look: a sticky PR comment, a Check Run named **Fallow**, and inline annotations on each affected line. A reviewer sees an unused export like `cartTotalCents` in the demo project without ever digging into a job log. Start with the base workflow below, then customize it with the variants, permissions, inputs, and outputs that follow.
 
 ## Before you start
 
-- Add fallow to the development dependencies of the project: `npm install --save-dev fallow`. The action installs the version that `package.json` names. Without it, the action installs the latest release. The `version` input overrides both.
-- Read [Run fallow in CI](/integrations/ci) to know why the check uses `fallow audit`.
+- Add fallow as a development dependency: `npm install --save-dev fallow`. The action installs the version declared in `package.json`, falling back to the latest release if fallow isn't listed (you can override both with the `version` input).
+- Read [Run fallow in CI](/integrations/ci) for background on why pull requests use `fallow audit`.
 
 ## Steps
 
-1. Create the workflow file below and commit it.
+1. Commit the workflow file below to your repository.
 2. Open a pull request that changes code.
 
 ```yaml
@@ -43,30 +43,30 @@ jobs:
           comment: true
 ```
 
-Each line of the workflow has a reason:
+Here is why each piece matters:
 
-- `fetch-depth: 0` gives the job the history of the base branch. With a shallow clone, the action fetches the commits that it needs to find the merge base.
-- `npm ci` installs the dependencies, because fallow reads the packages in `node_modules`. Use the install command of your package manager.
-- `command: audit` runs the changed-code check against the base commit of the pull request.
-- `comment: true` posts a sticky comment and a check named **Fallow**.
+- `fetch-depth: 0` fetches full base branch history so fallow can locate the merge base (if you keep a shallow clone, the action fetches the commits it needs automatically).
+- `npm ci` installs your packages so fallow can inspect `node_modules` (swap in your package manager's install command if needed).
+- `command: audit` runs the changed-code check against the PR's base commit.
+- `comment: true` posts the sticky PR comment and publishes the **Fallow** Check Run.
 
-`fallow-rs/fallow@v3` selects the action. The action and the fallow version that it installs are separate, so a new fallow release does not need a change of this line.
+`fallow-rs/fallow@v3` pins the action version independently from the fallow CLI binary it installs, so upgrading fallow never requires editing this line.
 
 ## Check the result
 
-In the demo project, the pull request that adds `cartTotalCents` gets the verdict `fail`, and the job fails (see [Exit codes and gates](/integrations/ci#gates)). The pull request shows the comment, the check, an annotation on each finding in the **Files changed** tab, and a job summary. [What fallow posts on a pull request](/integrations/ci-comments) shows each one with its real text.
+In the demo project, opening a pull request that adds `cartTotalCents` produces a `fail` verdict and fails the job (see [Exit codes and gates](/integrations/ci#gates)). You'll see the sticky comment, the **Fallow** Check Run, inline annotations in the **Files changed** tab, and a job summary. See [What fallow posts on a pull request](/integrations/ci-comments) for exact examples of each output.
 
 ## Variants
 
-The workflow above fits most repositories. Each variant below changes one part of it, for a team that adopts fallow step by step, for code scanning, or for a monorepo.
+The starter workflow covers most repositories. Adjust it using the patterns below for gradual rollout, code scanning, monorepos, or mutation testing.
 
 ### Report only
 
-A project with many findings may not want a failed check on day one. To see the findings before the check can block a merge, add `fail-on-issues: false`. The comment and the annotations stay. Remove the line when your team is ready for the gate.
+If your codebase has a large backlog and you aren't ready to block merges on day one, add `fail-on-issues: false`. Fallow still posts the comment and annotations while keeping the job green. Remove that line once your team is ready to enforce the gate.
 
 ### Full analysis on the default branch
 
-The audit compares a change with its base, so it has nothing to check on a push to `main`. To see the full state of the project, run all analyses on a schedule. An empty `command` runs all analyses:
+Because `audit` compares a branch against its base, it has nothing to diff on a push to `main`. To inspect the entire repository periodically, run all analyses on a schedule by leaving `command` unset:
 
 ```yaml
 # .github/workflows/fallow-main.yml
@@ -89,17 +89,17 @@ jobs:
 
 ### Upload SARIF to code scanning {#sarif}
 
-Add `sarif: true` to the `with` block of the fallow step, and add `security-events: write` to the `permissions` block of the workflow. The action then uploads a SARIF file to GitHub code scanning with the category `fallow`. You do not need a separate upload step.
+Set `sarif: true` in the step's `with` block and grant `security-events: write` in the workflow's `permissions` block. The action uploads the SARIF report directly to GitHub code scanning under the `fallow` category with no extra upload step needed.
 
-Code scanning is free on a public repository. A private or internal repository needs GitHub Advanced Security. Without it, the action skips the upload with a warning, and the job continues.
+Code scanning is free for public repositories; private and internal repositories require GitHub Advanced Security. If it isn't enabled, the action logs a warning, skips the upload, and continues the job.
 
 ### Review comments on lines
 
-The sticky comment lists the findings in one place. To put each finding next to its line instead, set `review-comments: true` to post one review with a comment on each finding line. A comment can hold a suggestion that you apply with one click. When this input is on, the action posts no annotations. Add `review-guidance: true` to append a collapsed "What to do" block to each comment.
+To place each finding right on its diff line instead of grouping everything in one comment, enable `review-comments: true`. Fallow posts a single review with inline comments, including one-click code suggestions where a single-line fix is safe. Enabling review comments automatically turns off workflow annotations. Add `review-guidance: true` if you want a collapsed "What to do" guide appended to each inline comment.
 
 ### Monorepo: one job for each workspace {#monorepo}
 
-One job at the repository root checks all workspaces in one run, and fallow follows the imports between them. When each team wants its own comment and its own failed job, run one job for each [workspace](/concepts/workspaces) with a matrix. Give each job its own `review-id`, so that the jobs do not resolve the review comments of each other:
+Running a single job at the repository root checks every workspace at once and traces imports across workspace boundaries. If teams want separate comments and independent job statuses, fan out with a matrix per [workspace](/concepts/workspaces). Give each job a unique `review-id` so parallel jobs don't resolve each other's inline review comments:
 
 ```yaml
     strategy:
@@ -119,13 +119,13 @@ One job at the repository root checks all workspaces in one run, and fallow foll
           review-id: ${{ matrix.workspace }}
 ```
 
-When `workspace` names one workspace, the action adds the workspace name to the id of the sticky comment, so each job has its own comment. [Monorepos](/guides/monorepo) shows more ways to scope a run.
+When `workspace` targets a single workspace, the action automatically appends that workspace name to the sticky comment ID so each job updates its own comment. See [Monorepos](/guides/monorepo) for additional scoping patterns.
 
 ### Mutation testing {#mutation-testing}
 
-The audit does not show that your tests catch a bug in the change. Set `mutation: true` to run [`fallow mutation`](/cli/mutation) on the lines that the pull request adds, before the analysis. The step runs your tests, so install the dependencies first. The default time budget is `10m`. The comment and the job summary then show a "Mutation testing" section, and each survived mutant on a changed line becomes a finding. The step runs only on the `pull_request`, `push`, `schedule`, `workflow_dispatch` and `merge_group` events. It refuses `pull_request_target`, because that event gives the job the secrets of the base repository.
+`fallow audit` catches dead code and duplication, though it can't tell whether your tests would catch a bug in the changed code. Set `mutation: true` to run [`fallow mutation`](/cli/mutation) on lines added by the pull request before running the static analysis. Because mutation testing executes your test suite, make sure dependencies are installed first. The default time budget is `10m`, the PR comment and job summary gain a "Mutation testing" section, and each survived mutant on a changed line appears as a finding. Mutation testing runs on `pull_request`, `push`, `schedule`, `workflow_dispatch`, and `merge_group` events; it won't run on `pull_request_target` because that event exposes the base repository's secrets to untrusted code.
 
-With Vitest, the job can run your tests one time. Set `mutation-test-command` to your test command, and remove the test step of the job. The action runs the command through `fallow mutation test-run` with the scope of the mutation step, so the mutation step takes the dry-run facts of that test run and does not run those tests again. The Vitest config must load `fallowMutation()` from `fallow/vitest`, and the project needs `fallow` in its `devDependencies`.
+If you use Vitest, you can avoid running your test suite twice. Pass your test command via `mutation-test-command` and remove the separate test step from the job. The action wraps that command in `fallow mutation test-run` using the mutation step's scope, reusing its dry-run data so the mutation step doesn't re-run those tests. Your Vitest config must include `fallowMutation()` from `fallow/vitest`, and `fallow` must be in `devDependencies`.
 
 ```yaml
 - run: npm ci
@@ -135,17 +135,17 @@ With Vitest, the job can run your tests one time. Set `mutation-test-command` to
     mutation-test-command: npx vitest run
 ```
 
-The command runs in the `root` directory, with the event rules of the mutation step and without the GitHub token. A failed command fails the job with its exit code. The command must leave the git worktree clean, so add the folders that the tests write, for example `coverage/`, to `.gitignore`. The job summary shows a `Test run:` line: the test files that took their facts from the test run, or the reason why the mutation step did its own dry run. Read [Run Vitest once for mutation testing](/guides/mutation-test-run) for coverage options, monorepo notes and fallback reasons.
+The test command executes inside `root` under the same event restrictions as mutation testing and without the GitHub token. If the tests fail, the job exits immediately with the test command's exit code. Your tests must leave the git worktree clean, so add generated directories like `coverage/` to `.gitignore`. The job summary prints a `Test run:` line showing which test files reused the run or why the mutation step ran its own dry run. Read [Run Vitest once for mutation testing](/guides/mutation-test-run) for coverage options, monorepo notes, and fallback reasons.
 
 ### How the action reads the gates {#gate-outcomes}
 
-The action reads `gate_outcomes` in the JSON result, not the exit code of fallow. A gate fails the job only when all three of these are true:
+The action checks `gate_outcomes` in fallow's JSON output instead of relying on the CLI exit code. A gate only fails the job when all three conditions are met:
 
-- The input of the gate asked for it.
-- Fallow gave the gate the status `fail`.
+- The corresponding action input requested that gate.
+- Fallow evaluated the gate as `fail`.
 - Fallow marked the gate as `enforced`.
 
-Each gate has its own input:
+Each gate maps to a specific input:
 
 | Gate | Input |
 |:--|:--|
@@ -155,19 +155,19 @@ Each gate has its own input:
 | Security | `security-gate` |
 | Baseline | `fail-on-stale-baseline` |
 | Semantic completeness | `type-aware-require` |
-| Parse error | None. Set `failOnParseError` in the config, or pass `--fail-on-parse-error` in `args`. The gate exists only when you turn it on, so its failure always fails the job. |
+| Parse error | None. Enable `failOnParseError` in config or pass `--fail-on-parse-error` in `args`. Once enabled, a failure always fails the job. |
 
-A gate that fails without its input gives a warning. A flag in `args` thus cannot override `fail-on-issues: false`. These gates do not depend on `fail-on-issues`, which gates on the finding count. `command: audit` gates on its verdict through `fail-on-issues`, so an audit job with `fail-on-issues: false` only reports.
+If a gate fails without its matching input enabled, the action prints a warning without failing the job, so flags passed in `args` can't override `fail-on-issues: false`. Specialized gates operate independently of `fail-on-issues`, which controls failing on general finding counts. `command: audit` enforces its verdict through `fail-on-issues`, so setting `fail-on-issues: false` puts an audit job into report-only mode.
 
-The `gates-*` outputs always name the default rule of the command: `error-severity-findings`, `health-findings` or `audit-verdict`. That rule is in `gates-failed` when the run has findings, also when `fail-on-issues: false` keeps the job green. Read the name of the gate that you want to act on. Do not read a non-empty `gates-failed` as a failed job.
+The `gates-*` outputs always include the command's default gate (`error-severity-findings`, `health-findings`, or `audit-verdict`). That gate still appears in `gates-failed` when findings exist, even if `fail-on-issues: false` keeps the job green. Inspect the specific gate name you care about instead of treating any non-empty `gates-failed` string as a job failure.
 
-The action writes its outputs and artifacts before it exits, so the comment, annotation and summary steps still run on a failed gate. The GitLab template writes the same names to `fallow-gates.env` (see [GitLab CI](/integrations/ci-gitlab)).
+The action always writes its outputs and artifacts before exiting, so comments, annotations, and job summaries still get posted even when a gate fails. The GitLab template exports the same values to `fallow-gates.env` (see [GitLab CI](/integrations/ci-gitlab)).
 
 ## Permissions and tokens {#permissions}
 
-The workflow and its variants write to several places on GitHub, and each place needs a permission of the job token. A job with a `permissions` block gets only the permissions that the block lists, so add a line for each surface that you turn on.
+GitHub restricts a job's token to the scopes listed in its `permissions` block. Add the matching permission for every output you turn on:
 
-| Surface | Input | Permission |
+| Output | Input | Permission |
 |:--|:--|:--|
 | Analysis, annotations, job summary | none | `contents: read` |
 | Sticky comment | `comment: true` | `pull-requests: write` |
@@ -176,27 +176,27 @@ The workflow and its variants write to several places on GitHub, and each place 
 | SARIF upload | `sarif: true` | `security-events: write` |
 | Post as the Fallow app | `branded-token` (default `auto`) | `id-token: write` |
 
-Without `id-token: write`, the comments come from `github-actions[bot]`. With it, the action gets a short-lived token of the Fallow GitHub App, and the app posts the comments. Without `checks: write`, the action posts the comment and writes the warning `Failed to post Fallow check run`.
+Without `id-token: write`, comments appear under `github-actions[bot]`. With it, the action requests a short-lived token from the Fallow GitHub App so comments are posted as Fallow. Without `checks: write`, the sticky comment still posts, though the log warns `Failed to post Fallow check run`.
 
-A pull request from a fork gets a read-only token. The comment and the review then fail. The annotations and the job summary need no write token, so they still show.
+Pull requests opened from forks get a read-only token, so PR comments and inline reviews can't post there. Annotations and the job summary require no write permissions and continue working normally.
 
 ## If it fails
 
-The action writes a warning in the job log for most problems. Find the warning text in this list:
+When something goes wrong, the action logs a specific warning. Match the message you see below:
 
-- **Warning "found no merge base".** The clone is too shallow. Set `fetch-depth: 0` on `actions/checkout`.
-- **Warning "SARIF upload skipped".** The repository is private or internal and has no GitHub Advanced Security. Remove `sarif: true`.
-- **The audit warns that it compared no changed file.** The workflow ran on a push to the default branch. Run the audit on `pull_request`, or set `changed-since` to the ref to compare with.
-- **No comment on the pull request.** Check the permissions in the table above. On a fork, use the annotations and the job summary.
-- **Many unused dependencies.** The job did not install the dependencies before the action.
+- **Warning "found no merge base".** The git checkout is too shallow. Add `fetch-depth: 0` to `actions/checkout`.
+- **Warning "SARIF upload skipped".** The repository is private or internal without GitHub Advanced Security. Remove `sarif: true`.
+- **Audit warns that it compared no changed files.** The workflow triggered on a push to the default branch. Trigger audits on `pull_request`, or pass a target ref in `changed-since`.
+- **No comment appears on the pull request.** Verify the `permissions` block matches the table above. For fork PRs, rely on annotations and the job summary.
+- **Many unexpected unused dependencies.** Dependencies weren't installed before running the action. Add your package manager's install step before the fallow step.
 
 ## Reference
 
 ### Inputs {#inputs}
 
-This table lists each input with the first sentence of its description in `action.yml`. Each input is optional. Use `args` to pass a [global option](/cli/global-flags) that has no input.
+Every input is optional. This table summarizes each input from `action.yml`. Pass any [global option](/cli/global-flags) without a dedicated input via `args`.
 
-An input with the default `false` that matches a CLI option, for example `production`, `include-entry-exports` or `ignore-imports`, passes that option only when you set it to `true`. With `false`, the action passes nothing, and the config file or the default of the CLI applies.
+For boolean inputs that mirror a CLI flag and default to `false` (such as `production`, `include-entry-exports`, or `ignore-imports`), the action only passes the flag when you set the input to `true`. Leaving it `false` passes nothing, letting your config file or the CLI default take effect.
 
 | Input | Default | Description |
 |:--|:--|:--|
@@ -241,14 +241,14 @@ An input with the default `false` that matches a CLI option, for example `produc
 | `threshold` | none | Fail if duplication exceeds this percentage (dupes command, 0 = no limit). |
 | `skip-local` | `false` | Only report cross-directory duplicates (dupes command). |
 | `cross-language` | `false` | Strip TypeScript type annotations for clone matching between TypeScript and JavaScript (dupes command). |
-| `ignore-imports` | `false` | Exclude import declarations from clone detection (dupes command). With `false`, [`duplicates.ignoreImports`](/reference/config-duplication#duplicates-ignoreimports) applies, and its default `true` also leaves imports out. |
+| `ignore-imports` | `false` | Exclude import declarations from clone detection (dupes command). With `false`, [`duplicates.ignoreImports`](/reference/config-duplication#duplicates-ignoreimports) applies (its default `true` also excludes imports). |
 | `workspace` | none | Scope output to one or more workspaces. |
 | `changed-workspaces` | none | Git-derived monorepo scoping: scope output to workspaces containing any file changed since REF (e.g., 'origin/main'). |
 | `max-cyclomatic` | none | Maximum cyclomatic complexity threshold (health command, default: 20). |
 | `max-cognitive` | none | Maximum cognitive complexity threshold (health command, default: 15). |
 | `max-crap` | none | Maximum CRAP score threshold (health and audit commands, default: 30.0). |
 | `max-file-lines` | none | Maximum physical lines per file (health command, default: 0, off). |
-| `coverage` | none | Test coverage for measured CRAP scores in health, audit and the bare run: an Istanbul `coverage-final.json`, a V8 coverage directory or one V8 JSON file. The value goes to `--coverage`. |
+| `coverage` | none | Test coverage for measured CRAP scores in health, audit, and the bare run: an Istanbul `coverage-final.json`, a V8 coverage directory, or a V8 JSON file (passed to `--coverage`). |
 | `runtime-coverage` | none | Path to paid runtime coverage input for the health command: a V8 coverage directory, V8 JSON file, or Istanbul coverage-final.json. |
 | `coverage-root` | none | Rebase Istanbul file paths before matching coverage or runtime coverage input (health and audit commands). |
 | `min-invocations-hot` | none | Hot-path threshold for runtime coverage findings (health command, default: 100). |
@@ -265,7 +265,7 @@ An input with the default `false` that matches a CLI option, for example `produc
 | `score` | `false` | Compute health score (0-100 with letter grade). |
 | `min-severity` | none | health command only: fail when a complexity finding reaches this severity (moderate, high, critical). |
 | `min-score` | none | health command only: fail when the health score drops below this threshold (0-100). |
-| `fail-on-empty-analysis` | `false` | Fail the job when the run analyzed no source file at all, so every count it reports is zero because nothing was measured. |
+| `fail-on-empty-analysis` | `false` | Fail the job when the run analyzed no source files at all, preventing a false green run when nothing was measured. |
 | `save-snapshot` | none | Save vital signs snapshot to .fallow/snapshots/ for trend tracking. |
 | `trend` | none | Compare current metrics against the most recent saved snapshot and show per-metric deltas. |
 | `issue-types` | none | Comma-separated issue types to report (dead-code and architecture commands). |
@@ -283,17 +283,17 @@ An input with the default `false` that matches a CLI option, for example `produc
 | `tolerance` | `0` | Allowed regression tolerance before failing (e.g. "2%" or "5") (dead-code and architecture commands, and the combined run). |
 | `regression-baseline` | none | Path to regression baseline file for comparison (dead-code and architecture commands, and the combined run). |
 | `save-regression-baseline` | none | Save current results as a regression baseline file (dead-code and architecture commands, and the combined run). |
-| `dry-run` | `true` | Preview changes without modifying files (fix command, default: true for CI safety). The scope of the run, for example `workspace`, `changed-since` or the changed files of a pull request, also limits the fixes. |
+| `dry-run` | `true` | Preview changes without modifying files (fix command, default: true for CI safety). Run scoping options such as `workspace`, `changed-since`, or PR changed files also limit the fixes. |
 | `no-cache` | `false` | Disable incremental parse cache (force full re-parse of all files). |
 | `threads` | none | Number of parser threads (default: available CPU cores). |
 | `only` | none | Run only these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,dupes,health). |
 | `skip` | none | Skip these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,dupes,health). |
 | `mutation` | `false` | Run `fallow mutation` before the analysis. |
-| `mutation-scope` | `changed` | Mutation scope: changed (the lines that the PR diff adds), all (each source file), or a list of files and directories relative to root, separated by spaces or commas. |
-| `mutation-time-budget` | `10m` | Time budget of the mutation run, for example 90s, 10m or 1h. |
+| `mutation-scope` | `changed` | Mutation scope: changed (lines added by the PR diff), all (every source file), or a space- or comma-separated list of files and directories relative to root. |
+| `mutation-time-budget` | `10m` | Time budget for the mutation run, for example 90s, 10m, or 1h. |
 | `mutation-max-mutants` | none | Maximum number of covered mutants that the mutation run executes. |
 | `mutation-min-score` | none | Minimum mutation score in percent (0 to 100). |
-| `mutation-test-command` | none | Test command that the action runs through `fallow mutation test-run` before the mutation step, so the tests run one time. |
+| `mutation-test-command` | none | Test command run via `fallow mutation test-run` before the mutation step so tests only execute once. |
 
 ### Outputs {#outputs}
 
@@ -308,29 +308,29 @@ An input with the default `false` that matches a CLI option, for example `produc
 | `baseline-entries` | Entries in the loaded baseline. |
 | `baseline-matched` | Baseline entries that matched a current finding. |
 | `baseline-stale-entries` | Baseline entries that matched nothing this run. |
-| `baseline-advisory` | Which staleness advisory the baseline earned: none, partial, or zero-overlap. |
-| `baseline-change-scoped` | true when the run behind these numbers analyzed only part of the project, so the baseline could not be judged. |
-| `baseline-scope-reasons` | Names of the channels that narrowed the run, in the order fallow publishes them, separated by a comma and a space (for example "changed-since, production"). |
-| `baseline-unrecognised` | true when the loaded file carries no key the running command writes into its own baselines, so it is a baseline another command saved or an object with nothing of that command in it. |
-| `baseline-saved-by` | The command that saved the loaded baseline (dead-code, dupes or health), when baseline-unrecognised is true and the file names a writer that fallow knows. |
-| `baseline-gate-trips` | true when the baseline has entries that match nothing and the run could judge it, or when the loaded file is not this command's own baseline. |
-| `baseline-path` | The baseline the run compared against, as the baseline input spelled it. |
-| `gates-failed` | Comma-separated names of the gates whose status is fail. |
-| `gates-warned` | Comma-separated names of the gates whose status is warn. |
-| `gates-skipped` | Comma-separated names of the gates that stood down without judging the run. |
-| `gates-passed` | Comma-separated names of the gates that ran and passed. |
-| `analysis-degraded` | true when the run recorded a diagnostic meaning its findings were computed over less than the whole project. |
-| `requests-unapplied` | Comma-separated names of the narrowing requests the run could not apply, each with its reason in parentheses (for example "changed-since (git-failed)"). |
+| `baseline-advisory` | Staleness advisory for the loaded baseline: none, partial, or zero-overlap. |
+| `baseline-change-scoped` | true when the run analyzed only part of the project, so the baseline could not be judged. |
+| `baseline-scope-reasons` | Comma-and-space-separated list of filters that narrowed the run, in the order fallow reports them (for example "changed-since, production"). |
+| `baseline-unrecognised` | true when the loaded file has no key written by the current command's baselines, indicating it was saved by another command or has no matching entries. |
+| `baseline-saved-by` | Command that saved the loaded baseline (dead-code, dupes, or health) when baseline-unrecognised is true and fallow recognizes the writer. |
+| `baseline-gate-trips` | true when the baseline has unmatched entries in a full-project run, or when the loaded file does not match the current command's baseline format. |
+| `baseline-path` | Baseline file path compared against, exactly as passed to the baseline input. |
+| `gates-failed` | Comma-separated names of gates whose status is fail. |
+| `gates-warned` | Comma-separated names of gates whose status is warn. |
+| `gates-skipped` | Comma-separated names of gates that were skipped without judging the run. |
+| `gates-passed` | Comma-separated names of gates that ran and passed. |
+| `analysis-degraded` | true when the run recorded a diagnostic indicating its findings cover less than the whole project. |
+| `requests-unapplied` | Comma-separated names of narrowing requests the run could not apply, each with its reason in parentheses (for example "changed-since (git-failed)"). |
 | `post-skipped-reason` | Reason the Post review comments step skipped posting (pagination_failure / none). |
-| `mutation-outcome` | Outcome of the mutation step: ok, skipped, gate-failed, tool-failed, refused or interrupted. |
-| `mutation-completion` | Completion of the mutation run: complete or partial. |
+| `mutation-outcome` | Outcome of the mutation step: ok, skipped, gate-failed, tool-failed, refused, or interrupted. |
+| `mutation-completion` | Completion status of the mutation run: complete or partial. |
 | `mutation-score` | Mutation score in percent, for example 87.5. |
 | `mutation-results` | Path to the mutation report (fallow-mutation.json). |
-| `mutation-report-rendered` | true when the installed fallow can render the mutation result (`fallow report --mutation-report`), so the PR comment, the review, the annotations and the job summary show it. false for an older fallow. |
-| `dedup-lookup-failed` | true when fallow could not read the existing comments on the Post PR comment or Post review comments step. The step then posts nothing. |
+| `mutation-report-rendered` | true when the installed fallow supports rendering mutation results (`fallow report --mutation-report`) in the PR comment, review, annotations, and job summary; false for older versions. |
+| `dedup-lookup-failed` | true when fallow could not fetch existing comments during the Post PR comment or Post review comments step, causing that step to skip posting. |
 
 ## Related
 
-- Next: [What fallow posts on a pull request](/integrations/ci-comments). It shows how to read the comment, the check and the annotations.
+- Next: [What fallow posts on a pull request](/integrations/ci-comments) explains how to read the comment, Check Run, and annotations.
 - [`fallow audit`](/cli/audit)
 - [GitLab CI](/integrations/ci-gitlab)

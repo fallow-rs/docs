@@ -1,13 +1,13 @@
 ---
 title: "fallow audit-cache"
-description: "Find the subcommands, output fields and exit codes of fallow audit-cache, which removes and prunes the caches of the audit base analysis."
+description: "Subcommands, output fields, and exit codes for fallow audit-cache, which removes and prunes caches from audit base analysis."
 keywords: ["fallow audit-cache", "audit cache", "prune", "base snapshot", "cli reference"]
 icon: "terminal"
 ---
 
-`fallow audit-cache` removes the caches that [`fallow audit`](/cli/audit) keeps for the analysis of the base.
+`fallow audit-cache` removes and prunes the caches created by [`fallow audit`](/cli/audit) during base-branch analysis.
 
-For the concepts, read [Changed code](/analysis/changed-code).
+See [Changed code](/analysis/changed-code) for how base analysis works.
 
 ## Synopsis
 
@@ -19,12 +19,12 @@ fallow audit-cache [OPTIONS] <COMMAND>
 
 {/* generated:end */}
 
-Under `--gate new-only`, `fallow audit` analyzes the base in a temporary checkout. It keeps two caches:
+Under `--gate new-only`, `fallow audit` analyzes the base ref inside a temporary checkout and maintains two caches:
 
-- one checkout of the base for each repository and analysis scope, in the system temp directory. Linked git worktrees of the same repository share that checkout. On Unix, the checkouts are in `fallow-audit-snapshots-<uid>` inside the temp directory. See [The base checkout](#base-checkout).
-- the result of each base analysis, in `.fallow/cache/audit-base-v<N>/` in the project
+- One base checkout per repository and analysis scope in the system temp directory (shared across linked Git worktrees of the same repository). On Unix, checkouts are stored under `fallow-audit-snapshots-<uid>` in the temp directory. See [The base checkout](#base-checkout).
+- Serialized base analysis results in `.fallow/cache/audit-base-v<N>/` inside the project.
 
-Each audit run also removes the cache entries that are older than 30 days, and keeps only the newest 32 result files. The `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` environment variable and the [`audit.cacheMaxAgeDays`](/reference/config-rules#audit-cachemaxagedays) config key set the age. `0` turns off the age rule. The subcommands do the same work when you run them.
+Every audit run also prunes entries older than 30 days and keeps at most the 32 most recent result files. Configure the age limit with `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` or [`audit.cacheMaxAgeDays`](/reference/config-rules#audit-cachemaxagedays) (`0` disables age-based eviction). Run the subcommands below to manage these caches directly.
 
 ## Subcommands
 
@@ -56,7 +56,7 @@ fallow audit-cache remove [OPTIONS]
 
 {/* generated:end */}
 
-`remove` needs the global option `--root <PATH>`, and removes each cache of that project. Without a terminal, it needs `--yes`. An entry that a running audit locks stays, and the command exits with code 2.
+`remove` requires the global `--root <PATH>` option and deletes every cache belonging to that project. In non-interactive shells, pass `--yes`. Any entry locked by a running audit is left intact, and the command exits with code 2.
 
 ### prune {#prune}
 
@@ -77,9 +77,9 @@ fallow audit-cache prune [OPTIONS]
 
 {/* generated:end */}
 
-`prune` removes the entries that are too old, the entries whose project root does not exist, and the files that no entry owns. It does not remove an entry of another project that exists. `--root` is optional and defaults to the current directory. The age comes from `--max-age-days`, then `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS`, then `audit.cacheMaxAgeDays`, then the default of 30 days.
+`prune` deletes expired entries, entries whose project root does not exist on disk, and orphaned files without an owner, while leaving active caches of other existing projects intact. `--root` is optional and defaults to the current directory. Age precedence is `--max-age-days`, then `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS`, then `audit.cacheMaxAgeDays`, then the 30-day default.
 
-With `--max-age-days 0`, `prune` still removes the entries of a project root that does not exist and the files that no entry owns. In the fallow cache directory, it removes only the files with the name form that an audit writes. `--dry-run` removes nothing, and creates no lock file and no age file. `prune` measures the size of each entry with a full walk, which can take a few seconds on a large cache. On a shared runner, it reports the entries of other users as kept.
+Even with `--max-age-days 0`, `prune` still removes entries for missing project roots and orphaned files. Inside the fallow cache directory, it touches only files matching the audit naming format. `--dry-run` deletes nothing and creates no lock or age files. `prune` walks every entry to calculate disk usage, which can take a few seconds on a large cache. On shared runners, entries owned by other OS users are reported as kept.
 
 ## Options
 
@@ -91,7 +91,7 @@ The [global options](/cli/global-flags) are in these groups: [Project](/cli/glob
 
 {/* generated:end */}
 
-The subcommands accept the [global options](/cli/global-flags) `--root`, `--format` and `--quiet`.
+Subcommands accept the [global options](/cli/global-flags) `--root`, `--format`, and `--quiet`.
 
 ## Output
 
@@ -105,70 +105,70 @@ audit cache prune (threshold 30d from default) in /tmp/x/t/
 would reclaim 0 B across 0 of 5 entries
 ```
 
-The first line gives the age threshold, its source and the directory that `prune` scans. Each entry has a line with the decision, the name, the size and the age, sorted by path. When entries stay because other projects own them, a line gives their number and the `fallow audit-cache remove` command to clear them. The last line gives the bytes that the run removes.
+The header line reports the age threshold, its source, and the scanned directory. Each entry lists its decision, name, size, and age, sorted by path. If entries remain because other projects own them, fallow prints their count and the `fallow audit-cache remove` command to clear them. The final line totals the reclaimed bytes.
 
-With `--format json`, `prune` gives these top-level fields:
+With `--format json`, `prune` outputs these top-level fields:
 
 | Field | Content |
 |:--|:--|
-| `kind` | `"audit-cache-prune"`. `remove` gives `"audit-cache-remove"`. |
-| `schema_version`, `command` | The version of this output format and the command. |
-| `root`, `scan_root` | The project root and the directory that `prune` scans. |
-| `dry_run` | `true` with `--dry-run`. |
-| `max_age_days`, `max_age_source` | The age threshold and its source: `flag`, `env`, `config` or `default`. |
-| `entries` | One object for each entry: `path`, `pass` (`owned`, `legacy`, `foreign` or `snapshot`), `disposition` (`removed`, `kept`, `skipped` or `failed`), `reason` (for example `aged-out`, `fresh`, `owner-live` or `over-capacity`), `age_days`, `size_bytes`, `owner_root`. |
-| `found`, `removed`, `kept`, `skipped`, `failed` | The counts. `removed`, `kept`, `skipped` and `failed` together are `found`. |
-| `deregistered` | The checkouts that the run removed from the git worktree list. |
-| `complete` | `true` when no entry was skipped or failed. Use this field in scripts. |
-| `reclaimed_bytes` | The bytes that the run removed, or would remove with `--dry-run`. |
+| `kind` | `"audit-cache-prune"`, or `"audit-cache-remove"` for `remove`. |
+| `schema_version`, `command` | Output schema version and subcommand name. |
+| `root`, `scan_root` | Project root and directory scanned by `prune`. |
+| `dry_run` | `true` when run with `--dry-run`. |
+| `max_age_days`, `max_age_source` | Active age threshold and its source (`flag`, `env`, `config`, or `default`). |
+| `entries` | Per-entry details: `path`, `pass` (`owned`, `legacy`, `foreign`, or `snapshot`), `disposition` (`removed`, `kept`, `skipped`, or `failed`), `reason` (such as `aged-out`, `fresh`, `owner-live`, or `over-capacity`), `age_days`, `size_bytes`, and `owner_root`. |
+| `found`, `removed`, `kept`, `skipped`, `failed` | Entry counts, where `removed`, `kept`, `skipped`, and `failed` sum to `found`. |
+| `deregistered` | Checkouts cleaned up from the Git worktree list. |
+| `complete` | `true` if no entry was skipped or failed. Check this field in scripts. |
+| `reclaimed_bytes` | Bytes removed, or bytes that would be removed under `--dry-run`. |
 
-The `remove` output has `root`, `dry_run`, `found`, `would_remove`, `removed`, `skipped` and `complete`. The [JSON output reference](/reference/json-output) has each field.
+`remove` outputs `root`, `dry_run`, `found`, `would_remove`, `removed`, `skipped`, and `complete`. See the [JSON output reference](/reference/json-output) for all fields.
 
 ### The base checkout {#base-checkout}
 
-- Fallow links the `node_modules` directories of the project root and of each workspace package into the checkout on each run, and clears stale overlays from earlier runs. So `tsconfig` `extends` chains into installed packages and path aliases resolve as in the working tree.
-- Fallow removes the checkout from the git worktree list right after it creates it. The checkout never shows in `git worktree list`, in the repository view of an editor, or in `.git/worktrees/`, also when the process is killed.
-- Linked git worktrees of the same repository share one checkout per analysis scope. Fallow rebuilds it in place when the base commit changes, and stores base `.fallow` caches in a sibling `.cache` directory outside the shared checkout.
-- Base checkouts write 0-byte stubs for known binary extensions and for unknown-extension binary files over 1 MiB. Source files, configs, SVG files, lockfiles, and `fallow audit --staged` keep full bytes.
-- On Unix, the checkout of `--base` and the staged tree of `--staged` are in `fallow-audit-snapshots-<uid>` inside the temp directory. Fallow creates that directory with mode `0700`. When the path is a link, is not a directory, belongs to another user, or gives access to other users, the audit prints a warning and stops with exit code 2. Remove the path or correct its owner and mode, then run the audit again. On Windows, the checkouts stay in the temp directory of the user.
-- Module resolution and project discovery in the checkout stop at its root. Fallow does not read `node_modules`, `package.json`, `tsconfig.json`, Yarn PnP files, lockfiles or workspace roots from the directories above it.
-- `prune` and `remove` also find pre-upgrade per-worktree checkouts of sibling worktrees and the checkouts that older fallow versions left directly in the temp directory.
+- On every run, fallow links `node_modules` from the project root and each workspace package into the checkout and clears stale overlays from prior runs, so `tsconfig` `extends` chains and path aliases resolve just as they do in the working tree.
+- Fallow deregisters the checkout from Git's worktree list immediately after creation, so it never appears in `git worktree list`, editor repository views, or `.git/worktrees/`, even if the process is terminated abruptly.
+- Linked Git worktrees of the same repository share one checkout per analysis scope. Fallow updates it in place when the base commit changes and stores base `.fallow` caches in a sibling `.cache` directory outside the shared checkout.
+- Base checkouts write 0-byte stubs for known binary extensions and for unknown-extension binary files over 1 MiB. Source files, configs, SVG files, lockfiles, and `fallow audit --staged` preserve full file bytes.
+- On Unix, `--base` checkouts and `--staged` trees are stored in `fallow-audit-snapshots-<uid>` inside the temp directory, created with mode `0700`. If that path is a symlink, is not a directory, belongs to another user, or grants access to other users, `fallow audit` prints a warning and exits with code 2. Remove the path or fix its ownership and permissions, then retry. On Windows, checkouts are stored in the user's temp directory.
+- Module resolution and project discovery stop at the checkout root, preventing fallow from reading `node_modules`, `package.json`, `tsconfig.json`, Yarn PnP files, lockfiles, or workspace roots from parent directories.
+- `prune` and `remove` also detect pre-upgrade per-worktree checkouts from sibling worktrees and legacy checkouts placed directly in the temp directory by older fallow versions.
 
 ### The result files {#result-files}
 
-The key of a result file holds the base commit, the changed files, the config and the options of the base analysis, for example `--brief`. It also holds each coverage file that the base analysis reads and the type-aware selection. A saved-baseline path is not part of the key. A later audit with the same key and the same fallow version reads the file and does not analyze the base again. A read sets the time of the file, so the age counts from the last use. The cap of 32 files applies also when the age is `0`.
+Each cached result is keyed by the base commit, changed file set, configuration, base analysis flags (such as `--brief`), coverage files read during base analysis, and type-aware settings. Saved baseline paths are excluded from the key. A follow-up audit with the same key and fallow version reuses the cached result without re-analyzing the base, updating the file timestamp so age counts from last use. The 32-file cap applies even when max age is `0`.
 
 ### Cleanup during an audit {#cleanup-during-audit}
 
-Each audit removes the old entries of its own project root. The scan of the system temp directory for the entries of other checkouts runs at most once an hour. `prune` always scans. To see each decision of an audit run, set `RUST_LOG=fallow=debug`: fallow then logs one line for each entry, with the decision, the reason, the age and the threshold.
+Every audit cleans up stale entries for its own project root, while scanning the system temp directory for other checkouts runs at most once per hour (`prune` always scans immediately). Set `RUST_LOG=fallow=debug` to log one line per entry with its decision, reason, age, and threshold.
 
 ## Exit codes
 
 | Code | Meaning |
 |:--|:--|
-| `0` | The command ran. `prune` also exits with `0` when it skips an entry: read `complete`. |
-| `2` | Invalid input, for example `remove` without `--root`. `fallow audit` also exits with `2` when the snapshot directory is not private to the user. See [The base checkout](#base-checkout). `remove` also exits with `2` when a running audit locks an entry. |
+| `0` | Command succeeded. `prune` still exits `0` when entries are skipped, so check `complete`. |
+| `2` | Invalid input (such as `remove` without `--root`), an entry locked by a running audit during `remove`, or a non-private snapshot directory during `fallow audit` (see [The base checkout](#base-checkout)). |
 
-[Exit codes](/reference/exit-codes) has the codes that all commands share.
+See [Exit codes](/reference/exit-codes) for codes shared across all commands.
 
 ## Examples
 
 ```bash
-# Show what prune removes, and change nothing
+# Preview what prune would remove without changing disk state
 fallow audit-cache prune --dry-run
 
-# Remove the entries that are older than 7 days
+# Remove cache entries older than 7 days
 fallow audit-cache prune --max-age-days 7
 
-# Show which caches of one project remove takes
+# Preview which caches belong to a specific project
 fallow audit-cache remove --root ./my-project --dry-run
 
-# Remove the caches of one project without a prompt
+# Remove a project's caches without prompting
 fallow audit-cache remove --root ./my-project --yes
 ```
 
 ## Related
 
-- [`fallow audit`](/cli/audit): the changed-code check that fills the cache.
+- [`fallow audit`](/cli/audit): changed-code check that populates the audit cache.
 - [Environment variables](/configuration/environment): `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS`.
-- [Changed code](/analysis/changed-code): how the check uses the base.
+- [Changed code](/analysis/changed-code): how base-branch comparison works.

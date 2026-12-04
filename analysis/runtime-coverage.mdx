@@ -1,11 +1,11 @@
 ---
 title: "Runtime coverage"
-description: "Merge data from a running app into fallow health, so that you see which functions never run and which run often."
+description: "Merge runtime coverage from a deployed app into fallow health to spot cold functions and busy hot paths."
 keywords: ["runtime coverage", "cold code", "hot paths", "V8 coverage", "Istanbul", "fallow-cov", "safe to delete", "production coverage"]
 icon: "chart-network"
 ---
 
-Static analysis tells you which code can run. It cannot tell you which code your users run. **Runtime coverage** is data about the functions that ran in a deployed app with real traffic. Fallow merges it into the [health report](/analysis/health), so that you delete cold code on evidence and review changes to busy code with care.
+Static analysis shows which code is reachable, though it can't tell you what actually runs once your app is deployed. **Runtime coverage** is data about the functions that ran in a deployed app with real traffic. Fallow merges it into the [health report](/analysis/health), so you can delete cold code on evidence and review edits to busy paths with extra care.
 
 ```bash
 npx fallow health --runtime-coverage ./coverage
@@ -13,7 +13,7 @@ npx fallow health --runtime-coverage ./coverage
 
 ## What fallow finds
 
-The demo project has an unused export, `cancelOrder`, that nothing imports. A static report cannot show a function that the app imports but never calls, so this example adds one to the demo: `refundOrder` in `src/services/orders.ts`, which `src/index.ts` calls only when the command line has `--refund`. The app then ran once without that flag, with V8 coverage on (`NODE_V8_COVERAGE=./coverage`), and fallow read the capture:
+The demo project already has an unused export, `cancelOrder`, that nothing imports. To show something static analysis misses, this example adds `refundOrder` to `src/services/orders.ts` and imports it in `src/index.ts`, calling it only when `--refund` is passed on the command line. Running the app once without `--refund` under V8 coverage (`NODE_V8_COVERAGE=./coverage`) produces a capture that fallow reads:
 
 ```text
 ● Runtime coverage: cold code detected
@@ -39,86 +39,86 @@ Coverage intelligence
 
 | Part | Meaning |
 |:--|:--|
-| `cold code detected` | The verdict of the report: `clean`, `cold-code-detected`, `hot-path-touched`, `license-expired-grace` or `unknown`. |
-| `22 tracked, 17 hit, 5 unhit` | The functions that the capture tracked, and how many of them ran. |
-| `based on 240 traces` | The number of calls in the capture. A small number gives a lower confidence. |
-| `[0 invocations, safe to delete]` | One function, its call count, and its verdict. |
-| `Coverage intelligence` | Findings that combine the runtime coverage with the static analysis and the tests, for example [`coverage-intelligence-delete`](/rules/coverage-intelligence-delete). |
+| `cold code detected` | Overall report verdict: `clean`, `cold-code-detected`, `hot-path-touched`, `license-expired-grace`, or `unknown`. |
+| `22 tracked, 17 hit, 5 unhit` | How many functions the capture tracked and how many actually ran. |
+| `based on 240 traces` | Total calls recorded in the capture. Small counts produce lower confidence. |
+| `[0 invocations, safe to delete]` | A function, its recorded call count, and its verdict. |
+| `Coverage intelligence` | Findings combining runtime coverage with static analysis and tests, such as [`coverage-intelligence-delete`](/rules/coverage-intelligence-delete). |
 
-The rest of the report is the normal health report. A capture with more traffic also lists the **hot paths**: the functions with 100 calls or more (`--min-invocations-hot`). No function of the demo ran that often in one run.
+The rest of the output is the normal health report. Captures with heavier traffic also list **hot paths**: functions invoked 100 times or more (`--min-invocations-hot`). None of the demo functions reached that count in a single run.
 
 ## How fallow decides
 
-Each line in the report pairs two facts: the static result (does a reachable file use the function?) and the call count in the capture. From the two, fallow gives each function one verdict:
+For each function, fallow combines two signals: whether a reachable file uses it statically, and how many times it ran in the capture. That pair determines the verdict:
 
 | Verdict | Meaning |
 |:--|:--|
-| `safe_to_delete` ([rule](/rules/runtime-safe-to-delete)) | No reachable code uses the function, and it did not run. This is the strongest signal to delete. |
-| `review_required` ([rule](/rules/runtime-review-required)) | Reachable code uses the function, but it did not run. It can be an error path, a seasonal feature, or code that is really unused. |
-| `low_traffic` ([rule](/rules/runtime-low-traffic)) | The function ran, but its share of all calls is below the low-traffic threshold: 0.1 percent by default. |
-| `coverage_unavailable` ([rule](/rules/runtime-coverage-unavailable)) | Fallow could not match the function to the capture. This is not a signal to delete. |
-| `active` | The function ran above the threshold. The report does not list it. |
-| `unknown` | Fallow could not decide. |
+| `safe_to_delete` ([rule](/rules/runtime-safe-to-delete)) | No reachable code uses the function, and it never ran. Strongest signal to delete. |
+| `review_required` ([rule](/rules/runtime-review-required)) | Reachable code references the function, yet it never ran. It may be an error handler, a seasonal path, or genuinely unused code. |
+| `low_traffic` ([rule](/rules/runtime-low-traffic)) | The function ran, though its share of total calls sits below the low-traffic threshold (0.1% by default). |
+| `coverage_unavailable` ([rule](/rules/runtime-coverage-unavailable)) | Fallow couldn't match the function to the capture. Don't delete based on this verdict. |
+| `active` | The function ran above the threshold and is omitted from the list. |
+| `unknown` | Fallow couldn't determine a verdict. |
 
-In the demo, nothing imports `cancelOrder`, and nothing uses `formatPercent`, so both get `safe_to_delete`. `src/index.ts` imports `refundOrder`, but the run never took the `--refund` path, so it gets `review_required`. The test file and its helper did not run in the app, so their functions get `coverage_unavailable`.
+In the demo, nothing imports `cancelOrder` and nothing uses `formatPercent`, so both get `safe_to_delete`. `src/index.ts` imports `refundOrder` without taking the `--refund` branch, so it gets `review_required`. The test file and its helper didn't execute when the app ran, so their functions get `coverage_unavailable`.
 
-With `--production`, a function that only a test, story, fixture or benchmark file uses is not reachable in the production graph. Fallow then gives it `review_required`, never `safe_to_delete`, and its evidence has `test_only_reference: true`, because a removal breaks the test.
+With `--production`, a function referenced only by a test, story, fixture, or benchmark isn't reachable in the production graph. Fallow assigns `review_required` instead of `safe_to_delete` and sets `test_only_reference: true` in its evidence, so you don't remove code that breaks tests.
 
-The confidence of a verdict depends on the size of the capture. Below 5,000 calls, fallow gives `medium` confidence at most, and the 240 calls of the demo give `medium`. Change the two limits with `--min-observation-volume` and `--low-traffic-threshold`.
+Confidence depends on capture volume. Below 5,000 calls, fallow caps confidence at `medium`, which is why the demo's 240 calls stop there. Adjust both thresholds with `--min-observation-volume` and `--low-traffic-threshold`.
 
-Fallow accepts a V8 coverage directory, one V8 JSON file, or one Istanbul `coverage-final.json`. When the V8 dump holds source maps, fallow maps the bundle positions back to your source files.
+Fallow reads a V8 coverage directory, a single V8 JSON file, or an Istanbul `coverage-final.json`. If a V8 dump includes source maps, fallow maps bundled positions back to your original source files.
 
 ### Capture once on your machine
 
-The demo capture is one local capture, and a single local capture is free. Continuous monitoring and more than one capture, for example a V8 directory with more than one JSON file, need a license with the `runtime_coverage` feature. To try it, start a 30-day trial with `fallow license activate --trial --email <addr>`. Fallow checks the license offline. [`fallow license`](/cli/license) gives the grace period after the expiry date. Runtime data from Fallow Cloud uses a `FALLOW_API_KEY`, not the local license.
+A single local capture, like the demo above, is free. Continuous monitoring or reading multiple captures (such as a V8 directory with more than one JSON file) requires a license with the `runtime_coverage` feature. To try it, start a 30-day trial with `fallow license activate --trial --email <addr>`. Fallow validates licenses offline, and [`fallow license`](/cli/license) documents the grace period after expiry. Runtime data from Fallow Cloud uses `FALLOW_API_KEY` instead of a local license.
 
-1. Run the setup. It installs the `@fallow-cli/fallow-cov` package and writes a recipe for your framework to `docs/collect-coverage.md`:
+1. Run setup to install `@fallow-cli/fallow-cov` and generate a recipe for your framework at `docs/collect-coverage.md`:
 
    ```bash
    npx fallow coverage setup
    ```
 
-2. Run your app with real traffic and the coverage setting of the recipe, for example `NODE_V8_COVERAGE=./coverage node server.js`.
+2. Run your app with real traffic using the coverage setting from that recipe, for example `NODE_V8_COVERAGE=./coverage node server.js`.
 
-3. Read the capture:
+3. Analyze the capture:
 
    ```bash
    npx fallow health --runtime-coverage ./coverage
    ```
 
-The setup is resumable. Run `fallow coverage setup` again after the capture, and it continues with the analysis.
+Setup is resumable. Run `fallow coverage setup` again after collecting a capture to continue straight into analysis.
 
 ### Collect continuously with Fallow Cloud
 
-One capture shows one moment. A function that runs once a month does not show in a capture of one hour. Fallow Cloud collects runtime coverage from each deployment over days or weeks, with a small beacon in your app. `fallow coverage analyze --cloud` then reads the data of the last 1 to 90 days. To set it up, see [The Fallow beacon](/cloud/beacon).
+A single capture is only a snapshot, so a function that runs once a month won't appear in a one-hour capture. Fallow Cloud collects runtime coverage across deployments over days or weeks through a small beacon in your app. Run `fallow coverage analyze --cloud` to inspect data from the last 1 to 90 days. See [The Fallow beacon](/cloud/beacon) to set it up.
 
 ## Act on a finding
 
-The verdict and its confidence tell you what to do. In the demo, `cancelOrder` has `medium` confidence, so check it by hand before you delete it.
+Use the verdict and confidence together to decide your next step. In the demo, `cancelOrder` has `medium` confidence, so check it manually before removing it.
 
 | Verdict | Action |
 |:--|:--|
-| `safe_to_delete` with `high` confidence | Delete the function. Ask the owner first when the code is shared. |
-| `safe_to_delete` with `medium` confidence | Capture more traffic, or check the function by hand. |
-| `review_required` | Ask: is this an error path, a seasonal path or a worker? When it is not, remove the call and the function. |
-| `low_traffic` | Find the users of the feature before you remove it. |
-| `coverage_unavailable` | Check the source maps and the capture. Do not delete on this verdict. |
+| `safe_to_delete` with `high` confidence | Delete the function. Check with the owner first if the code is shared. |
+| `safe_to_delete` with `medium` confidence | Collect more traffic, or verify the function by hand. |
+| `review_required` | Check whether it's an error handler, a seasonal feature, or a background worker. If not, remove the call and the function. |
+| `low_traffic` | Confirm who still uses the feature before removing it. |
+| `coverage_unavailable` | Check your source maps and capture setup. Don't delete on this verdict. |
 
-On a pull request, add `--changed-since main` or `--diff-file <file>`. When the change touches a hot path, the report verdict is `hot-path-touched`, and the reviewer knows that the change runs often.
+On a pull request, pass `--changed-since main` or `--diff-file <file>`. If the diff touches a hot path, fallow sets the report verdict to `hot-path-touched`, alerting reviewers that the code handles heavy traffic.
 
 ## Fail a run
 
-With `--runtime-coverage`, a finding with the verdict `safe_to_delete`, `review_required` or `low_traffic` makes `fallow health` exit with code 1. Add `--report-only` to show the runtime coverage without a failure. For checks that judge only a change, see [Changed code and baselines](/concepts/changed-code).
+With `--runtime-coverage`, any finding with the verdict `safe_to_delete`, `review_required`, or `low_traffic` causes `fallow health` to exit with code 1. Pass `--report-only` to print runtime coverage without failing the exit code. For checks scoped to a change, see [Changed code and baselines](/concepts/changed-code).
 
 ## What fallow cannot see
 
-- A capture holds only the paths that ran during the capture. A short capture misses rare paths, and the report says so with a `short capture` note.
-- V8 does not track each function. A function that the capture did not track gets `coverage_unavailable`. A script that the engine did not parse during the capture can be absent.
-- A bundled app needs source maps. Without them, fallow cannot connect a call to a line of your source.
-- A function that ran in tests only is not a production call. Capture from the deployed app, not from a test run.
+- A capture only reflects paths that executed during that window. Short captures miss rare paths, and the report flags them with a `short capture` note.
+- V8 doesn't track every function. Untracked functions get `coverage_unavailable`, and scripts the engine never parsed during the capture can be missing altogether.
+- Bundled apps require source maps so fallow can map calls back to your source lines.
+- Test runs don't reflect real traffic. Collect captures from a deployed app instead of a test suite.
 
 ## Reference
 
-- [`fallow coverage`](/cli/coverage): `setup`, `analyze` and the upload commands.
-- [`fallow health`](/cli/health): the runtime options and the JSON fields.
+- [`fallow coverage`](/cli/coverage): `setup`, `analyze`, and upload commands.
+- [`fallow health`](/cli/health): runtime options and JSON fields.
 - [Evidence levels](/concepts/evidence): what static and runtime evidence can prove.

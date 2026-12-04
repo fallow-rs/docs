@@ -1,21 +1,21 @@
 ---
 title: "Set up fallow in a monorepo"
 sidebarTitle: "Monorepo"
-description: "Check that fallow finds each package of a monorepo, scope a run to one package or to the changed packages, and give a package its own rules."
+description: "Verify fallow discovers every monorepo workspace, scope reports to one or changed packages, and set per-package rules."
 keywords: ["monorepo", "workspaces", "pnpm workspaces", "npm workspaces", "yarn workspaces", "--workspace", "--changed-workspaces", "publicPackages", "overrides"]
 icon: "folder-tree"
 ---
 
-Your repository holds several packages, and one report for all of them is too long for one team to act on. At the end of this guide, fallow analyzes each package of your monorepo, each team reads the findings of its own package, and CI checks only the packages that a change touches.
+A single report across an entire monorepo is too noisy for any one team to act on. Follow these steps to confirm fallow discovers every workspace, let each team filter to its own package, and configure CI to check only the packages touched by a pull request.
 
-The order of the steps matters. Fallow analyzes the whole repository in one run, and an import from one [workspace](/concepts/workspaces) to another is an ordinary import. So a package that fallow does not find makes wrong findings in each later step. First check the packages, then scope the report.
+Do these steps in order. Fallow analyzes the whole repository in one pass so cross-[workspace](/concepts/workspaces) imports resolve like ordinary imports. If fallow misses a workspace, every downstream report can be wrong, so verify discovery before scoping anything.
 
 ## Before you start
 
-- Run each command from the root of the repository, where the workspace config of your package manager is: `pnpm-workspace.yaml`, or `workspaces` in `package.json`.
-- Install the dependencies. Your package manager then links the workspace packages in `node_modules`.
+- Run every command from the repository root, where `pnpm-workspace.yaml` or the root `package.json` `workspaces` field is located.
+- Install dependencies first so your package manager links workspace packages in `node_modules`.
 
-The examples use the monorepo of [Workspaces](/concepts/workspaces): `packages/ui` (`@acme/ui`), `packages/web` (`@acme/web`, which imports `Button` from `@acme/ui` and lists the unused `left-pad`), and `tools/codegen`, which no workspace pattern declares.
+These examples use the monorepo from [Workspaces](/concepts/workspaces): `packages/ui` (`@acme/ui`), `packages/web` (`@acme/web`, which imports `Button` from `@acme/ui` and declares an unused `left-pad` dependency), and `tools/codegen`, which no workspace pattern lists.
 
 ## Steps
 
@@ -33,9 +33,9 @@ Discovered 2 workspaces
   - Directory 'tools/codegen' contains package.json but is not declared as a workspace. Add it to package.json workspaces or pnpm-workspace.yaml, or add it to ignorePatterns.
 ```
 
-Each line gives the package name and its directory. `internal dep` marks a package that another workspace lists as a dependency. The diagnostic names a package that fallow did not find: until you fix it, fallow reports `tools/codegen/index.js` as an unused file. `npx fallow workspaces` prints the same list. [Workspace diagnostics](/cli/list#workspace-diagnostics) lists each problem that it can report.
+Each line prints a package name and its directory, with `internal dep` marking packages that another workspace depends on. The diagnostic highlights a package fallow missed: until you register it, fallow reports `tools/codegen/index.js` as an unused file. `npx fallow workspaces` prints the same list. See [Workspace diagnostics](/cli/list#workspace-diagnostics) for every diagnostic it can report.
 
-To add the package, add its directory to the workspace config of your package manager, or to [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) in the fallow config file:
+Register the missing package in your package manager's workspace config, or add it to [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) in your config file:
 
 ```jsonc
 // .fallowrc.jsonc
@@ -44,11 +44,11 @@ To add the package, add its directory to the workspace config of your package ma
 }
 ```
 
-Run `npx fallow list --workspaces` again. It now shows `@acme/codegen -> tools/codegen` and no diagnostic.
+Re-run `npx fallow list --workspaces` to confirm `@acme/codegen -> tools/codegen` appears with zero diagnostics.
 
 ### 2. Run fallow on the whole repository
 
-With each package known, run the analysis once for the whole repository:
+With every workspace recognized, run dead-code analysis across the entire repository:
 
 ```bash
 npx fallow dead-code
@@ -74,11 +74,11 @@ npx fallow dead-code
 ✗ 1 file · 1 unused dependency (0.14s)
 ```
 
-The `main` or `exports` field of each package gives one [entry point](/concepts/entry-points), so the run finds 3. `Button` and `Badge` are not in the list, because `packages/web` imports them through `@acme/ui`. A dependency finding names the `package.json` that lists the package.
+Each package's `main` or `exports` field registers an [entry point](/concepts/entry-points), giving 3 in total. `Button` stays out of the report because `packages/web` imports it via `@acme/ui`, `Badge` stays out because entry-point exports are skipped by default, and every dependency finding names the exact `package.json` that declares it.
 
 ### 3. Scope a run to one package
 
-The team of `@acme/web` needs only its own findings:
+The team maintaining `@acme/web` wants only its own findings:
 
 ```bash
 npx fallow dead-code --workspace @acme/web
@@ -93,11 +93,11 @@ npx fallow dead-code --workspace @acme/web
   https://fallow.tools/docs/explanations/dead-code/#unused-dependencies
 ```
 
-Fallow still analyzes the whole repository, so a use in another package counts. It reports only the findings of `@acme/web`. `--workspace` also takes a glob, a list and a `!` exclusion, for example `--workspace 'packages/*,!@acme/web'`.
+Fallow still analyzes the whole repository so cross-package imports count, but prints only findings inside `@acme/web`. `--workspace` also accepts globs, comma-separated lists, and `!` exclusions, such as `--workspace 'packages/*,!@acme/web'`.
 
 ### 4. Scope a run to the changed packages
 
-In CI, you do not know the package in advance: it depends on the pull request. `--changed-workspaces` takes a git ref and reports the packages that changed since that ref. Here a branch changed only `packages/ui/src/badge.ts`:
+In CI, you don't know ahead of time which packages a pull request touches. Pass a Git ref to `--changed-workspaces` to report only packages modified since that ref. Here a branch edited only `packages/ui/src/badge.ts`:
 
 ```bash
 npx fallow dead-code --changed-workspaces main
@@ -114,11 +114,11 @@ npx fallow dead-code --changed-workspaces main
 ✗ 1 file (0.07s)
 ```
 
-The `left-pad` finding of `@acme/web` is not in the report, because the branch did not touch that package. You cannot combine `--changed-workspaces` with `--workspace`. For a check of the changed files only, use the [changed-code check](/analysis/changed-code).
+The `left-pad` finding in `@acme/web` stays out of the report because this branch didn't touch that package. You can't combine `--changed-workspaces` with `--workspace`. To check only the changed files themselves, use the [changed-code check](/analysis/changed-code).
 
 ### 5. Give one package its own rules
 
-A scoped report can still fail the run on a finding that the team of that package accepts for now. Fallow reads one config file, at the root, and a config file inside a package has no effect on a run from the root. To change a rule for one package, add an [`overrides`](/reference/config-rules#overrides) entry to the root config file:
+A scoped run can still fail on a finding that a package's team plans to fix later. Fallow reads one config file at the repository root and ignores config files inside individual packages. To adjust rules for one package, add an [`overrides`](/reference/config-rules#overrides) entry in the root config file:
 
 ```jsonc
 // .fallowrc.jsonc
@@ -145,11 +145,11 @@ npx fallow dead-code --workspace @acme/ui
 ⚠ 1 file (0.04s)
 ```
 
-The finding is a warning now, and the exit code is 0. Some rules are about the whole project, for example `unused-dependencies`, and `overrides` does not change them. For the dependencies of one package, use `ignoreDependencies` under [`workspaces.settings`](/reference/config-workspaces#workspaces-settings). The key is the directory of the package, as `fallow list --workspaces` prints it, for example `packages/web`.
+That finding switches to a warning, and the run exits with code 0. Project-wide rules such as `unused-dependencies` don't support `overrides`; to ignore dependencies for a single package, set `ignoreDependencies` under [`workspaces.settings`](/reference/config-workspaces#workspaces-settings), keyed by the package directory printed by `fallow list --workspaces` (for example, `packages/web`).
 
 ### 6. Mark the packages that you publish
 
-By default, fallow does not check the exports of an entry point, so an unused export in the entry of a package stays hidden. To find these exports too, turn on [`includeEntryExports`](/reference/config-files#includeentryexports):
+By default, fallow skips exports on entry points, leaving unused exports in a package's entry file unreported. Enable [`includeEntryExports`](/reference/config-files#includeentryexports) to check them too:
 
 ```jsonc
 // .fallowrc.jsonc
@@ -170,7 +170,7 @@ npx fallow dead-code --unused-exports
   https://fallow.tools/docs/explanations/dead-code/#unused-exports
 ```
 
-No package in the repository imports `Badge`. When code outside the repository uses `@acme/ui`, `Badge` is part of its public API. Mark the package as public: add `"publicPackages": ["@acme/ui"]` to the same config file. Fallow then checks the entry exports of `@acme/web` and `@acme/codegen`, and keeps the public API of `@acme/ui`. The `Badge` finding goes away.
+Nothing inside this monorepo imports `Badge`. If callers outside the repository use `@acme/ui`, `Badge` belongs to its public API. Mark the package as public by adding `"publicPackages": ["@acme/ui"]` to the same config file: fallow keeps checking entry exports for `@acme/web` and `@acme/codegen` while preserving `@acme/ui`'s public API, and the `Badge` finding disappears.
 
 ## Check the result
 
@@ -179,21 +179,21 @@ npx fallow list --workspaces
 npx fallow dead-code --changed-workspaces main
 ```
 
-The first command lists each package and no diagnostic. The second command reports only the packages that your branch changed.
+The first command lists every package with no diagnostics; the second reports only packages changed on your branch.
 
 ## If it fails
 
-Most problems in a monorepo come from a package that fallow does not see, or from a config in the wrong place:
+When a monorepo run looks wrong, check these three common causes:
 
 | Problem | Cause | Fix |
 |:--|:--|:--|
-| A package is not in `list --workspaces`. | The workspace config of the package manager does not declare it. | Add the directory to `workspaces.patterns`. |
-| An import of a workspace package is unresolved. | The package is not linked in `node_modules`, or its `exports` point to a build output that does not exist. | Install the dependencies. Check the `exports` field of the package. |
-| A rule in `packages/x/.fallowrc.json` has no effect. | Fallow reads the config file of the root. | Move the rule to an `overrides` entry in the root config file. |
-| `--changed-workspaces failed for ref` and exit code 2. | Git cannot find the ref, for example in a shallow clone. | Fetch the history in CI, for example with `fetch-depth: 0` on `actions/checkout`. |
+| A package is missing from `list --workspaces`. | Your package manager's workspace config doesn't declare it. | Add its directory to `workspaces.patterns`. |
+| An import of a workspace package is unresolved. | The package isn't linked in `node_modules`, or its `exports` point to missing build output. | Install dependencies and verify the package's `exports` field. |
+| A rule in `packages/x/.fallowrc.json` has no effect. | Fallow reads only the root config file. | Move the rule into an `overrides` entry in the root config file. |
+| `--changed-workspaces failed for ref` with exit code 2. | Git can't find the ref (common in shallow CI clones). | Fetch full history in CI, such as `fetch-depth: 0` on `actions/checkout`. |
 
 ## Related
 
-- [Workspaces](/concepts/workspaces): how fallow finds and links packages.
-- [Workspace configuration](/configuration/workspaces): each key for workspaces.
+- [Workspaces](/concepts/workspaces): how fallow discovers and links packages.
+- [Workspace configuration](/configuration/workspaces): every workspace config key.
 - [Changed code and baselines](/concepts/changed-code): check only what a change touches.

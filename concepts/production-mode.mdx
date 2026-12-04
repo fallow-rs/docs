@@ -1,21 +1,21 @@
 ---
 title: "Production mode"
-description: "Production mode leaves out tests and development tools, so fallow checks only the code that ships to users."
+description: "Exclude tests and development tools with production mode so fallow checks only the code that ships to users."
 keywords: ["production mode", "--production", "test files", "devDependencies", "type-only dependencies", "shipping code", "exclude test files"]
 icon: "industry"
 ---
 
-A test keeps code in use, also when the app never runs that code. In the demo project, a helper that only a test imports looks used, and it stays in the code base. Production mode leaves the tests and the development tools out of the analysis. The report then shows the code that your users get and that nothing in the shipped app uses.
+Tests can keep unused code looking reachable even when your app never calls it. In the demo project, a helper imported only by a test file stays out of the default report and lingers in the codebase. Production mode drops test files and development tooling from the analysis so the report reflects only the code that actually ships to users.
 
 ## The problem
 
-`src/utils/test-helpers.ts` holds a helper, and only `src/math.test.ts` imports it. The Vitest [plugin](/concepts/plugins) makes the test file an [entry point](/concepts/entry-points), so the helper is reachable and the default run does not report it.
+`src/utils/test-helpers.ts` exports a helper imported only by `src/math.test.ts`. Because the Vitest [plugin](/concepts/plugins) registers the test file as an [entry point](/concepts/entry-points), the helper stays reachable and the default run skips over it.
 
-The helper does not ship to users, because its only user is a test. To see this kind of code, fallow must leave the test out.
+That helper never reaches production because only a test uses it. To surface code like this, fallow has to exclude tests from the graph.
 
 ## Production mode
 
-**Production mode** is a run with `--production`: fallow leaves out test files and development tools, and checks only the code that ships.
+**Production mode** runs fallow with `--production`, excluding test files and development tooling so the analysis checks only shipped code.
 
 ```bash
 npx fallow dead-code --production
@@ -32,31 +32,31 @@ npx fallow dead-code --production
   Files not reachable from any entry point
 ```
 
-The default run finds 3 entry points and 1 unused file. In production mode, the test file is not an entry point, and the helper becomes an unused file.
+Where the default run detects 3 entry points and 1 unused file, production mode drops the test entry point and flags the helper as unused.
 
 ## What production mode changes
 
-The test file was one of several kinds of files that production mode leaves out. Fallow does not analyze these files in production mode:
+Test files are only one category that production mode leaves out. With production mode active, fallow excludes:
 
-- Test files: `*.test.*`, `*.spec.*`, `*.e2e.*`, `*.e2e-spec.*`, `*.bench.*`, and the folders `__tests__/`, `test/`, `tests/`, `test-d/` and `__snapshots__/`.
+- Test files: `*.test.*`, `*.spec.*`, `*.e2e.*`, `*.e2e-spec.*`, `*.bench.*`, plus the directories `__tests__/`, `test/`, `tests/`, `test-d/`, and `__snapshots__/`.
 - Story files: `*.stories.*` and `*.story.*`.
-- Mocks and fixtures: `__mocks__/`, `__fixtures__/` and `*.fixture.*`.
-- Config files in the project root (`*.config.*`), and hidden script files (`.*.js`, `.*.ts`, `.*.mjs`, `.*.cjs`).
-- Files of a `supportEntry` pattern, and the support entries of a [custom plugin](/guides/custom-plugins). In a default run, these files are entry points.
+- Mocks and fixtures: `__mocks__/`, `__fixtures__/`, and `*.fixture.*`.
+- Root config files (`*.config.*`) and hidden script files (`.*.js`, `.*.ts`, `.*.mjs`, `.*.cjs`).
+- Files matched by `supportEntry` patterns or support entries from a [custom plugin](/guides/custom-plugins), which act as entry points in a default run.
 
-The [duplication](/analysis/duplication) analysis leaves test files and mocks out in each run, with or without production mode, because its default ignore list holds them. [How fallow decides](/analysis/duplication#how-fallow-decides) shows how to include them.
+The [duplication](/analysis/duplication) analysis excludes test files and mocks on every run (with or without production mode) because they're in its default ignore list. See [How fallow decides](/analysis/duplication#how-fallow-decides) to include them.
 
-A file that a `package.json` script runs, for example `node scripts/seed.js`, stays an entry point. To find the packages that the scripts use, fallow reads all scripts in a default run. In production mode, it reads only `start`, `build`, `serve`, `preview`, `prepare`, `prepublishOnly`, the `pre` and `post` forms of `start`, `build`, `serve` and `install`, and forms such as `build:prod`.
+Files executed by `package.json` scripts (such as `node scripts/seed.js`) remain entry points. When scanning scripts for package usage, a default run inspects every script, while production mode inspects only `start`, `build`, `serve`, `preview`, `prepare`, `prepublishOnly`, the `pre` and `post` variants of `start`, `build`, `serve`, and `install`, and prefixed variants such as `build:prod`.
 
-The dependency findings change too, because a development dependency does not ship:
+Dependency checks also shift because development dependencies don't ship:
 
 | Dependency | Default run | Production mode |
 |:--|:--|:--|
 | Unused in `devDependencies` or `optionalDependencies` | Reported | Not reported |
-| In `dependencies`, and only tests use it | Reported: move it to `devDependencies` | Reported as an unused dependency |
-| Only `import type` uses it | Not reported | Reported: move it to `devDependencies` |
+| In `dependencies`, imported only by tests | Reported: move to `devDependencies` | Reported as an unused dependency |
+| Imported only via `import type` | Not reported | Reported: move to `devDependencies` |
 
-The last row has a reason. The compiler removes each `import type`, so the shipped code does not load the package. Add `date-fns` to `dependencies` of the demo project and `import type { Locale } from "date-fns"` to `src/lib/format.ts`, and production mode adds this group:
+The last row catches a subtle packaging mistake: the TypeScript compiler strips `import type` statements, so shipped code never loads that package at runtime. If you add `date-fns` to `dependencies` in the demo project and `import type { Locale } from "date-fns"` to `src/lib/format.ts`, production mode reports:
 
 ```text
 ● Type-only dependencies (consider moving to devDependencies) (1)
@@ -66,7 +66,7 @@ The last row has a reason. The compiler removes each `import type`, so the shipp
 
 ## Production mode for one analysis
 
-By default, `--production` applies to each analysis, but you can also choose one analysis. The bare `fallow` command runs dead code, duplication and health in one run. Use the object form of the `production` key in the config file:
+By default, `--production` applies across every analysis, though you can toggle it per analysis too. When running the bare `fallow` command (which runs dead code, duplication, and health together), use the object form of `production` in your config file:
 
 ```json
 // .fallowrc.json
@@ -80,20 +80,20 @@ By default, `--production` applies to each analysis, but you can also choose one
 }
 ```
 
-- `deadCode`, `health` and `dupes` turn on production mode for that analysis. They apply to the bare run, to `fallow audit`, and to the command of that analysis, for example `fallow dead-code`.
-- `ignore` adds paths that production mode leaves out, for example build scripts and seed data. A run without production mode still analyzes them.
-- `"production": true` turns it on for each analysis.
+- `deadCode`, `health`, and `dupes` enable production mode for that specific analysis across bare `fallow`, `fallow audit`, and individual subcommands like `fallow dead-code`.
+- `ignore` excludes extra paths in production mode (such as build scripts or seed data) while keeping them analyzed in default runs.
+- `"production": true` enables production mode for all analyses.
 
-For one run, use `--production`, or `--production-dead-code`, `--production-health` or `--production-dupes` on the bare run and on `fallow audit`. `--no-production` turns production mode off for each analysis. A flag wins over an environment variable, and an environment variable wins over the config file. [`production`](/reference/config-files#production) in the config reference has each key, and [Environment variables](/configuration/environment) has the `FALLOW_PRODUCTION` variables.
+For a single command, pass `--production`, or pass `--production-dead-code`, `--production-health`, or `--production-dupes` on bare `fallow` and `fallow audit`. Pass `--no-production` to disable production mode across all analyses. CLI flags override environment variables, and environment variables override your config file. See [`production`](/reference/config-files#production) for every config key and [Environment variables](/configuration/environment) for the `FALLOW_PRODUCTION` variables.
 
 ## What production mode does not change
 
-Production mode does not find code that the shipped app never runs. It removes the tests, so it shows code that only tests keep in use. A reachable function in shipped code stays reachable. To see which functions ran for real users, use [runtime coverage](/concepts/evidence#runtime-coverage).
+Production mode doesn't tell you whether reachable production code ever runs in front of real users. It drops tests so you can see code kept reachable only by tests; reachable code in your app stays reachable. To see which functions actually execute in production, use [runtime coverage](/concepts/evidence#runtime-coverage).
 
-Production mode uses file name patterns, and a pattern can match production source. For example, `src/runner/test/case.ts` matches `**/test/**`, so fallow does not analyze that file. When shipped code imports such a file, fallow prints a warning on stderr that names the pattern and the file. Move the file out of the matched path, or turn production mode off for that analysis. [Production code that a pattern leaves out](/cli/global-flags#production-excluded-file-imported) has the JSON fields of the warning.
+Because production mode matches filename patterns, a pattern can occasionally match real production source. For example, `src/runner/test/case.ts` matches `**/test/**` and gets excluded. Whenever shipped code imports a file excluded by a production pattern, fallow prints a warning to stderr naming both the pattern and the file. Move the file out of the matching path or turn production mode off for that analysis. See [Production code that a pattern leaves out](/cli/global-flags#production-excluded-file-imported) for the warning's JSON fields.
 
 ## Next
 
-- Next: [Workspaces](/concepts/workspaces). Read it when your repository holds more than one package.
-- [`production`](/reference/config-files#production): each key of the config object.
-- [Dead code](/analysis/dead-code): find unused files and exports, with or without production mode.
+- Next: [Workspaces](/concepts/workspaces). Read this if your repository contains multiple packages.
+- [`production`](/reference/config-files#production): every key in the `production` config object.
+- [Dead code](/analysis/dead-code): find unused files and exports with or without production mode.
