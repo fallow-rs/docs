@@ -109,16 +109,19 @@ A working binary can still misread a project if dependencies are missing or your
 
 ## Binary verification
 
-Fallow reads every source file in your repository, so a tampered binary is a serious supply-chain risk. Every release signs its binaries. Before the first run, the npm launcher verifies both the Ed25519 signature and the SHA-256 digest of your platform's binary, then caches the result beside the binary so later runs start without repeating the check. If verification fails, fallow prints `fallow: binary verification failed`, does not start, and exits with code 1.
+Fallow reads every source file in your repository, so a tampered binary is a serious supply-chain risk. Every release signs its binaries with two keys: an Ed25519 key and a post-quantum ML-DSA-65 key (FIPS 204). Before the first run, the npm launcher verifies both signatures and the SHA-256 digest of your platform's binary, then caches the result beside the binary so later runs start without repeating the check. If verification fails, fallow prints `fallow: binary verification failed`, does not start, and exits with code 1.
 
 Verification works completely offline. If the binary directory is read-only, the launcher writes the verification marker to a cache directory instead (override the location with `FALLOW_VERIFY_CACHE_DIR`). Set `FALLOW_SKIP_BINARY_VERIFY=1` only when you intentionally replace a published binary. The [security policy](https://github.com/fallow-rs/fallow/blob/main/SECURITY.md) covers the full trust model.
 
 ### How the check works {#verification-details}
 
-Each `@fallow-cli/<platform>` package ships a `.sig` file next to every binary and records each binary's SHA-256 digest in the `fallowDigests` field of its `package.json`. Verification runs two checks:
+Each `@fallow-cli/<platform>` package ships two signature files next to every binary: `<binary>.sig` holds the Ed25519 signature, and `<binary>.mldsa65.sig` holds the ML-DSA-65 signature. The package also records each binary's SHA-256 digest in the `fallowDigests` field of its `package.json`. Verification runs three checks:
 
-1. The public key embedded in the `fallow` package verifies the binary's Ed25519 signature.
-2. The launcher compares the binary's SHA-256 digest against `fallowDigests`, catching any swapped binary even if it has another valid signature.
+1. The Ed25519 public key embedded in the `fallow` package verifies the `.sig` file.
+2. The ML-DSA-65 public key embedded in the `fallow` package verifies the `.mldsa65.sig` file. On a Node.js version without ML-DSA-65 support in `node:crypto`, such as Node.js 22, the launcher uses a bundled JavaScript verifier.
+3. The launcher compares the binary's SHA-256 digest against `fallowDigests`, catching any swapped binary even if it has another valid signature.
+
+A missing ML-DSA-65 signature fails the check with `sig-missing` for every release after 3.53.0. Fallow 3.53.0 and older releases have no ML-DSA-65 signature, so the launcher accepts its absence there.
 
 `fallow`, `fallow-lsp`, and `fallow-mcp` all run this check before executing the native binary. Failures report a specific reason: `sig-invalid`, `sig-missing`, `digest-mismatch`, `digest-unavailable`, or `binary-missing`.
 
@@ -131,8 +134,8 @@ The launcher stores the verification sentinel in the first writable location fro
 If none of these locations is writable, verification runs on every start. `npx fallow --version` prints the current status:
 
 ```text
-fallow 3.51.0
-verified: yes (cache hit at <path>/node_modules/@fallow-cli/darwin-arm64/.fallow-verified); fallow 3.51.0 signed
+fallow 3.54.0
+verified: yes (cache hit at <path>/node_modules/@fallow-cli/darwin-arm64/.fallow-verified); fallow 3.54.0 signed
 ```
 
 With `FALLOW_SKIP_BINARY_VERIFY=1`, that line reads `verified: skipped (FALLOW_SKIP_BINARY_VERIFY is set)` and fallow prints a warning so CI logs never hide the bypass. Setting `FALLOW_VERIFY_LOG=1` logs one line per check to stderr, such as `fallow-verify outcome=ok cache=hit sentinel=<path>`.
