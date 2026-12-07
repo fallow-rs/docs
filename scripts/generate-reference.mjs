@@ -1722,7 +1722,7 @@ export const CONFIG_AREAS = [
   { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "baselines", "regression", "audit", "showCascade"] },
   { slug: "duplication", title: "Duplication", keys: ["duplicates", "similarCode"] },
   { slug: "health", title: "Health, tests and type-aware analysis", keys: ["health", "mutation", "typeAware"] },
-  { slug: "architecture", title: "Boundaries and architecture", keys: ["boundaries", "circularDependencies"] },
+  { slug: "architecture", title: "Boundaries and architecture", keys: ["boundaries", "circularDependencies", "bannedDependencies"] },
   { slug: "workspaces", title: "Workspaces", keys: ["workspaces"] },
   { slug: "plugins", title: "Plugins and frameworks", keys: ["framework", "plugins", "rulePacks"] },
   { slug: "other", title: "Feature flags and security", keys: ["flags", "security"] },
