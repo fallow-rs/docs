@@ -15,6 +15,12 @@ npm ci
 npm run check
 ```
 
+`npm run check` is the completion check. When you fix a page violation, run
+`node scripts/check-pages.mjs --update-baseline` and commit the lower baseline.
+
+After a page edit, run `npm run content:manifest` when `.githooks` is not the
+hooks path. `content:check` fails on a stale `public-content-manifest.json`.
+
 This repository has no local preview server. The fallow.tools site renders
 the pages and reads `docs.json` as its navigation source.
 
@@ -44,7 +50,7 @@ the pages and reads `docs.json` as its navigation source.
 - Direct, short sentences. No filler.
 - Second person ("you"), active voice.
 - No em dashes. Use periods, commas, or colons instead.
-- No AI writing tells: never write "Whether you're...", "especially", "it's worth noting", "in order to", or hedging language.
+- Write plain statements. Readers and agents scan these pages, so filler and hedges cost them time. Examples to avoid: "Whether you're...", "especially", "it's worth noting", "in order to".
 - No marketing words: "powerful", "seamless", "robust", "effortlessly".
 - Sentence case for headings ("Getting started", not "Getting Started").
 
@@ -62,10 +68,11 @@ the pages and reads `docs.json` as its navigation source.
   release.
 
 ### Page structure
-- YAML frontmatter: `title`, `description`, `keywords`, `icon`.
 - All code blocks need language tags.
-- Each page has one page type. Follow its template, its line budget, its
-  ending rule and the owner rule in [PAGE-TYPES.md](PAGE-TYPES.md).
+- The directory of a page sets its page type. In
+  [PAGE-TYPES.md](PAGE-TYPES.md), read the section of that type and
+  `## Owner rule`. `npm run check` enforces the budgets, the ending rule and
+  the components.
 - Use the terms in [TERMS.md](TERMS.md).
 
 ### Change rule
@@ -75,8 +82,7 @@ the pages and reads `docs.json` as its navigation source.
 
 ### Components
 Tabs, Steps, Cards, CardGroup, Accordion, Info, Tip, Warning, Note, CodeGroup.
-[PAGE-TYPES.md](PAGE-TYPES.md#components) lists every component that the
-site renders, and when to use Tabs and Accordion.
+`## Components` in `PAGE-TYPES.md` says when to use Tabs and Accordion.
 
 ## Content boundaries
 
@@ -113,7 +119,3 @@ as it is now. For a regression, state what breaks without the code, and link
 the issue. `scripts/check-comment-quality.mjs` blocks narration and history
 comments in the `.githooks/pre-commit` hook, the Documentation CI workflow,
 and Claude edits.
-
-## Verifying changes
-
-Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting).
