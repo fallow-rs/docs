@@ -167,6 +167,7 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 | `banned-import` | `specifiers` | Imports and re-exports matching the written specifier. `moment` matches `moment/locale/nl` but not `moment-timezone`; `@org/ui/*` matches subpaths only. |
 | `banned-effect` | `effects` | Calls matching an effect class in the security catalogue (`read`, `write`, `network`, `storage`, `process`, `shell`, `crypto`, `randomness`, `dom`, `database`, and others). Matches calls only, not `new` expressions. |
 | `banned-export` | `exports` | Exported names. `default` matches the default export, and a trailing `*` matches a name prefix. |
+| `proof-producer` | `factories`, `allowedFiles` | Calls to configured proof or brand factories outside the allowed files, and duplicate static proof kinds. See [Proof producers](#proof-producers). |
 | `gdp-proof-producer` | `allowedFiles` | Calls to `@gdp-ts/core.defineProof` outside the allowed files. See [gdp-ts proof producers](#gdp-proof-producers). |
 
 Setting `"ignoreTypeOnly": true` skips type-only imports on `banned-import` rules and type-only exports on `banned-export` rules.
@@ -195,9 +196,58 @@ Add `allowNames` to a `banned-import` rule to ban a package while allowing speci
 - Blank entries, wildcard `*` entries, and `allowNames` on any other rule kind cause a load error.
 - To ban only specific exports from a package, use `banned-call` with a pattern like `three.Mesh`. That catches calls and `new` expressions, though not imports, re-exports, `extends Mesh`, or bare value references.
 
-### gdp-ts proof producers {#gdp-proof-producers}
+<a id="gdp-proof-producers"></a>
+### Proof producers {#proof-producers}
 
-A `gdp-proof-producer` rule restricts which files can create proof factories via `@gdp-ts/core.defineProof`. A general rule limits factories to your authorization modules, while a rule with `proofKinds` pins a specific proof kind to its owner file:
+A `proof-producer` rule restricts calls of configured proof or brand factories to `allowedFiles`.
+Each rule requires `factories` with at least one entry, and `allowedFiles` with at least one glob relative to the project root.
+
+Each entry in `factories` sets one of two forms (never both or neither):
+
+- `package` + `export`: an npm specifier as written, including subpaths such as `effect/Brand`. The `export` field takes an export name with an optional dot-separated member path (for example `Brand.refined`). When the package is a workspace package of the project, the rule also matches calls that reach the package source through another import path.
+- `module` + `export`: a project-root-relative file path (for example `src/auth/proofs.ts`). Fallow follows re-exports of this file to the module that declares the export, so the file can be a barrel. Fallow also checks the calls inside the declaring module when the factory is a module-scope function. Fallow reads `./src/./proofs.ts` as `src/proofs.ts`. An absolute path (also `C:\...`), a path with `..`, or a path with `*` is a load error. A `module` factory makes fallow collect call facts for the run, so the run does more work.
+
+```json
+{
+  "version": 1,
+  "name": "proofs",
+  "rules": [
+    {
+      "id": "brands",
+      "kind": "proof-producer",
+      "factories": [
+        { "package": "effect", "export": "Brand.refined" },
+        { "package": "effect", "export": "Brand.nominal" }
+      ],
+      "allowedFiles": ["src/domain/brands/**"]
+    },
+    {
+      "id": "auth-proofs",
+      "kind": "proof-producer",
+      "factories": [
+        { "module": "src/auth/proofs.ts", "export": "mintProof" }
+      ],
+      "allowedFiles": ["src/auth/**"],
+      "strictProvenance": true
+    }
+  ]
+}
+```
+
+- `allowedFiles` grants the permission. `files`, `exclude` and `zones` still limit where the rule checks code.
+- Each rule reports on its own. A call outside `src/auth/**` can break both a global rule and an owner rule. A call in `src/auth/other.ts` breaks only the owner rule.
+- An absent or empty `proofKinds` checks each factory call, also a call with a dynamic label. A list matches exact static first-argument labels only, so keep a global rule for dynamic labels.
+- `uniqueKinds` reports every call site of a static proof kind (literal string first argument) used at two or more sites, also in `allowedFiles`. It defaults to `true` for `proof-producer` and `false` for `gdp-proof-producer`. TypeScript treats two proofs or brands with the same tag as one type, so a second call site can forge the first. A suppressed site still counts for the other sites of its kind. The message lists the other locations as `path:line`.
+- `strictProvenance` (default `false`) reports a call outside `allowedFiles` when fallow cannot trace an export to one origin, such as two `export *` sources. It reports the call when the last callee segment equals the last segment of a factory export. When `strictProvenance` is `false`, ambiguous calls pass silently. When a `module` factory does not resolve to one export, fallow logs a warning, and only `strictProvenance` checks the calls of that factory.
+- A rule `message` replaces the default message of a call outside `allowedFiles`. On a duplicate finding, fallow adds the rule `message` after the list of other locations.
+
+#### gdp-ts proof producers
+
+A `gdp-proof-producer` rule is the fixed-factory form for `@gdp-ts/core.defineProof`.
+It keeps its behavior and output, and rejects `factories` as a load error. It matches only imports of the `@gdp-ts/core` specifier, also in the `@gdp-ts/core` repository itself.
+It accepts `uniqueKinds: true` and `strictProvenance: true`.
+A global rule allows factories only in your authorization modules.
+A rule with `proofKinds` requires the factory of one proof kind in one owner file:
 
 ```json
 {
@@ -210,12 +260,13 @@ A `gdp-proof-producer` rule restricts which files can create proof factories via
 }
 ```
 
-- Each rule evaluates independently. A call outside `src/auth/**` can trigger both rules, while a call in `src/auth/other.ts` triggers only the owner rule.
-- `allowedFiles` requires at least one project-relative glob granting permission. `files`, `exclude`, and `zones` still control which files the rule inspects.
-- Omitting `proofKinds` (or leaving it empty) checks every factory call, including calls with dynamic labels. A non-empty list matches exact static labels only, so keep a general rule in place to cover dynamic labels.
-- The rule follows named imports, namespace imports, renamed imports, and unambiguous re-exports across project files and workspace packages. It checks all analyzed files, even files unreachable from any entry point.
-- It does not trace wrapper functions, local value aliases, `require()`, or dynamic imports, and it skips optional calls, computed member calls like `gdp["defineProof"](...)`, and ambiguous re-exports.
-- This rule verifies factory placement only, not authorization logic or runtime permissions. Keep gdp-ts lint rules (such as `no-exported-prover`) and TypeScript checks enabled.
+#### Limits
+
+- The rule follows named and namespace imports, renamed imports, and unambiguous re-exports through project modules and workspace packages. It checks each analyzed file, also a file that no entry point reaches.
+- It does not follow wrappers, local value aliases, `require()`, or dynamic `import()`.
+- It skips optional calls and computed member calls such as `gdp["defineProof"](...)`. It skips ambiguous re-exports unless `strictProvenance` is `true`.
+- A brand tag passed as a type argument (for example `.brand<"UserId">()`) is not a first argument, so `uniqueKinds` does not see it. Effect `Brand.nominal<T>()` has no argument. A factory call on the result of another call (such as `z.string().brand(...)`) is not an imported call site.
+- The check is about where code calls factories. It does not check authorization logic or runtime permissions. Keep the gdp-ts lint rules, such as `no-exported-prover`, and your TypeScript checks.
 
 `fallow rule-pack list --format json` and [`fallow guard`](/cli/guard) display the configured rule permissions.
 
