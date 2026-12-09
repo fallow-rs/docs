@@ -205,6 +205,7 @@ fallow mutation test-run [OPTIONS] [PATH]... -- <COMMAND>...
 | `--allow-dirty` | Run in a dirty git worktree. The run still reports the paths that it changed |
 | `--reach-selection <MODE>` | Select the dry-run test files by recorded function reach (off by default). `on` records in the cache which functions each test file enters, and leaves a test file out of a later dry run when its record proves that it cannot run a mutant. Values: `off`, `on`, `check`. |
 | `--retry-scope <SCOPE>` | The tests of the retry that confirms a survivor (default: `file`). `file` runs each test of the test files of the covering tests, so it also finds a test that reads a value that an earlier test of its file cached. |
+| `--repeat-dry-run` | Dry-run the test files a second time before the mutant runs (off by default). A test that gives another result or reaches other mutants in the second dry run becomes a baseline failure with a `nondeterministic:` message, so it decides no mutant status. |
 | `--setup-timeout <DURATION>` | Wait this long for each runner process to start, finish its dry run or reload, for example `5m` on a slow or busy host (default: `2m`) |
 | `--runner-config <PATH>` | The config file of the test runner, for example `vitest.integration.config.mjs` (default: the `mutation.runnerConfig` key, else the runner's own discovery). The file must be inside the project root. |
 | `--runner-project <NAME>` | Use only this Vitest project, as the Vitest `--project` flag does. Repeat the flag for more projects. |
@@ -214,7 +215,9 @@ fallow mutation test-run [OPTIONS] [PATH]... -- <COMMAND>...
 | Option | Description |
 |:--|:--|
 | `--record-args <MODE>` | Record the arguments of the changed exported functions in a record pass (off by default). `shapes` keeps their types, `values` keeps the values for `fallow mutation inspect --replay`. |
+| `--survivor-causes` | Run the tests once more after the mutant runs, and give each survived mutant of a pure expression an advisory `cause`: no test took the other branch, the change never changed the value, or no assertion saw the changed value. The cause never changes the status or the score |
 | `--verdicts <PATH>` | A verdict document that marks mutants as equivalent. Equivalent mutants leave the score |
+| `--mutants <PATH>` | A JSON array of authored mutants: entries with `id`, `source`, `find`, `replace`, `intent` and `author`. Each edit runs in memory as a mutant with the operator `authored`. |
 | `--typecheck` | Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. |
 | `--kill-matrix` | Collect all killing tests and report redundant-test candidates for individual review. Run every covering test without stopping at a failure |
 | `--kill-matrix-for <TARGET>` | Check whether this test is redundant: a test file (each test in it) or a test id (`file::name`). Repeat the flag for more targets. |
@@ -360,6 +363,7 @@ Before executing mutants, fallow runs your tests once without active mutants (th
 
 - `--max-mutants <N>` counts covered mutants only; cached results count toward the limit. Because planning precedes the dry run, a run may execute a mutant that `--plan` listed as `pending`.
 - `--time-budget` executes mutants with the lowest estimated test time first and stops starting new mutants early to leave time for [retries](#retries). Any mutant already running finishes or hits its timeout.
+- With `--record-args values`, the witness search starts a task only when one minute of the budget remains for each recorded input. A task that started replays its inputs to the end.
 - `--setup-timeout` caps runner startup, dry run, and reload duration. If the initial runner process exceeds it, the run fails with `FALLOW_MUTATION_RUNNER_FAILED`. If a restarted process exceeds it, the active mutant gets `runtime_error`.
 
 See [Dry run](/reference/mutation#dry-run) for dry-run timeouts, per-mutant time limits, and the runner self-check.
@@ -611,25 +615,7 @@ Every `no_coverage` mutant includes a `test_reach` object explaining statically 
 
 ### JSON output {#json-output}
 
-With `--format json`, the output includes these top-level fields:
-
-| Field | Content |
-|:--|:--|
-| `kind` | `"mutation"`, or `"mutation-plan"` (`--plan`), `"mutation-inspect"` (`inspect`), `"mutation-tasks"` (`tasks`). |
-| `schema_version`, `version`, `elapsed_ms` | Output schema version, fallow version, and run time. |
-| `completion` | `complete` or `partial`, plus reasons. |
-| `scope`, `runner` | Selected code and runner metadata with version. Under Vitest, `runner.worker_modes` reports `runs` and `duration_ms` per worker mode: `isolated` (fresh worker per test file), `shared` (one fresh worker for the run's test files), and `reused` (existing runner worker). |
-| `summary` | Per-status `counts`, `score` and `coverage` as 0 to 1 fractions, and `sampled_out`. |
-| `mutants` | Per-mutant records: `mutant_id`, `file`, `line`, `column`, `operator`, `function`, `change` (`from`, `to`), `status`, `covering_tests`, `killing_tests`, `retried`, `rank`, `span`, `function_line`, `function_span`, `duration_ms`, and `cached`. `no_coverage` mutants also include `test_reach`. |
-| `functions` | Counts and score per function. `span` is the byte span of the function and equals the `function_span` of each of its mutants. |
-| `kill_matrix` | `--kill-matrix` evidence: `status`, `reasons`, `tests`, and `candidates` (`status: "unavailable"` when disabled). |
-| `cache` | Result cache `hits` and `stored`, dry-run cache `dry_run_*` counts, and `reach_selection` (with `source`: `flag`, `config` or `default`). |
-| `worktree` | Paths modified by the tests. |
-| `errors`, `baseline_failures` | Run errors and tests that failed without a mutant. |
-| `typecheck`, `resume`, `recheck`, `verdicts` | Results of `--typecheck`, `--resume`, `--recheck`, and `--verdicts`. |
-| `timings` | Duration of each step. |
-| `files` | Mutated files with their plan-time SHA-256 digests (checked by `inspect`). |
-| `skipped_files`, `unloaded_paths`, `unmatched_paths`, `no_test_files` | Selected files with no mutants, files never loaded by the runner, path arguments matching no file, and `true` if the project has no test files. |
+With `--format json`, the report is one JSON object with `kind: "mutation"`. See the [mutation output reference](/reference/mutation-output) for each field.
 
 Any `change` side containing project code uses a placeholder such as `<condition>`, `<expression>`, or `<string>` so the report contains no source text. See [The change of a mutant](/reference/mutation#change) for all placeholders. Note that `--min-score` takes a percentage while `summary.score` is a fraction. See the [JSON output reference](/reference/json-output) for all fields.
 
