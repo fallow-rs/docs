@@ -1,0 +1,130 @@
+---
+title: "Mutation output reference"
+description: "The JSON fields of a fallow mutation report: summary, mutants, timeout causes, survivor causes, authored mutants and reverted changes."
+keywords: ["fallow mutation", "mutation json", "mutation report", "timeout cause", "survivor cause", "authored mutants", "reverted change"]
+icon: "brackets-curly"
+---
+
+This page documents the JSON report of [`fallow mutation`](/cli/mutation). See [Mutation testing](/analysis/mutation) for what a survivor means and how to act on it.
+
+## Top-level fields {#fields}
+
+With `--format json`, the output includes these top-level fields:
+
+| Field | Content |
+|:--|:--|
+| `kind` | `"mutation"`, or `"mutation-plan"` (`--plan`), `"mutation-inspect"` (`inspect`), `"mutation-tasks"` (`tasks`). |
+| `schema_version`, `version`, `elapsed_ms` | Output schema version, fallow version, and run time. |
+| `completion` | `complete` or `partial`, plus reasons. |
+| `scope`, `runner` | Selected code and runner metadata with version. Under Vitest, `runner.worker_modes` reports `runs` and `duration_ms` per worker mode: `isolated` (fresh worker per test file), `shared` (one fresh worker for the run's test files), and `reused` (existing runner worker). |
+| `summary` | Per-status `counts`, `score` and `coverage` as 0 to 1 fractions, and `sampled_out`. `clock_timeouts` and `killed_by_error` are in [Timeout causes](#timeout-causes) and [Kill kinds](#kill-kinds). |
+| `mutants` | Per-mutant records: `mutant_id`, `file`, `line`, `column`, `operator`, `function`, `change` (`from`, `to`), `status`, `covering_tests`, `killing_tests`, `retried`, `rank`, `span`, `function_line`, `function_span`, `duration_ms`, and `cached`. `no_coverage` mutants also include `test_reach`. |
+| `functions` | Counts and score per function. `span` is the byte span of the function and equals the `function_span` of each of its mutants. |
+| `kill_matrix` | `--kill-matrix` evidence: `status`, `reasons`, `tests`, and `candidates` (`status: "unavailable"` when disabled). |
+| `cache` | Result cache `hits` and `stored`, dry-run cache `dry_run_*` counts, and `reach_selection` (with `source`: `flag`, `config` or `default`). |
+| `worktree` | Paths modified by the tests. |
+| `errors`, `baseline_failures` | Run errors and tests that failed without a mutant. |
+| `typecheck`, `resume`, `recheck`, `verdicts` | Results of `--typecheck`, `--resume`, `--recheck`, and `--verdicts`. |
+| `survivor_causes` | The observe pass of `--survivor-causes`. See [Survivor causes](#survivor-causes). |
+| `authored` | The results of `--mutants`. See [Authored mutants](#authored-mutants). |
+| `reverted_changes` | The results of the `reverted-change` operator. See [Reverted changes](#reverted-changes). |
+| `timings` | Duration of each step. |
+| `files` | Mutated files with their plan-time SHA-256 digests (checked by `inspect`). |
+| `skipped_files`, `unloaded_paths`, `unmatched_paths`, `no_test_files` | Selected files with no mutants, files never loaded by the runner, path arguments matching no file, and `true` if the project has no test files. |
+
+Any `change` side containing project code uses a placeholder such as `<condition>`, `<expression>`, or `<string>`. See [The change of a mutant](/reference/mutation#change). The [JSON output reference](/reference/json-output#mutation) shows a sample report.
+
+## Timeout causes {#timeout-causes}
+
+Each `timeout` mutant has an optional `timeout_cause` field:
+
+| Value | Meaning |
+|:--|:--|
+| `loop_check` | The loop check stopped a test because the test thread used too much CPU time. Load from other processes does not change this clock. |
+| `clock` | A wall clock stopped the run: the test timeout of the runner, the watchdog of the companion, or a loop check on a runtime with no thread CPU clock. Host load can cause such a timeout. |
+
+`summary.clock_timeouts` counts the `clock` timeouts. The score formula does not change. When the count is above 0, the human score line shows the clock timeouts and their share of the score. See [Time limits of a mutant run](/reference/mutation#time-limits) for the two limits.
+
+## Kill kinds {#kill-kinds}
+
+Each `killed` mutant that ran in this run has a `failure_kind` field:
+
+| Value | Meaning |
+|:--|:--|
+| `assertion` | An assertion of a test failed. |
+| `error` | A test or the module load threw an error that is not an assertion. |
+| `timeout` | A test or the run passed its time limit. |
+
+`summary.killed_by_error` counts the kills with `error`. These kills stay in `counts.killed` and in the score. The field is absent when the count is 0. A `cached` or `resumed` kill has no `failure_kind` and does not count.
+
+## Survivor causes {#survivor-causes}
+
+`--survivor-causes` runs all test files one more time after the mutant runs. This observe pass checks each pure expression site of a `survived` mutant. Fallow then adds an advisory `cause` object to the mutant. `wanted` tells what a test needs to detect the mutant:
+
+| `kind` | `wanted` | Meaning |
+|:--|:--|:--|
+| `not-observed` | `"assertion"` | The changed expression gave another value, or threw, in a test, and the test still passed. `infected_by` lists up to 3 of these tests. |
+| `branch-never-taken` | `"true-condition"` or `"false-condition"` | The expression had the value of the mutant at each evaluation. No test took the other branch. |
+| `not-infected` | `"different-value"` | The changed expression gave the original value at each evaluation. `operands` lists up to 3 observed operand pairs. |
+
+The cause never changes the status, the score or the exit code. It does not say that the code has a defect.
+
+The `survivor_causes` object reports the pass:
+
+- `classified`: the `survived` mutants with a `cause`.
+- `unclassified`: the `survived` mutants without a `cause`. The site is not pure, or the pass did not evaluate it.
+- `error`: the reason that the pass gave no observation, for example the end of the time budget. The field is absent when the pass ran.
+
+## Authored mutants {#authored-mutants}
+
+`--mutants <PATH>` reads a JSON array of source edits that you or a reviewer wrote. Each entry has these fields:
+
+| Field | Content |
+|:--|:--|
+| `id` | A unique name for the mutant. |
+| `source` | The root-relative path of the file to change. |
+| `find`, `replace` | The text to find, and the text that replaces it. `find` must match exactly one time. |
+| `intent` | The behavior that a test must protect. |
+| `author` | The name of the person or tool that wrote the entry. |
+| `source_sha256` | Optional. The SHA-256 digest of the file bytes. A different digest gives `source-changed`. |
+
+Fallow checks the input before the tests run. Each edit runs in memory as a mutant with the operator `authored`. Fallow writes no changed project file and no patch file, and the report contains no patch text.
+
+The `authored` object has `counts` (`total`, `detected`, `survived`, `does_not_apply` and `other`) and `mutants`. Each entry of `mutants` has `id`, `file`, `intent`, `author`, `status`, `patch_sha256`, and `result` with the run facts. The human output shows the section `Authored mutants (not in the score)`.
+
+Authored mutants do not change `summary`, `functions`, `mutants`, the score, the gates or the exit code. `--max-mutants` does not count them. With `--typecheck`, fallow type-checks each authored mutant.
+
+An entry that fallow cannot run gets the status `does_not_apply` and one of these values in `reason`: `out-of-scope`, `file-skipped`, `unsupported-file`, `source-changed`, `no-match`, `multiple-matches`, `parse-error`, `type-error`, or `not-switchable`.
+
+## Reverted changes {#reverted-changes}
+
+The opt-in `reverted-change` operator needs a changed-code scope, for example `--changed-since main`. For each changed named function, the mutant replaces the body on the branch with the body at the merge base. The covering tests then run. A test that fails shows that the tests detect the change.
+
+The `reverted_changes` object has these fields:
+
+| Field | Content |
+|:--|:--|
+| `counts` | The number of changed functions for each `outcome`. |
+| `changes` | Each changed function with a mutant: `mutant_id`, `file`, `function`, `function_line`, `status`, `outcome`, and the replay counts `inputs_checked`, `inputs_replayed`, `inputs_unstable` and `divergences`. |
+| `skipped` | Each changed function without a mutant, with `file`, `function`, `line` and `reason`. |
+| `note` | The reason that the run has no `reverted-change` mutant, for example a scope without a git base. |
+
+| `outcome` | Meaning |
+|:--|:--|
+| `detected` | A test failed or timed out with the base body. |
+| `unprotected` | Each covering test passed with the base body, but a recorded input gives a different result on each body. `witness` of the mutant holds the input. |
+| `no_difference_found` | Each covering test passed, and each recorded input gave the same result on both bodies. The change can be a refactor. |
+| `survived` | Each covering test passed, and no replay decided the change. Run with `--record-args values` to replay recorded inputs. |
+| `compile_error` | The base body does not type-check in the file on the branch (`--typecheck`). |
+| `no_coverage` | No test file reaches the function. |
+| `inconclusive` | The mutant has no final result, for example `runtime_error`, `flaky`, `pending` or `pruned`. |
+
+Fallow skips a function when its signature, kind, body form, directives or hoisted names changed, when a body is empty or does not parse, and in Vue, Svelte and Astro scripts.
+
+These mutants stay in `mutants`, but they are not in `summary`, `functions`, the score, the gates, `--max-mutants` or `fallow mutation tasks`. The human output shows them in the section "Reverted changes".
+
+## Related
+
+- [`fallow mutation`](/cli/mutation): options, statuses, and exit codes.
+- [Mutation testing reference](/reference/mutation): operators, dry run, and result cache.
+- [JSON output](/reference/json-output): the shared envelope of each command.
