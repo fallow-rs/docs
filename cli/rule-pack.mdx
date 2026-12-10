@@ -239,7 +239,16 @@ Each entry in `factories` sets one of two forms (never both or neither):
 - An absent or empty `proofKinds` checks each factory call, also a call with a dynamic label. A list matches exact static first-argument labels only, so keep a global rule for dynamic labels.
 - `uniqueKinds` reports every call site of a static proof kind (literal string first argument) used at two or more sites, also in `allowedFiles`. It defaults to `true` for `proof-producer` and `false` for `gdp-proof-producer`. TypeScript treats two proofs or brands with the same tag as one type, so a second call site can forge the first. A suppressed site still counts for the other sites of its kind. The message lists the other locations as `path:line`.
 - `strictProvenance` (default `false`) reports a call outside `allowedFiles` when fallow cannot trace an export to one origin, such as two `export *` sources. It reports the call when the last callee segment equals the last segment of a factory export. When `strictProvenance` is `false`, ambiguous calls pass silently. When a `module` factory does not resolve to one export, fallow logs a warning, and only `strictProvenance` checks the calls of that factory.
-- `noExportedProvers` reports each value export of a prover. A prover is a top-level `const` that holds a configured factory call, such as `const Admin = defineProof("Admin")`. Direct exports (`export const`, `export { Admin }`, `export { Admin as Other }`) set `matched` to `exported prover <exported name>`. It also reports value re-exports outside `allowedFiles` that forward a prover through named re-exports, `export *`, `export * as ns`, or barrel chains. Those findings set `matched` to `re-exported prover <exported name>`. It defaults to `true` for `gdp-proof-producer` and `false` for `proof-producer`, because a brand constructor is often the checked public API.
+- `noExportedProvers` reports each value export of a prover. A prover is a top-level `const` that holds a configured factory call, such as `const Admin = defineProof("Admin")`. It includes provers for a factory that the same module declares. A `let` binding or a call on a factory result (`defineProof("X").prove(42)`) does not count as a prover. Direct exports (`export const`, `export default defineProof(...)`, `export { Admin }`, `export { Admin as Other }`) set `matched` to `exported prover <exported name>`. It also reports value re-exports outside `allowedFiles` that forward a prover through named, default, `export *`, `export * as ns`, or barrel re-exports. Those findings set `matched` to `re-exported prover <exported name>`. It defaults to `true` for `gdp-proof-producer` and `false` for `proof-producer`, because a brand constructor is often the checked public API.
+- `noProofForging` reports code outside `allowedFiles` that forges a proof type. It defaults to `true` for `gdp-proof-producer` and `false` for `proof-producer`. It reports these constructs when they produce a proof type value:
+  - `x as T` and `x as unknown as T`
+  - `<T>x`
+  - `let x!: T` (definite assignment)
+  - `declare const x: T`, plus ambient variables without an initializer inside `declare namespace` or a module augmentation
+  - `declare function f(): T`, plus function declarations without a body (`.d.ts` files and overload signatures)
+  - `declare module "<specifier>"` in a module file when `<specifier>` resolves to a proof module or `proofTypes` package and declares a proof type
+  Forging findings advise the user to remove the type assertion and get the proof from the check function. See [Proof type forging](#proof-type-forging).
+- `proofTypes` lists library proof types in the shape of `factories` (`{ "package" | "module", "export" }`). A `gdp-proof-producer` rule also protects `Proof` and `Named` from `@gdp-ts/core`. A `proofTypes` package entry matches a workspace package, not a package that only tsconfig `paths` maps.
 - Every proof producer rule checks `strictNullChecks` and `strictFunctionTypes` in the nearest `tsconfig.json` of each TypeScript file in scope, up to the project root. Fallow stops at a Deno config, skips an unresolved `extends` chain, and follows solution configs (`files: []` with `references`) to leaf configs inside the root. Each option defaults to `strict`, which fallow treats as on for TypeScript 6 and later, or when it finds no TypeScript version. Fallow reports `compilerOptions.<option> off` on the config file without a suppression action, because a JSON file cannot hold a suppression comment. To exempt a config, add its files to `exclude` or set `policy-violation` to `off` for that path in `overrides`.
 - A rule `message` replaces the default message of a call outside `allowedFiles`. On a duplicate finding, fallow adds the rule `message` after the list of other locations.
 
@@ -247,7 +256,7 @@ Each entry in `factories` sets one of two forms (never both or neither):
 
 A `gdp-proof-producer` rule is the fixed-factory form for `@gdp-ts/core.defineProof`.
 It keeps its behavior and output, and rejects `factories` as a load error. It matches only imports of the `@gdp-ts/core` specifier, also in the `@gdp-ts/core` repository itself.
-It accepts `uniqueKinds: true` and `strictProvenance: true`. `noExportedProvers` defaults to `true` for this kind.
+It accepts `uniqueKinds: true` and `strictProvenance: true`. Both `noExportedProvers` and `noProofForging` default to `true` for this kind.
 A global rule allows factories only in your authorization modules.
 A rule with `proofKinds` requires the factory of one proof kind in one owner file:
 
@@ -271,6 +280,41 @@ A rule with `proofKinds` requires the factory of one proof kind in one owner fil
 - A changed Fallow config file whose head has a proof producer rule, or whose base loads a rule pack that names one. Its evidence is `Fallow config that loads a proof producer rule`.
 
 The scan honors the `files`, `exclude`, and `zones` scope of each rule, and the `policy-violation` severity (also in `overrides`). A rule with `severity: "off"` gives no signal. `--fail-on-weakening=trusted-file-edited`, `--fail-on-weakening=all`, or `audit.failOnWeakening: true` fails the run on this signal.
+
+#### Proof type forging {#proof-type-forging}
+
+Proof types include type exports from modules in `allowedFiles` and entries in `proofTypes`. A `gdp-proof-producer` rule also protects `Proof` and `Named` from `@gdp-ts/core`. A `proofTypes` package entry matches a workspace package, not a package that only tsconfig `paths` maps.
+
+The check inspects only type positions that produce a proof value:
+
+- the asserted type, union and intersection members, and parentheses;
+- array elements, tuple elements, and `readonly` arrays;
+- function return types;
+- arguments of the value wrappers `Array`, `Awaited`, `NonNullable`, `Promise`, `PromiseLike`, `Readonly`, and `ReadonlyArray`.
+
+Fallow resolves proof types with these precision rules:
+
+- Fallow resolves type references across imports, type-only re-export chains, `export *`, `export type *`, and nested namespace members (`Vocabulary.Nested`).
+- A named export that forwards a namespace re-export resolves its members. For example, `export { Catalog } from './middle'` resolves members when `./middle` has `export * as Catalog`.
+- A package type from `export type * from 'pkg'` in an allowed barrel counts only when that name resolves to the package. A name that the barrel declares overrides the star. `export *` never forwards `default`. When two stars can supply a name, the rule does not protect that name.
+- Fallow resolves `import("x").T` types and module-scope type aliases (both exported and imported) up to 16 levels with a cycle guard.
+- `declare module "<specifier>"` counts only in a module file when `<specifier>` resolves through the project resolver to a proof module or a `proofTypes` package. Its body must declare an interface, type alias, or namespace that the target exports as a proof type. Augmentations of other interfaces and `declare module` in a script file produce no finding.
+- In a Vue or Svelte component, a value wrapper name (`Promise`, `Array`, ...) counts as shadowed when any script block declares or imports it.
+- The check ignores `satisfies`, `as const`, abstract methods, `keyof`, indexed access, `typeof`, conditional and mapped types, object type literals, and function parameters. It also ignores other generics such as `Sink<T>`, plus type parameters or local types that shadow a proof type.
+
+Known limits of `noProofForging`:
+
+- The check does not detect `x as typeof value`, `satisfies`, a non-null `!`, `any`, or object spread.
+- Two package stars in one allowed module protect no name through those stars, because fallow does not read package export names.
+- The rule does not protect a package that only tsconfig `paths` maps to project source without a package link.
+- The rule does not protect a namespace that a package star or an unresolved star reaches.
+- The check skips a type name in a namespace body when a body of the same or an outer namespace declares that name.
+- A value wrapper name (`Promise`, `Array`, ...) counts as shadowed when any body of a namespace with that name declares it. This also applies in `declare global`, and the check skips proof types inside that wrapper.
+- In a Vue or Svelte component, the check skips a type name that two script blocks bind if one block declares a local type.
+- The check skips Astro client `<script>` blocks. It checks the frontmatter script.
+- A module augmentation counts only for interface, type alias, and namespace declarations. The check never reports `declare module` in a script file.
+- Fallow follows type aliases up to 16 levels deep.
+- Findings for `declare let` and `declare var` use the label `(declare const)`.
 
 #### Limits
 
