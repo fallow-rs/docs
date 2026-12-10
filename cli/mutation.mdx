@@ -29,6 +29,9 @@ This command is opt-in; bare `fallow`, `fallow audit`, and `fallow health` do no
 |:--|:--|
 | [`inspect`](#inspect) | Show one mutant of a saved report against the current file. |
 | [`tasks`](#tasks) | List the open tasks of a saved report as one batch. |
+| [`claims`](#claims) | Check each defect claim of a claim document against its control. |
+| [`laws`](#laws) | Check each law of a law document that the project adopts. |
+| [`verify-tests`](#verify-tests) | Check that the changed test files detect the production change against a base ref. |
 | [`export`](#export) | Write a saved report in the open `mutation-testing-report-schema` format. |
 | [`test-run`](#test-run) | Run the test command so that it records the dry-run facts of this scope (Vitest only) |
 
@@ -59,6 +62,7 @@ fallow mutation inspect [OPTIONS] <MUTANT_ID>
 | `--args <JSON>` | The arguments of the replay call as a JSON array, for example `[2, 3]`. Objects with a `$replay` tag give `undefined`, special numbers, bigints, dates, regular expressions, maps, sets and typed arrays (default: up to 3 inputs that a `fallow mutation --record-args values` run recorded for the export) |
 | `--export <NAME>` | The export to call (default: the export that holds the mutated function) |
 | `--call-timeout <DURATION>` | The time limit of one replay call, for example `30s` (default: 5s, at most 10m). A call past it is `timed_out` |
+| `--mutants <PATH>` | The authored mutants document of the run. The report holds no text of an authored edit, so the code of an authored mutant needs its entry |
 
 {/* generated:end */}
 
@@ -113,6 +117,7 @@ fallow mutation tasks [OPTIONS]
 | Option | Description |
 |:--|:--|
 | `--report <PATH>` | A saved `fallow mutation --format json` report (default: the report of the last run) |
+| `--mutants <PATH>` | The authored mutants document of the run. The report holds no text of an authored edit, so the code of an authored task needs its entry |
 
 {/* generated:end */}
 
@@ -174,6 +179,64 @@ fallow mutation test-run [OPTIONS] [PATH]... -- <COMMAND>...
 
 `test-run` runs your Vitest command and records its dry-run facts for the next mutation run. See [Run Vitest once for mutation testing](/guides/mutation-test-run).
 
+### claims {#claims}
+
+Check each defect claim of a claim document against its control.
+
+{/* generated:start cli-synopsis mutation claims */}
+
+```bash
+fallow mutation claims [OPTIONS] --claims <PATH>
+```
+
+{/* generated:end */}
+
+{/* generated:start cli-options mutation claims */}
+
+| Option | Description |
+|:--|:--|
+| `--claims <PATH>` | The claim document (JSON, `schema_version` "1") |
+
+{/* generated:end */}
+
+### laws {#laws}
+
+Check each law of a law document that the project adopts.
+
+{/* generated:start cli-synopsis mutation laws */}
+
+```bash
+fallow mutation laws [OPTIONS] --laws <PATH>
+```
+
+{/* generated:end */}
+
+{/* generated:start cli-options mutation laws */}
+
+| Option | Description |
+|:--|:--|
+| `--laws <PATH>` | The law document (JSON, `schema_version` "1") |
+
+{/* generated:end */}
+
+### verify-tests {#verify-tests}
+
+Check that the changed test files detect the production change against a base ref.
+
+{/* generated:start cli-synopsis mutation verify-tests */}
+
+```bash
+fallow mutation verify-tests [OPTIONS]
+```
+
+{/* generated:end */}
+
+{/* generated:start cli-options mutation verify-tests */}
+
+This command has no options of its own.
+
+{/* generated:end */}
+
 ## Options
 
 {/* generated:start cli-options mutation */}
@@ -215,6 +278,7 @@ fallow mutation test-run [OPTIONS] [PATH]... -- <COMMAND>...
 | Option | Description |
 |:--|:--|
 | `--record-args <MODE>` | Record the arguments of the changed exported functions in a record pass (off by default). `shapes` keeps their types, `values` keeps the values for `fallow mutation inspect --replay`. |
+| `--divergences` | Replay each recorded input of each changed function on its base body and on its head body, and list each input with another result in `reverted_changes.changes[].divergences`. Needs a changed scope, `--operators reverted-change` and `--record-args values`. |
 | `--survivor-causes` | Run the tests once more after the mutant runs, and give each survived mutant of a pure expression an advisory `cause`: no test took the other branch, the change never changed the value, or no assertion saw the changed value. The cause never changes the status or the score |
 | `--verdicts <PATH>` | A verdict document that marks mutants as equivalent. Equivalent mutants leave the score |
 | `--mutants <PATH>` | A JSON array of authored mutants: entries with `id`, `source`, `find`, `replace`, `intent` and `author`. Each edit runs in memory as a mutant with the operator `authored`. |
@@ -265,37 +329,7 @@ Fallow mutates JavaScript and TypeScript files, Svelte module files (`.svelte.js
 
 ### Runners {#runners}
 
-| Runner | `mutation.runner` value | Supported versions |
-|:--|:--|:--|
-| Vitest | `vitest` | 4.1.0 and later, before 6.0.0, in Node mode |
-| `node:test` | `node-test` | Node.js 22.23.0 and later, before 27.0.0 |
-| `bun test` | `bun-test` | Bun 1.4.0 and later, before 2.0.0 |
-
-Unsupported versions stop the run with `FALLOW_MUTATION_RUNNER_UNSUPPORTED` before the first mutant runs. Vitest 4.0 ignores the test-id filter (making every mutant appear killed), and Bun 1.3 omits test results when a run bails at the first failure.
-
-`node-test` does not support Node.js 22.18 to 22.22. In a child process with async loader hooks, the CommonJS `require` of these versions cannot load JSON or tsx files, and has no `require.cache`. Node.js 22.23 fixes this. A Vitest child on those versions has the same limit.
-
-With the default `auto` setting, fallow picks the runner in this order:
-
-1. A `vitest` dependency in the root `package.json` selects Vitest.
-2. Otherwise, the test module imported by the most test files: `vitest` or `vite-plus/test`, `bun:test`, or `node:test`.
-3. Otherwise, a `vite-plus` dependency in the root `package.json` selects Vitest. Test imports come first because a project may use Vite+ only for building, linting, or formatting.
-4. Otherwise, a `bunfig.toml`, `bun.lock`, or `bun.lockb` file at the root selects `bun test`.
-5. Otherwise, a `node --test` or `borp` command in a `package.json` script selects `node:test`.
-6. Otherwise, Vitest.
-
-Runner rules:
-
-- Vitest: native `require` loads mutated files only on Node.js 22.15+; older versions list them in `unloaded_paths`. When `typecheck.enabled` is set, fallow skips Vitest's type-check pass (`runner.notes`: `typecheck-not-run`).
-- `node:test` and `bun test` run each test file in its own process using default discovery patterns. Missing planned test files mark the run `partial` (`test-files-not-discovered`).
-- `bun test` reads `bunfig.toml` only from its working directory. Fallow launches each test file from the nearest `bunfig.toml` directory up to the root (matching `cd <package> && bun test`), applying that package's `[test] preload`, `process.cwd()`, and `.env` files without merging with the root file.
-- Node.js and Bun cannot load Vue, Svelte, or Astro components (`skipped_files`: `runner-cannot-load`).
-- `node:test` forwards module-loading flags from the first `node --test` script (`--experimental-transform-types`, `--experimental-strip-types`, `--import`, `--require`, `--experimental-loader`, `--conditions`) and `NODE_OPTIONS`.
-- Under Vitest and `node:test`, Node.js child processes spawned by a test also load mutated files and count toward coverage.
-- Type tests (`*.test-d.ts`, `*.spec-d.ts`) and Vitest benchmarks (`*.bench.*`, `*.benchmark.*`, unless named with a test marker like `perf.bench.test.ts`) are excluded.
-- Files under `__tests__` count as test files only with a test marker (`.test.`, `.spec.`, `_test.`, `-test.`, `_spec.`) or a runner test pattern (Vitest `include`, Jest default, or named in `node --test`); others (like `__tests__/support/test-gateway.ts`) are test helpers.
-
-`--runtime` accepts either a binary name (looked up on `PATH`) or a path containing a separator (resolved relative to the current directory). Passing a runtime incompatible with the selected runner exits with code 2 and `FALLOW_MUTATION_RUNTIME_NOT_FOUND`.
+The supported runners, their versions and the order of detection are in [Runners](/analysis/mutation#runners).
 
 ### Runner config {#runner-config}
 

@@ -83,7 +83,7 @@ During a run, fallow works through three steps:
 2. Run your test suite once without changes to map which tests reach each mutant.
 3. For each mutant, run only the tests that reach it. Any survivor or timeout runs a second time so a brief machine slowdown doesn't skew the result.
 
-Fallow detects your test runner automatically: Vitest, `node:test`, or `bun test`. For Vitest, it checks your installed version against the supported range and stops if it falls outside. You can check that version ahead of time with `fallow mutation --plan` or [`fallow doctor`](/cli/doctor). See [Runners](/cli/mutation#runners) for supported versions and detection order, and [Operators](/cli/mutation#operators) for the full list of edits.
+Fallow detects your test runner automatically: Vitest, `node:test`, or `bun test`. For Vitest, it checks your installed version against the supported range and stops if it falls outside. You can check that version ahead of time with `fallow mutation --plan` or [`fallow doctor`](/cli/doctor). See [Runners](#runners) for supported versions and detection order, and [Operators](/cli/mutation#operators) for the full list of edits.
 
 The mutation score only counts mutants that actually ran: killed plus timeout, divided by killed, timeout, and survived. Mutants that no test reaches get `no_coverage` instead. They don't lower the mutation score, and the `Coverage` line tracks them separately.
 
@@ -194,6 +194,40 @@ npx fallow mutation --min-score 80
 On the demo's initial 69.2% score, that command exits with code 1. You can set the same threshold with `mutation.minScore` in your config file. If a run has no tested mutants, it has no score and exits with code 0. Because the default scope already targets changed code, this gate checks only what your branch touched; see [Changed code and baselines](/concepts/changed-code) for how fallow determines changed code.
 
 To see mutation scores right next to CRAP scores for complex functions, pass a saved report to [`fallow health --mutation-report`](/analysis/health).
+
+## Runners {#runners}
+
+| Runner | `mutation.runner` value | Supported versions |
+|:--|:--|:--|
+| Vitest | `vitest` | 4.1.0 and later, before 6.0.0, in Node mode |
+| `node:test` | `node-test` | Node.js 22.23.0 and later, before 27.0.0 |
+| `bun test` | `bun-test` | Bun 1.4.0 and later, before 2.0.0 |
+
+Unsupported versions stop the run with `FALLOW_MUTATION_RUNNER_UNSUPPORTED` before the first mutant runs. Vitest 4.0 ignores the test-id filter (making every mutant appear killed), and Bun 1.3 omits test results when a run bails at the first failure.
+
+`node-test` does not support Node.js 22.18 to 22.22. In a child process with async loader hooks, the CommonJS `require` of these versions cannot load JSON or tsx files, and has no `require.cache`. Node.js 22.23 fixes this. A Vitest child on those versions has the same limit.
+
+With the default `auto` setting, fallow picks the runner in this order:
+
+1. A `vitest` dependency in the root `package.json` selects Vitest.
+2. Otherwise, the test module imported by the most test files: `vitest` or `vite-plus/test`, `bun:test`, or `node:test`.
+3. Otherwise, a `vite-plus` dependency in the root `package.json` selects Vitest. Test imports come first because a project may use Vite+ only for building, linting, or formatting.
+4. Otherwise, a `bunfig.toml`, `bun.lock`, or `bun.lockb` file at the root selects `bun test`.
+5. Otherwise, a `node --test` or `borp` command in a `package.json` script selects `node:test`.
+6. Otherwise, Vitest.
+
+Runner rules:
+
+- Vitest: native `require` loads mutated files only on Node.js 22.15+; older versions list them in `unloaded_paths`. When `typecheck.enabled` is set, fallow skips Vitest's type-check pass (`runner.notes`: `typecheck-not-run`).
+- `node:test` and `bun test` run each test file in its own process using default discovery patterns. Missing planned test files mark the run `partial` (`test-files-not-discovered`).
+- `bun test` reads `bunfig.toml` only from its working directory. Fallow launches each test file from the nearest `bunfig.toml` directory up to the root (matching `cd <package> && bun test`), applying that package's `[test] preload`, `process.cwd()`, and `.env` files without merging with the root file.
+- Node.js and Bun cannot load Vue, Svelte, or Astro components (`skipped_files`: `runner-cannot-load`).
+- `node:test` forwards module-loading flags from the first `node --test` script (`--experimental-transform-types`, `--experimental-strip-types`, `--import`, `--require`, `--experimental-loader`, `--conditions`) and `NODE_OPTIONS`.
+- Under Vitest and `node:test`, Node.js child processes spawned by a test also load mutated files and count toward coverage.
+- Type tests (`*.test-d.ts`, `*.spec-d.ts`) and Vitest benchmarks (`*.bench.*`, `*.benchmark.*`, unless named with a test marker like `perf.bench.test.ts`) are excluded.
+- Files under `__tests__` count as test files only with a test marker (`.test.`, `.spec.`, `_test.`, `-test.`, `_spec.`) or a runner test pattern (Vitest `include`, Jest default, or named in `node --test`); others (like `__tests__/support/test-gateway.ts`) are test helpers.
+
+`--runtime` accepts either a binary name (looked up on `PATH`) or a path containing a separator (resolved relative to the current directory). Passing a runtime incompatible with the selected runner exits with code 2 and `FALLOW_MUTATION_RUNTIME_NOT_FOUND`.
 
 ## What fallow cannot see
 
