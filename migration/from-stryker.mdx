@@ -1,0 +1,180 @@
+---
+title: "Fallow vs StrykerJS"
+sidebarTitle: "From StrykerJS"
+description: "Compare fallow mutation and StrykerJS, check tradeoffs honestly, map stryker.config.mjs settings, and try fallow advisory on one pull request."
+keywords: ["fallow vs stryker", "strykerjs", "mutation testing", "migrate from stryker", "vitest mutation testing", "bun mutation testing", "node:test mutation testing"]
+icon: "scale-balanced"
+---
+
+Both [`fallow mutation`](/analysis/mutation) and StrykerJS inject small code changes into TypeScript and JavaScript files, run your tests against each mutant, and report surviving mutants. The two tools optimize for different workflows. Fallow targets fast, changed-code mutation testing in pull requests with modern test runners. StrykerJS targets broad runner compatibility and full-repository campaigns.
+
+Many teams keep StrykerJS for scheduled full-repository runs and add fallow for advisory pull request feedback first.
+
+## At a glance
+
+| Area | Fallow | StrykerJS |
+|:--|:--|:--|
+| Default scope | Changed lines since base ref (`--all` or paths opt in) | Configured `mutate` globs (incremental mode opt in) |
+| Test runners | Vitest (`>=4.1.0 <6.0.0` in Node mode), `node:test`, `bun test` | Jest, Mocha, Jasmine, Karma, Cucumber, Vitest 2+, Command runner |
+| Distribution | Single Rust binary with a built-in parser | npm packages with runner and checker plugins |
+| TypeScript 7 | Supported natively (no `typescript` peer constraint) | Depends on TypeScript checker plugin peer ranges |
+| File isolation | Serves mutated files through an overlay in the cache directory | Copies project files into a temporary sandbox directory |
+| Pull request output | Sticky comment, inline review comments, annotations, summary, CodeClimate | Reports via CLI, HTML, JSON, or Stryker Dashboard |
+| Score formula | Tested mutants only (`no_coverage` reported separately as `Coverage`) | Total score includes `NoCoverage` in the denominator |
+| Toolchain scope | Shared config and graph with dead code, duplication, complexity, and boundaries | Dedicated mutation testing framework |
+
+## Where fallow fits better
+
+### Native pull request workflow
+
+Fallow scopes mutation testing to changed lines by default using `--changed-since`, `--diff-file`, or `--diff-stdin`. Add `--function-scope` when you want a signature or parameter edit to mutate the enclosing function body.
+
+The [GitHub Action](/integrations/ci-github#mutation-testing) and [`fallow report --mutation-report`](/cli/report#mutation-results) wire mutation results straight into your pull request with no third-party wrapper:
+
+- A sticky pull request comment and job summary with score, coverage, and mutant counts.
+- Inline pull request review comments or GitHub annotations on changed lines using the [`fallow/mutation-survived`](/rules/mutation-survived) rule.
+- CodeClimate JSON output for GitLab merge request widgets.
+- [`fallow mutation tasks --format markdown`](/cli/mutation#tasks) (or `--format json`) to hand open survivors to a developer or coding agent as one batch.
+- [`fallow mutation inspect --replay`](/cli/mutation#replay-a-mutant) to find concrete witness inputs where the original function and the mutant return different values.
+- [`fallow mutation export`](/cli/mutation#export) to write open `mutation-testing-report-schema` v2 JSON for external mutation dashboards.
+
+### No peer-dependency lock-in
+
+Fallow runs as a standalone Rust binary with its own parser. It does not live inside `devDependencies` with `typescript <7` or runner peer constraints, so upgrading to TypeScript 7 or Vitest 4.1 to 5 does not require an isolated toolchain. Vitest (`>=4.1.0 <6.0.0`), `node:test` (Node.js `>=22.23.0 <27.0.0`), and `bun test` (Bun `>=1.4.0 <2.0.0`) work out of the box without installing community runner plugins.
+
+### Overlay execution and monorepo imports
+
+Fallow keeps your working tree untouched without copying the repository into a temporary sandbox directory. It writes instrumented files into its cache directory and serves them to the test runner through an overlay. That avoids tree-copy overhead and symlink breakage in large repositories. In monorepos, cross-workspace imports resolve directly from their real paths without custom preload scripts.
+
+### Static-mutant scoping and Vitest worker reuse
+
+A static mutant runs at module load time, such as an exported constant initializer. Fallow uses its module graph to run a static mutant only against the test files that statically reach that module, rather than running the full suite. When that first run already executes every covering test file, fallow skips the redundant confirmation retry for a static survivor.
+
+Under Vitest, fallow reuses worker processes across mutants whenever Vitest `isolate` is not set to `false`.
+
+### Signal, determinism, and budget controls
+
+Fallow includes controls to keep pull request runs fast, deterministic, and safe:
+
+| Control | What it does |
+|:--|:--|
+| `--plan` | Builds the full mutant plan and checks runner compatibility in under a second without executing project code. |
+| `--typecheck` | Type-checks surviving mutants with [type-aware analysis](/analysis/type-aware). Type-invalid survivors become `compile_error` and leave the score. Redundant `?.` or `??` survivors receive an advisory `equivalence_hint`. |
+| `--time-budget`, `--max-mutants`, `--mutants-per-line` | Caps total wall time, covered mutant count, or mutants per source line. |
+| `--repeat-dry-run` | Runs the dry run twice before executing mutants and excludes nondeterministic tests as baseline failures. |
+| [`fallow mutation test-run`](/guides/mutation-test-run) | Wraps your CI Vitest command so `fallow mutation` reuses the dry-run coverage facts from that test step. |
+| Default side-effect pruning | Skips mutants inside functions that directly call file system, child process, network, or database write APIs. Pass `--allow-side-effects` on the CLI to opt in (config files reject this key). |
+
+### One toolchain and config file
+
+Mutation testing shares `.fallowrc.json` (or `fallow.toml`), the module graph, and the CI action with fallow's dead-code, duplication, complexity, and architecture boundary checks. Teams do not maintain a second configuration graph or separate CI integration.
+
+## Where StrykerJS fits better
+
+### Broader runner and ecosystem support
+
+StrykerJS supports Jest, Mocha, Jasmine, Karma, Cucumber, Vitest 2 and 3, and a generic Command runner. The Stryker project also maintains separate implementations for .NET and Scala.
+
+Fallow supports Vitest (`>=4.1.0 <6.0.0` in Node mode), `node:test`, and `bun test` only. If your test suite runs on Jest, Mocha, Jasmine, or Vitest 2 or 3, stay on StrykerJS.
+
+### Heavy database-backed `bun test` suites
+
+Fallow's `bun-test` runner spawns a separate `bun test` process for each covering test file on each mutant (tracked in [fallow#6124](https://github.com/fallow-rs/fallow/issues/6124)) and does not cache confirmed timeouts (tracked in [fallow#6125](https://github.com/fallow-rs/fallow/issues/6125)). On database-heavy Bun suites where process startup and database setup dominate runtime, StrykerJS with `@hughescr/stryker-bun-runner` can finish faster.
+
+### Maturity and full-repository campaign options
+
+StrykerJS has years of production use across a wide range of setups and provides features that fallow does not expose today:
+
+- A built-in interactive HTML reporter (fallow writes `mutation-testing-report-schema` v2 JSON via `fallow mutation export`).
+- An `ignoreStatic` toggle to skip all module-load mutants (tracked in [fallow#6131](https://github.com/fallow-rs/fallow/issues/6131)).
+- Per-campaign `mutate` include and ignore globs in config (tracked in [fallow#6130](https://github.com/fallow-rs/fallow/issues/6130)).
+
+## How the mutation score differs
+
+Do not compare fallow's `Score` line directly against StrykerJS's default total score without checking `NoCoverage` counts.
+
+- **Fallow** reports two separate numbers:
+  - `summary.score`: `(killed + timeout) / (killed + timeout + survived)`. Unreached mutants (`no_coverage`) stay out of the denominator so capped `--max-mutants` runs still report a valid score for the mutants that ran.
+  - `summary.coverage`: `covered / (covered + no_coverage)`. This tracks how much of the planned surface your tests reach.
+- **StrykerJS** counts `NoCoverage` in the denominator of its default break threshold: `(killed + timeout) / (killed + timeout + survived + no_coverage)`.
+
+To compare the two tools honestly on the same commit:
+
+1. Compare fallow's `summary.score` against StrykerJS's covered mutation score.
+2. To approximate StrykerJS's total score from a complete fallow run (no `--max-mutants` or `--time-budget` cutoff), multiply `summary.score` by `summary.coverage`.
+3. When you load `fallow mutation export` into a mutation dashboard, the dashboard includes `NoCoverage` in its total score, so the dashboard score matches StrykerJS's formula and can read lower than fallow's `Score` line.
+
+A separate minimum coverage gate (`--min-coverage`) is tracked in [fallow#6142](https://github.com/fallow-rs/fallow/issues/6142).
+
+## Try fallow advisory on one pull request alongside Stryker
+
+Keep your existing StrykerJS nightly or scheduled workflow running. Add a non-blocking fallow job on pull requests to compare survivor signal and runtime on real changes before switching any gate.
+
+First, preview a local changed-code plan without running any tests:
+
+```bash
+npx fallow mutation --plan
+```
+
+Then add an advisory GitHub Actions workflow. It mutates only lines changed by the pull request, posts results in a sticky comment, omits `mutation-min-score`, and sets `fail-on-issues: false` so it never blocks a merge:
+
+```yaml
+# .github/workflows/fallow-mutation-advisory.yml
+name: Fallow mutation (advisory)
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+jobs:
+  mutation-advisory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - uses: fallow-rs/fallow@v3
+        with:
+          command: audit
+          mutation: true
+          mutation-scope: changed
+          mutation-time-budget: 10m
+          comment: true
+          fail-on-issues: false
+```
+
+If your repository uses Vitest and you want to avoid running the test suite twice, add `fallowMutation()` from `fallow/vitest` to your Vitest config and pass `mutation-test-command: npx vitest run` to the action. See [Run Vitest once for mutation testing](/guides/mutation-test-run).
+
+## Map `stryker.config.mjs` to `.fallowrc.json` and CLI flags
+
+Fallow reads `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml` (not `fallow.json`). Translate your StrykerJS settings using this table:
+
+| `stryker.config.mjs` | Fallow config (`.fallowrc.json`) or CLI flag |
+|:--|:--|
+| `testRunner` | [`mutation.runner`](/reference/config-health#mutation-runner) (`"auto"`, `"vitest"`, `"node-test"`, or `"bun-test"`). |
+| `vitest.configFile` | [`mutation.runnerConfig`](/reference/config-health#mutation-runnerconfig) or `--runner-config <PATH>`. Use [`mutation.runnerProjects`](/reference/config-health#mutation-runnerprojects) or `--runner-project <NAME>` to select Vitest projects. |
+| `vitest.related` | Built in through fallow's module graph and dry-run mapping. Enable [`mutation.reachSelection`](/reference/config-health#mutation-reachselection) (`"on"`) or `--reach-selection on` to skip dry-running test files proven not to reach any mutant. |
+| `mutate` | Default scope is changed lines since the base ref. Pass positional `[PATH...]` arguments or `--all` for full-repository runs. Per-campaign include and ignore globs are tracked in [fallow#6130](https://github.com/fallow-rs/fallow/issues/6130). |
+| `incremental`, `incrementalFile` | Built-in result cache (`.fallow/mutation/results.json`) and dry-run cache (`.fallow/mutation/dry-runs.json`). Pass `--no-cache` to bypass both. |
+| `concurrency` | [`mutation.concurrency`](/reference/config-health#mutation-concurrency) or `--concurrency <N>`. |
+| `thresholds.break` | [`mutation.minScore`](/reference/config-health#mutation-minscore) or `--min-score <0-100>` (applies to tested mutants only; see [How the mutation score differs](#how-the-mutation-score-differs)). |
+| `checkers: ["typescript"]` | [`mutation.typecheck`](/reference/config-health#mutation-typecheck) (`true`) or `--typecheck`. |
+| `mutator.excludedMutations` | [`mutation.operators`](/reference/config-health#mutation-operators) or `--operators <NAMES>`. This sets the exact operator list, so include every default operator you want to keep. |
+| `ignoreStatic` | No direct toggle ([fallow#6131](https://github.com/fallow-rs/fallow/issues/6131)). Fallow scopes static mutants to statically reaching test files. |
+| `timeoutMS`, `timeoutFactor` | Derived automatically from dry-run duration (`1.5x + 5s` test timeout, plus a `1.5x + 500ms` Vitest CPU loop budget). Cap per-mutant time with [`mutation.mutantTimeCap`](/reference/config-health#mutation-mutanttimecap) or `--mutant-time-cap`, and runner startup with `--setup-timeout`. |
+| `reporters` (`clear-text`, `json`, `html`, `dashboard`) | `--format human` or `--format json`, [`fallow mutation export`](/cli/mutation#export) for `mutation-testing-report-schema` JSON, [`fallow mutation tasks`](/cli/mutation#tasks) for Markdown or JSON batches, and [`fallow report --mutation-report`](/cli/report#mutation-results) for CI comments, reviews, annotations, and CodeClimate. |
+| `disableBail` | `--kill-matrix` (full suite) or `--kill-matrix-for <TARGET>` (named tests). |
+| `dryRunOnly` | `--plan` builds the static mutant plan with no code execution. |
+
+## Related
+
+- [Mutation testing](/analysis/mutation): how `fallow mutation` works, how to inspect survivors, and how to act on findings.
+- [`fallow mutation`](/cli/mutation): full CLI options, subcommands, statuses, and exit codes.
+- [Run Vitest once for mutation testing](/guides/mutation-test-run): reuse Vitest CI test runs for mutation testing.
