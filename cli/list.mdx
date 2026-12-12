@@ -27,6 +27,8 @@ fallow list [OPTIONS] [PATH]
 |:--|:--|
 | `[PATH]` | Limit listed files, entry points, and entry weights to this file or directory (default: whole project). Fallow still builds the full project graph |
 
+### Sections {#options-sections}
+
 | Option | Description |
 |:--|:--|
 | `--entry-points` | Show discovered entry points |
@@ -35,6 +37,7 @@ fallow list [OPTIONS] [PATH]
 | `--boundaries` | Show architecture boundary zones, rules, and file counts per zone |
 | `--workspaces` | Show monorepo workspaces and discovery diagnostics (malformed `package.json`, unmatched globs, or missing `tsconfig` references) |
 | `--entry-weight` | Show the startup import weight of each runtime entry point in source bytes (not bundle size). Reports modules and source bytes loaded eagerly before the entry point runs, modules behind `import()` or workers, packages on the startup path, and single imports that keep the most bytes eager. |
+| `--affected-tests` | List the test files that reach a file changed since `--base <REF>` through imports. A fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. |
 
 Shared [global options](/cli/global-flags) are grouped under [Project](/cli/global-flags#options-project), [Output](/cli/global-flags#options-output), [Scope](/cli/global-flags#options-scope), [Baselines](/cli/global-flags#options-baselines), [Gates](/cli/global-flags#options-gates), [Duplication](/cli/global-flags#options-duplication), [Type-aware](/cli/global-flags#options-type-aware), [Performance](/cli/global-flags#options-performance).
 
@@ -274,7 +277,39 @@ src/main.ts: +1 / -1 eager (12 -> 12 eager modules, 1 edited)
 
 `--base <REF>` (the global `--changed-since` flag) compares the eager closure of each runtime entry with the merge base of the git ref and `HEAD`, as `fallow audit` does. Fallow analyzes that commit in a temporary git worktree, so the run takes longer. The comparison uses module paths, not byte totals. A swap of two modules with the same size therefore shows one added and one removed module. Each added module has one import chain from the entry, and the import that brought it in.
 
-The rows cover the runtime entries of both revisions. A renamed entry is one row. In JSON, `entry_weight.base_comparison` contains `base_ref` and `entries`. Each entry has the shape of a `critical_entries` row of [`fallow audit --brief`](/cli/audit): `selector`, `status` (`measured`, `added_entry`, or `removed_entry`), `base_eager_modules`, `head_eager_modules`, `added_eager`, `removed_eager`, `changed_eager`, and a count for each list. The comparison counts project modules only, never package code or execution time, and it does not change the exit code. A ref that git cannot resolve exits with code 2. Without `--entry-weight`, `fallow list` ignores `--base` with a warning.
+The rows cover the runtime entries of both revisions. A renamed entry is one row. In JSON, `entry_weight.base_comparison` contains `base_ref` and `entries`. Each entry has the shape of a `critical_entries` row of [`fallow audit --brief`](/cli/audit): `selector`, `status` (`measured`, `added_entry`, or `removed_entry`), `base_eager_modules`, `head_eager_modules`, `added_eager`, `removed_eager`, `changed_eager`, and a count for each list. The comparison counts project modules only, never package code or execution time, and it does not change the exit code. A ref that git cannot resolve exits with code 2. Without `--entry-weight` or `--affected-tests`, `fallow list` ignores `--base` with a warning.
+
+### Tests that a change affects {#affected-tests}
+
+```bash
+fallow list --affected-tests --base main
+```
+
+This listing gives a fast subset of the test suite for a local run or a pre-push check. It is advisory: keep the full suite in CI. Fallow selects each test file that reaches a file changed since the merge base of `main` and `HEAD`. The changed files also include the working tree changes and the untracked files. A changed test file selects itself. A test that replaces a module with a `vi.mock` factory does not reach that module, the same rule as [`fallow mutation`](/cli/mutation).
+
+Stdout gets one test path per line, relative to the project root. All notes go to stderr, so you can pass stdout to a test runner:
+
+```bash
+fallow list --affected-tests --base main | xargs -r npx vitest run
+fallow list --affected-tests --base main | xargs -r node --test
+fallow list --affected-tests --base main | xargs -r bun test
+```
+
+Some changes can affect any test in a way that no import shows. When the diff touches one of these files, `full_run_required` is true, stdout gets every test file, and stderr names each file and its reason:
+
+| Reason | Changed file |
+|:--|:--|
+| `lockfile` | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb` |
+| `package-manifest` | a `package.json` |
+| `runner-config` | a Vitest, Vite, Jest, AVA, Mocha, Node, or Babel config, `bunfig.toml`, `.babelrc`, `.swcrc`, a `tsconfig*.json`, a config that a test script names, or a module that a runner config imports |
+| `setup-file` | a setup file of the test runner config, a Bun preload file, a file that a test script preloads (`node --import`), or a module that one of them imports |
+| `env-file` | `.env` or `.env.*` |
+| `deleted-source` | a deleted or renamed JavaScript or TypeScript source file |
+| `unresolved-import` | a source file with an import that does not resolve, or an `import()` or `require()` with a computed specifier, such as `import(name)` |
+
+The listing never selects type tests, bench files, or end-to-end specs. An end-to-end spec is a test of a Playwright, Cypress, or WebdriverIO plugin that imports that framework or sits below an `e2e`, `cypress`, or `playwright` directory. It tests the app through a browser or a server, so an import path does not show what it tests. The listing ignores production mode, because it needs the test files. A test can also read a file at run time, for example a JSON fixture, and no import shows that.
+
+In JSON, `affected_tests` contains `base`, `full_run_required`, `full_run_reasons` (each with `path` and `reason`), `test_count`, `tests`, `untested_changes`, and `e2e_spec_count`. Each row of `tests` has `path`, `source` (the entry point source, as `--entry-points` reports it), `changed_files` (every changed file that the test reaches), and `chain` (the shortest import chain from the test to one of those files, both ends included; the chain never goes through a module that the test mocks). Each row of `untested_changes` has `path` and a `reason`: `no-test-reaches` or `not-in-graph`. On a full run, `tests` keeps the affected tests only. `--affected-tests` requires `--base` and refuses the other section flags. The exit code is 0 also when a full run is required.
 
 ### Boundaries {#boundaries}
 
@@ -319,6 +354,9 @@ fallow list --plugins
 
 # Show entry points under one directory
 fallow list src/app --entry-points
+
+# List the tests that the changes since main affect
+fallow list --affected-tests --base main
 
 # Show startup import weight as JSON
 fallow list --entry-weight --format json
