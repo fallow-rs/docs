@@ -1,11 +1,11 @@
 ---
 title: "fallow cloud"
-description: "Log in to Fallow Cloud with a read-only API key or remove the stored key with fallow cloud."
+description: "Log in to Fallow Cloud, create a read, live or ingest API key, or remove the stored key with fallow cloud."
 keywords: ["fallow cloud", "cloud login", "device flow", "api key", "cli reference"]
 icon: "cloud"
 ---
 
-Log this machine in to Fallow Cloud with a read-only API key, or remove the stored key.
+Log this machine in to Fallow Cloud with a read-only API key, create a key of another type for uploads or the beacon, or remove the stored key.
 
 For Fallow Cloud setup, see the [Fallow Cloud docs](https://docs.fallow.cloud).
 
@@ -25,7 +25,7 @@ fallow cloud [OPTIONS] <COMMAND>
 
 | Subcommand | Description |
 |:--|:--|
-| [`login`](#login) | Log in with the device flow and save a read-only API key |
+| [`login`](#login) | Log in with the device flow and save a read-only API key, or write a key of another type to a file |
 | [`logout`](#logout) | Remove the stored API key from the keychain and credentials file |
 
 {/* generated:end */}
@@ -44,14 +44,39 @@ fallow cloud login [OPTIONS]
 
 {/* generated:start cli-options cloud login */}
 
-| Option | Description |
-|:--|:--|
-| `--machine-name <NAME>` | Label for this machine shown in the Fallow Cloud dashboard. Defaults to the host name |
-| `--api-url <URL>` | Fallow Cloud API base URL. Defaults to `$FALLOW_API_URL`, or `https://api.fallow.cloud` |
+| Option | Default | Description |
+|:--|:--|:--|
+| `--machine-name <NAME>` |  | Label for this machine shown in the Fallow Cloud dashboard. Defaults to the host name |
+| `--key-type <TYPE>` | `read` | Type of the API key. `read` is stored for the CLI. Values: `read`, `live`, `ingest`, `server_ingest`. |
+| `--key-name <NAME>` |  | Name of the key in the Fallow Cloud key list, 1 to 64 characters. Fallow Cloud adds `(fallow cloud login, <type>)` to the name |
+| `--key-out <PATH>` |  | Write the key to this new file (mode 0600 on Unix), instead of the credential store. Refuses a path that exists. |
+| `--api-url <URL>` |  | Fallow Cloud API base URL. Defaults to `$FALLOW_API_URL`, or `https://api.fallow.cloud` |
 
 {/* generated:end */}
 
 Only an organization owner can approve a key. If a member approves the code, fallow stores no key and exits with code 2. The key starts with `fallow_read_k1_`, can read production data (such as for [`fallow inspect --cloud`](/cli/inspect#production-data)), and cannot upload. The dashboard lists it under **Settings > API keys** as `fallow cloud login (<machine name>)`.
+
+#### Key types {#key-types}
+
+`--key-type` selects the key that the login creates. Each type needs the approval of an organization owner.
+
+| Type | Prefix | Use | Saved to |
+|:--|:--|:--|:--|
+| `read` (default) | `fallow_read_k1_` | Read production data, for example with `fallow inspect --cloud`. | The keychain or the credentials file, or the `--key-out` file. |
+| `live` | `fallow_live_k1_` | Full access: inventory, source map and deployment uploads. | The `--key-out` file only. |
+| `ingest` | `fallow_pub_k1_` | The browser beacon. The key is publishable. | The `--key-out` file only. |
+| `server_ingest` | `fallow_srv_k1_` | A server beacon. Keep the key secret. | The `--key-out` file only. |
+
+Every type except `read` needs `--key-out <PATH>`. fallow creates the file before it contacts Fallow Cloud, so a path that exists or a folder that is not writable stops the login before a key exists. The file holds the key and one newline. On Unix it has mode 0600. On Windows it gets the access rights of its folder. If the login ends without a key, fallow removes the empty file.
+
+```bash
+fallow cloud login --key-type live --key-name deploy --key-out ./fallow-live.key
+FALLOW_API_KEY="$(cat ./fallow-live.key)" fallow coverage upload-inventory
+```
+
+`--key-name` sets the name in **Settings > API keys**. Fallow Cloud adds `(fallow cloud login, <type>)`, so the example key shows as `deploy (fallow cloud login, live)`. Without `--key-name`, a `live`, `ingest` or `server_ingest` key shows as `fallow cloud login (<machine name>, <type>)`.
+
+fallow never prints a key of any type. It saves a key only when the key matches the requested type.
 
 Before approving, compare the approval page with your terminal. The page shows when the CLI requested the code, the request's network, whether it matches your browser's network, and the server region that received it. Because the CLI supplies the machine name and client name itself, neither proves who started the login. Never approve a code you did not start.
 
@@ -60,7 +85,7 @@ Before approving, compare the approval page with your terminal. The page shows w
 Fallow Cloud creates the key when the CLI receives approval and sends it once. If that response does not reach the CLI (for example, due to a network failure), the login fails while the key remains valid in Fallow Cloud. To recover:
 
 1. Open **Settings > API keys** in the dashboard.
-2. Revoke the key `fallow cloud login (<machine name>)`. Its last use shows "Never".
+2. Revoke the key that the error message names, for example `fallow cloud login (<machine name>)`. Its last use shows "Never".
 3. Run `fallow cloud login` again.
 
 Fallow stores the key under the `fallow-cloud` service with the API URL as the account:
@@ -112,7 +137,7 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 
 ## Output
 
-`fallow cloud login` prints `Open <URL> and enter the code <CODE>`, followed by the machine name and `Waiting for approval...`. Once approved, it prints `Logged in. Stored the read-only key <prefix>... in <store>.` Fallow never prints the full key.
+`fallow cloud login` prints `Open <URL> and enter the code <CODE>`, followed by the machine name and `Waiting for approval...`. Once approved, it prints `Logged in. Stored a read-only API key <prefix>... in <store>.`, or `Logged in. Wrote a live API key <prefix>... to <path> (mode 0600).` with `--key-out`. Fallow never prints the full key.
 
 ```bash
 fallow cloud logout
@@ -122,7 +147,7 @@ fallow cloud logout
 No stored API key for https://api.fallow.cloud.
 ```
 
-With `--format json`, `login` outputs `kind: "cloud-login"` with `status`, `api_url`, `key_prefix`, `key_name`, and `store`. `logout` outputs `kind: "cloud-logout"` with `api_url`, `removed_from_keychain`, and `removed_from_credentials_file`.
+With `--format json`, `login` outputs `kind: "cloud-login"` with `status`, `api_url`, `key_type`, `key_prefix`, `key_name`, `store`, and `key_out`. `store` is `keychain`, `credentials_file`, or `key_out`. `key_out` is the path of the key file, or `null`. `logout` outputs `kind: "cloud-logout"` with `api_url`, `removed_from_keychain`, and `removed_from_credentials_file`.
 
 If the keychain does not confirm removal (for example, because a prompt was denied or timed out, or a keychain tool failed), `logout` reports an incomplete logout and exits with code 2. With `--format json`, it prints an error object containing `error`, `message`, and `exit_code` instead of `kind: "cloud-logout"`. Fallow still removes any matching key for that API URL from the credentials file. Run `fallow cloud logout` again and allow the prompt, or delete the `fallow-cloud` entry from the keychain manually.
 
@@ -143,6 +168,9 @@ fallow cloud login
 
 # Log in with another name for this machine
 fallow cloud login --machine-name ci-runner-1
+
+# Create a live key for uploads and write it to a new file
+fallow cloud login --key-type live --key-name deploy --key-out ./fallow-live.key
 
 # Remove the stored key
 fallow cloud logout
