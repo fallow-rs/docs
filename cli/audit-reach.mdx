@@ -1,0 +1,92 @@
+---
+title: "fallow audit reach"
+description: "How the review brief of fallow audit reports the test reach of changed exports and the eager closure of critical entries."
+keywords: ["fallow audit", "review brief", "test reach", "critical entry", "eager imports", "startup", "cli reference"]
+icon: "terminal"
+---
+
+This page describes two sections of the [review brief](/cli/audit#review-brief-and-decision-surface) of [`fallow audit`](/cli/audit): `test_reach` and `critical_entries`.
+
+## Test reach {#test-reach}
+
+`test_reach` covers every value export whose declaration overlaps an added line, excluding type-only exports, re-exports, and exports in test files. Fallow computes reach from the module graph, so no coverage run is needed.
+
+| `reach` | Meaning |
+|:--|:--|
+| `direct` | A test file uses the export directly. |
+| `transitive` | Tests reach the export only through other modules. |
+| `mocked-only` | Only tests that replace a module on the import path with a closed `vi.mock` or `jest.mock` factory reach the export, so the real code never runs in those tests. |
+| `none` | Tests load the file, but no module reached by tests uses the export. |
+| `none-file` | No test loads the file. |
+| `framework` | A framework reads the export as literal config, such as the Next.js `revalidate` option. |
+
+- `status`: `measured`, or `no-tests` if the project has no test files (in which case every export counts as `none-file` and `exports` is empty).
+- `masking`: `active` if any test uses a closed mock factory, `no-mocks` if none does, and `capped` above 1024 distinct mock sets (under `capped`, mocked modules count as reached).
+- `total` and `counts`: total changed value exports and per-`reach` counts.
+- `exports`: up to 25 rows needing attention, ordered `mocked-only`, `none`, `none-file`, `transitive`. Each row has `file`, `export_name`, `line`, `reach`, and `change` (`new` or `modified`). `mocked-only` rows also include `tests`, `tests_total`, `test_changed`, and `mocked_targets`. `exports_omitted` counts remaining rows.
+- `e2e_runner`: `true` if the project uses Playwright or Cypress. Because end-to-end tests do not import source files, `reach` values do not reflect them.
+
+Treat unknown `reach` values as needing attention. Changes inside an unexported helper do not count for the exports that call it. An automock without a factory (`vi.mock('./x')`) counts as reached. A file reached only by a setup file or an `import type` gets `none-file`.
+
+## Critical entries {#critical-entries}
+
+`--critical-entry <PATH>` selects an entry module, for example the startup file of an app or a server. The flag is repeatable. It needs `--brief` or `fallow review`. Without the brief, the audit exits with code 2.
+
+For each selected entry, the brief compares the eager closure on the base revision with the eager closure on the head revision. The eager closure holds the project modules that load before the entry runs: the modules that static, value-carrying imports reach. These imports are not in the closure:
+
+- type-only imports;
+- `import()` and other lazy loads;
+- worker, fork and loader-hook loads;
+- declaration files.
+
+The comparison uses the path of each module relative to the project root. Package code is not in the closure. The section reports static reachability only. It says nothing about the execution time of a module. It never changes the verdict or the exit code. For a hard gate on startup weight, use [`fallow list --entry-weight --fail-on-regression`](/cli/list).
+
+The path of a selector is relative to the project root, also when the run has a positional `PATH` or a workspace scope. When no module has the exact path, a selector without an extension matches each module with that path and any extension. For example, `src/main` matches `src/main.ts`. Use this form when a change renames `main.js` to `main.ts`. A directory does not match its `index` file.
+
+```bash
+fallow review --critical-entry src/main.ts --critical-entry src/server
+```
+
+`critical_entries.entries` has one row for each selector, in the order of the flags:
+
+| Field | Content |
+|:--|:--|
+| `selector` | The selector, relative to the project root, with forward slashes. |
+| `status` | `measured`, `added_entry`, `removed_entry`, `unresolved`, `unreachable`, `ambiguous`, or `not_measured`. |
+| `reason` | Why the run did not compare the entry: `no_analysis` (the change has no analyzed file) or `no_base` (no base snapshot). Only with `not_measured`. |
+| `base_path`, `head_path` | The module that the selector matched on each revision. |
+| `base_eager_modules`, `head_eager_modules` | Modules in the eager closure on each revision, the entry included. |
+| `candidates` | The modules that match a selector without an extension. Only with `ambiguous`. |
+| `added_eager`, `added_eager_count` | Modules that are eager on head and were not eager on base. |
+| `removed_eager`, `removed_eager_count` | Modules that were eager on base and are not eager on head. |
+| `changed_eager`, `changed_eager_count` | Changed files that are eager on both revisions. |
+
+The module lists are present only with `measured`. Each list holds at most 25 modules, sorted by path. Its count field keeps the full number.
+
+| `status` | Meaning |
+|:--|:--|
+| `measured` | One module matches on a base and on head, and a runtime entry point loads it on head. |
+| `added_entry` | The module exists on head only. |
+| `removed_entry` | The module exists on base only. |
+| `unresolved` | No module matches on either revision. |
+| `unreachable` | The module exists on head, but no runtime entry point loads it. A route over type-only imports loads nothing. |
+| `ambiguous` | More than one module matches a selector without an extension. Pass the full path. |
+| `not_measured` | The run has no module graph for one revision. See `reason`. |
+
+Each `added_eager` item has:
+
+- `path`: the module.
+- `witness`: one shortest eager import chain on head, from the entry to the module.
+- `new_edge`: the import after the last module on the witness that a base loads eagerly, with `importer`, `line` and `target`. Its importer was eager on base, and its target was not. The line is the line of the first binding of the import. An import without a source position, such as an `import.meta.glob` match, has no `line`.
+
+When the change merges another branch, a module that one of the merged bases loads eagerly does not count as added. A module that one of them does not load eagerly does not count as removed. An entry that only a merged base has is compared with that base.
+
+A selector that names the new path of a file that the change renamed matches the old path on the base revision. `base_path` then shows the old path.
+
+The human brief prints one line for each entry, and one line for each listed module:
+
+```text
+  critical entries:
+    src/index.ts: +1 / -0 eager (50 -> 51 eager modules, 37 edited)
+      + src/utils/internal/staged-headers.ts  via src/utils/cache.ts:4
+```
