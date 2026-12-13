@@ -895,6 +895,37 @@ const firstLinkTo = (prose, ownRoute, route) => {
   return -1;
 };
 
+/** The terms that end with `term` and qualify it, for example "review verdict" for "verdict". */
+const qualifiedTerms = (term, terms) =>
+  terms.filter((other) => other.term.toLowerCase().endsWith(` ${term.toLowerCase()}`));
+
+const termUse = (term, body) => new RegExp(`(?<![\\w-])${termPattern(term)}(?![\\w-])`, "iu").exec(body);
+const SECTION_HEADING = /^[ \t]{0,3}##[ \t]/gmu;
+
+/** The offset of the next `##` heading after `offset` in `prose`, or the end of the page. */
+const sectionEnd = (prose, offset) => {
+  SECTION_HEADING.lastIndex = offset;
+  const next = SECTION_HEADING.exec(prose);
+  return next === null ? prose.length : next.index;
+};
+
+/**
+ * The first use of `term` on its own in `body`, or null. A use inside a
+ * longer term that ends with `term` does not count. After a longer term,
+ * the short form has the meaning of the longer term up to the next `##`
+ * heading of `prose`, so a use there does not count either.
+ */
+const firstOwnUse = (term, terms, body, prose) => {
+  let masked = body;
+  for (const { term: other } of qualifiedTerms(term, terms)) {
+    for (const match of body.matchAll(new RegExp(`(?<![\\w-])${termPattern(other)}(?![\\w-])`, "giu"))) {
+      const end = sectionEnd(prose, match.index);
+      masked = masked.slice(0, match.index) + blankKeepingLines(masked.slice(match.index, end)) + masked.slice(end);
+    }
+  }
+  return termUse(term, masked);
+};
+
 /**
  * Checks that a page in a term-link scope links to the owner page of a term at the first
  * use of the term. The link is in the same paragraph as the first use, or
@@ -913,7 +944,7 @@ export const checkTermLinks = (termsMd, pages) => {
     const ofPage = [];
     for (const { term, owner } of terms) {
       if (owner === path || AMBIGUOUS_TERMS.has(term)) continue;
-      const use = new RegExp(`(?<![\\w-])${termPattern(term)}(?![\\w-])`, "iu").exec(body);
+      const use = firstOwnUse(term, terms, body, prose);
       if (use === null) continue;
       const route = owner.replace(/\.mdx$/u, "");
       const link = firstLinkTo(prose, ownRoute, route);
