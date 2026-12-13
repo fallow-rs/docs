@@ -5,9 +5,9 @@ keywords: ["workspaces", "monorepo", "npm workspaces", "pnpm workspaces", "cross
 icon: "folder-tree"
 ---
 
-A monorepo contains multiple packages that import from one another. An export used only by a sibling package is still used, so fallow analyzes every workspace together in a single graph to trace cross-package imports. It also warns you when a folder with a `package.json` isn't declared as a workspace, since otherwise that folder's files would show up as unused.
+A monorepo holds packages that import from each other. An export that only another package uses is still used. So fallow analyzes all workspaces together, in one graph, and follows the imports between packages. Fallow also warns you when a folder with a `package.json` is not a declared workspace. Fallow does not read the [entry points](/concepts/entry-points) of such a folder, so its files show as unused.
 
-Because the demo project has only one package, this page uses a small monorepo with two declared packages and one undeclared folder:
+The demo project has only one package. This page uses a small monorepo with two declared packages and one folder that is not declared:
 
 ```text
 package.json                    "workspaces": ["packages/*"]
@@ -23,11 +23,11 @@ tools/codegen/index.js
 
 ## The problem
 
-`packages/web` imports `Button` from `@acme/ui`. Analyzing each package in isolation sees no references to `Button` inside `packages/ui` and flags it as unused, even though deleting it breaks the web app. On top of that, without knowing where packages live, fallow wouldn't know that `packages/web/src/main.ts` is an [entry point](/concepts/entry-points).
+`packages/web` imports `Button` from `@acme/ui`. An analysis of one package at a time finds no reference to `Button` in `packages/ui`, and reports it as unused. But if you delete it, the web app breaks. Also, when fallow does not know where the packages are, it does not know that `packages/web/src/main.ts` is an [entry point](/concepts/entry-points).
 
 ## Workspaces
 
-To avoid both mistakes, fallow discovers your workspaces first. A **workspace** is a single package in a monorepo declared by your package manager's workspace patterns. Fallow combines workspace definitions from all of these sources:
+To prevent the two mistakes, fallow finds your workspaces first. A **workspace** is one package of a monorepo, as the workspace patterns of the package manager declare it. Fallow combines the workspaces from all of these sources:
 
 | Source | Example |
 |:--|:--|
@@ -37,9 +37,9 @@ To avoid both mistakes, fallow discovers your workspaces first. A **workspace** 
 | Root `tsconfig.json` `references` field | `"references": [{ "path": "./packages/core" }]` |
 | `link:` and `file:` dependencies in the root `package.json` | `"@acme/ui": "link:./packages/ui"` |
 
-If your repository declares no workspace patterns, fallow falls back to any folder containing a `package.json` up to two levels beneath the root. You can also add patterns through [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) in your config file.
+When your repository declares no workspace patterns, fallow uses each folder with a `package.json`, at most two levels under the root. You can also add patterns with [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) in your [config file](/configuration/overview).
 
-To verify which workspaces fallow detected, run:
+To see the workspaces that fallow found, run:
 
 ```bash
 npx fallow list --workspaces
@@ -53,11 +53,11 @@ Discovered 2 workspaces
   - Directory 'tools/codegen' contains package.json but is not declared as a workspace. Add it to package.json workspaces or pnpm-workspace.yaml, or add it to ignorePatterns.
 ```
 
-The `internal dep` label marks any workspace that another workspace depends on.
+The `internal dep` label marks a workspace that another workspace depends on.
 
 ## How fallow analyzes a monorepo
 
-Once fallow knows your workspaces, it builds a single [module graph](/concepts/entry-points#the-module-graph) spanning all of them. In the diagram below, each box is a directory with its own `package.json`, and arrows represent imports, including the cross-package import of `@acme/ui`:
+When fallow knows your workspaces, it builds one [module graph](/concepts/entry-points#the-module-graph) for all of them. In the diagram below, each box is a directory with its own `package.json`. The arrows are imports, also the import of `@acme/ui` from another package:
 
 ```mermaid
 flowchart LR
@@ -78,20 +78,20 @@ flowchart LR
   uiIndex --> badge
 ```
 
-Each workspace contributes three things to that graph:
+Each workspace adds three things to the graph:
 
-- **Entry points.** Fallow reads each workspace's `package.json` fields and scripts relative to that workspace directory. Here, `packages/ui/src/index.ts` comes from `exports` and `packages/web/src/main.ts` comes from `main`. If a field points at build output like `./dist/index.js`, fallow maps it back to the matching source file under `src/`.
-- **Plugins.** Fallow enables [plugins](/concepts/plugins) per workspace from each workspace's own `package.json`. Installing Vitest in `packages/web` registers test files in `packages/web` as entry points without affecting `packages/ui`.
-- **Imports between packages.** Importing `@acme/ui` resolves through the package manager's symlink in `node_modules` straight to the source files inside `packages/ui`, recording usage there. Make sure you've run your package manager's install step before running fallow, and list the dependency in the importing workspace's `package.json` (otherwise fallow flags an unlisted dependency). See [Workspace configuration](/configuration/workspaces#details) for details on symlinks, `exports` subpaths, output directories, and path aliases.
+- **Entry points.** Fallow reads the `package.json` fields and scripts of each workspace, relative to the workspace directory. Here, `packages/ui/src/index.ts` comes from `exports`, and `packages/web/src/main.ts` comes from `main`. When a field points to build output such as `./dist/index.js`, fallow maps it back to the matching source file under `src/`.
+- **Plugins.** Fallow turns on [plugins](/concepts/plugins) for each workspace from the `package.json` of that workspace. When you install Vitest in `packages/web`, the test files in `packages/web` become entry points. `packages/ui` does not change.
+- **Imports between packages.** An import of `@acme/ui` resolves through the symlink of the package manager in `node_modules`, to the source files in `packages/ui`. Fallow records the use there. Run the install step of your package manager before you run fallow. List the dependency in the `package.json` of the workspace that imports it, or fallow reports an unlisted dependency. [Workspace configuration](/configuration/workspaces#details) gives the details about symlinks, `exports` subpaths, output directories and path aliases.
 
-Because `packages/ui/src/index.ts` is an entry point, fallow treats it as the package's public API and doesn't flag its exports, including `Badge` even though nothing imports it. Meanwhile, nothing reaches `old-card.ts` or `tools/codegen/index.js` (because fallow skipped `tools/codegen/package.json`), so both are reported as unused.
+`packages/ui/src/index.ts` is an entry point, so fallow treats it as the public API of the package. Fallow does not report its exports, also not `Badge`, which no file imports. No file imports `old-card.ts`. Fallow did not read `tools/codegen/package.json`, so `tools/codegen/index.js` is not an entry point. Fallow reports both files as unused.
 
 ## What fallow reports for each package
 
-Even though fallow builds one combined graph, every finding still maps back to a specific workspace, either through a file path or a `package.json`:
+Fallow builds one graph, but each [finding](/concepts/findings) belongs to one workspace, through a file path or a `package.json`:
 
-- File-based findings (such as unused files or unused exports) include the full file path, showing which workspace they belong to.
-- Dependency findings point to a specific workspace's `package.json`. Unused dependencies name the `package.json` declaring them, and unlisted dependencies flag imports missing from the importing workspace's `package.json`.
+- File findings, for example [unused files](/rules/unused-file) and [unused exports](/rules/unused-export), show the full file path. The path shows the workspace.
+- Dependency findings point to the `package.json` of one workspace. An unused dependency names the `package.json` that declares it. An unlisted dependency is a package that a workspace imports, but that the `package.json` of that workspace does not declare.
 
 ```bash
 npx fallow dead-code
@@ -113,10 +113,10 @@ npx fallow dead-code
 
 ## Scope the report
 
-In a large monorepo, you often want findings for just one workspace or the workspaces affected by a branch. Fallow still analyzes the entire repository, and these flags filter only the reported output:
+In a large monorepo, you often want the findings of one workspace, or of the workspaces that a branch changes. Fallow still analyzes the full repository. These flags filter only the report:
 
-- `--workspace <name>` limits the report to matching workspaces, accepting a package name, path, or glob such as `@acme/ui` or `apps/*`.
-- `--changed-workspaces <ref>` limits the report to workspaces with file changes since the given git ref.
+- `--workspace <name>` keeps only the matching workspaces. It takes a package name, a path or a glob, for example `@acme/ui` or `apps/*`.
+- `--changed-workspaces <ref>` keeps only the workspaces with changed files since the git ref.
 
 ```bash
 npx fallow dead-code --workspace @acme/web
@@ -128,20 +128,20 @@ npx fallow dead-code --workspace @acme/web
   Listed in dependencies but never imported
 ```
 
-Because fallow still builds the full graph, scoping the report to `@acme/ui` still sees that `packages/web` imports `Button`. You can't pass `--workspace` and `--changed-workspaces` together.
+Fallow still builds the full graph. So a report for `@acme/ui` still knows that `packages/web` imports `Button`. You cannot use `--workspace` and `--changed-workspaces` together.
 
 ## A package that fallow does not find
 
-The most common monorepo pitfall is a package left out of your workspace patterns. Because fallow doesn't read its `package.json` for entry points, its files show up as unused, just like `tools/codegen/index.js` above.
+The most frequent monorepo problem is a package that your workspace patterns do not include. Fallow does not read its `package.json` for entry points, so its files show as unused, as `tools/codegen/index.js` above.
 
-Run `fallow list --workspaces` to spot the cause: any directory containing a `package.json` outside your workspace patterns triggers a discovery diagnostic. Fix it in one of three ways:
+Run `fallow list --workspaces` to find the cause. Each directory with a `package.json` outside your workspace patterns gives a discovery diagnostic. Fix it in one of three ways:
 
 - Add the directory to your package manager's workspace patterns.
-- Add it to [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) in your config file if your package manager shouldn't install it.
-- Add it to `ignorePatterns` if fallow shouldn't analyze it at all.
+- Add it to [`workspaces.patterns`](/reference/config-workspaces#workspaces-patterns) in your config file, when your package manager must not install it.
+- Add it to `ignorePatterns`, when fallow must not analyze it.
 
 ## Next
 
-- Next: [Dead code](/analysis/dead-code). Find unused files and exports across your repository and workspaces.
-- [Set up fallow in a monorepo](/guides/monorepo): step-by-step monorepo configuration.
+- Next: [Dead code](/analysis/dead-code). Find unused files and exports in your repository and workspaces.
+- [Set up fallow in a monorepo](/guides/monorepo): configure fallow in a monorepo, step by step.
 - [Workspace configuration](/configuration/workspaces): workspace config keys and resolution rules.

@@ -5,45 +5,45 @@ keywords: ["entry points", "reachability", "module graph", "unused files", "unus
 icon: "diagram-project"
 ---
 
-When fallow flags `src/utils/legacy-currency.ts` as an unused file, you want to know why before deleting it. Fallow marks a file as unused when no entry point can reach it. Every dead code finding comes from walking imports starting at those entry points, so once you understand that walk, you can predict fallow's output and spot when it needs extra configuration.
+Fallow reports `src/utils/legacy-currency.ts` as an [unused file](/rules/unused-file). Before you delete it, you want to know why. A file is unused when no entry point reaches it. Each dead code [finding](/concepts/findings) comes from a walk over the imports that starts at the entry points. When you know that walk, you can predict the result of fallow and see when it needs more configuration.
 
 The examples below use the demo project from the [first run](/quickstart): a small shop app with `"main": "src/index.ts"` in `package.json`, a `seed` script running `scripts/seed.js`, and a Vitest test at `src/math.test.ts`.
 
 ## The problem
 
-No file imports `legacy-currency.ts`, so it looks unused. Then again, nothing imports `src/index.ts` either, even though it's the starting point of the app.
+No file imports `legacy-currency.ts`, so it looks unused. But no file imports `src/index.ts` either, and the app starts there.
 
-Imports alone can't distinguish those two files. Fallow also needs to know where execution begins.
+The imports alone cannot tell the two files apart. Fallow must also know where the code starts to run.
 
 ## The module graph
 
-Before looking for starting points, fallow maps how your files connect. It reads every file and records its imports and exports without executing any code. That map is the **module graph**: files are nodes, and imports are edges between them.
+First, fallow maps how your files connect. It reads each file and records its imports and exports. It does not run the code. That map is the **module graph**: files are nodes, and imports are edges between them.
 
-Re-exports create edges too. A sequence of re-exports forms a re-export chain, which fallow traces back to the file that defines each symbol. Dead code findings come straight from this graph, and other analyses (such as circular dependency detection) read the same graph.
+Re-exports are edges too. A sequence of re-exports is a re-export chain. Fallow follows the chain back to the file that defines each name. Dead code findings come from this graph. Other analyses, for example the check for circular dependencies, read the same graph.
 
 ## Entry points
 
-The graph shows which files import which, not where the application starts. Entry points supply that information. An **entry point** is any file loaded or executed from outside your source code, such as by Node.js, a bundler, a test runner, a framework, or a script.
+The graph shows which file imports which file. It does not show where the app starts. The entry points give that information. An **entry point** is a file that something outside your source code runs or loads, for example Node.js, a bundler, a test runner, a framework or a script.
 
-Fallow discovers entry points from these sources:
+Fallow finds entry points in these sources:
 
 | Source | Example | Label in the list |
 |:--|:--|:--|
 | `package.json` fields | `main`, `module`, `exports`, `bin`, `types`, `typings`, `source`, `browser` | `package.json main`, `package.json bin`, and so on |
 | `package.json` scripts | `"seed": "node scripts/seed.js"` makes `scripts/seed.js` an entry point | `package.json script` |
-| Framework plugins | Next.js pages, Vitest test files | The plugin name, such as `vitest` |
+| Framework [plugins](/concepts/plugins) | Next.js pages, Vitest test files | The plugin name, such as `vitest` |
 | CI files | A file run with `node` in a GitHub workflow or `.gitlab-ci.yml` job | `scripts` |
 | Development container and project files | A file run with `node` by a lifecycle command in `devcontainer.json` or a script in `t3.json` | The path of that file, such as `.devcontainer/devcontainer.json` |
 | Infrastructure files | A file run by a `Dockerfile`, `Procfile`, or `fly.toml` | `infrastructure config` |
-| Your config file | The [`entry`](/reference/config-files#entry) and [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded) keys | `manual entry`, `dynamically loaded` |
+| Your [config file](/configuration/overview) | The [`entry`](/reference/config-files#entry) and [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded) keys | `manual entry`, `dynamically loaded` |
 
-A [plugin](/concepts/plugins) teaches fallow the conventions of a specific framework or tool, adding the files that tool loads implicitly. Run `npx fallow list --plugins` to see which plugins are active.
+A plugin knows the conventions of one framework or tool. It adds the files that the tool loads without an import. Run `npx fallow list --plugins` to see the active plugins.
 
-In scripts, CI files, and `Dockerfile` commands, fallow parses each command. Files executed by a runtime like `node` or `tsx` become entry points; files merely passed to a formatter, linter, or file utility like `cp` don't. To ignore files referenced by a specific command, add that command's name to [`ignoreCommandEntries`](/reference/config-dead-code#ignorecommandentries). [Option details of `fallow list`](/cli/list#option-details) documents the exact rules for scripts, CI files, dynamic imports, and re-export chains.
+In scripts, CI files and `Dockerfile` commands, fallow parses each command. A file that a runtime such as `node` or `tsx` runs becomes an entry point. A file that a command only gives to a formatter, a linter or a file tool such as `cp` does not. To ignore the files of one command, add the name of the command to [`ignoreCommandEntries`](/reference/config-dead-code#ignorecommandentries). [Option details of `fallow list`](/cli/list#option-details) gives the exact rules for scripts, CI files, dynamic imports and re-export chains.
 
-If your config file, `package.json`, and scripts declare no entry points, fallow falls back to files named `src/index`, `src/main`, `index`, or `main` (with `.ts`, `.tsx`, `.js`, or `.jsx`), labeled `default index`.
+When your config file, `package.json` and scripts declare no entry points, fallow uses the files `src/index`, `src/main`, `index` or `main` (with `.ts`, `.tsx`, `.js` or `.jsx`). Their label is `default index`.
 
-To inspect your project's detected entry points, run:
+To see the entry points that fallow found, run:
 
 ```bash
 npx fallow list --entry-points
@@ -56,13 +56,13 @@ src/index.ts (package.json main)
 src/math.test.ts (vitest)
 ```
 
-Each line prints a file alongside the source that registered it. Here, the Vitest plugin registered the test file because `vitest` is listed in `devDependencies`.
+Each line shows a file and the source that registered it. Here, the Vitest plugin registered the test file, because `devDependencies` lists `vitest`.
 
 ## Reachability
 
-Starting from every entry point, fallow follows all imports outward. Any file visited during this walk is **reachable**; any file the walk never reaches is an [unused file](/rules/unused-file).
+Fallow starts at each entry point and follows all imports. A file is **reachable** when fallow can follow imports to it from an entry point. A file that the walk does not reach is an unused file.
 
-In the demo project's graph below, the three entry points are grouped on the left. Arrows represent imports, and nothing leads to `legacy-currency.ts`:
+The graph below shows the demo project. The three entry points are on the left. The arrows are imports, and no arrow goes to `legacy-currency.ts`:
 
 ```mermaid
 flowchart LR
@@ -82,13 +82,13 @@ flowchart LR
   legacy["src/utils/legacy-currency.ts"]
 ```
 
-`src/index.ts` reaches `src/lib/` plus seven other files (the orders, customers, and catalog services, three reports, and `src/utils/summary.ts`). `scripts/seed.js` reaches `scripts/seed-data.js`, and the test reaches `src/lib/parse.ts` and `src/utils/test-helpers.ts`. Because no path from any entry point reaches `src/utils/legacy-currency.ts`, fallow reports it as unused.
+`src/index.ts` reaches `src/lib/` and seven other files: the orders, customers and catalog services, three reports, and `src/utils/summary.ts`. `scripts/seed.js` reaches `scripts/seed-data.js`. The test reaches `src/lib/parse.ts` and `src/utils/test-helpers.ts`. No path from an entry point reaches `src/utils/legacy-currency.ts`, so fallow reports it as unused.
 
-A file imported only by an unused file is still unused. Two abandoned files importing each other don't keep each other reachable.
+A file that only an unused file imports is also unused. Two unused files that import each other do not make each other reachable.
 
 ## Used exports
 
-A reachable file can still contain dead code, so fallow checks every exported name to see whether another reachable file imports it. An export no reachable file uses is an [unused export](/rules/unused-export).
+A reachable file can still contain dead code. Fallow checks each exported name: does a reachable file import it? An export that no reachable file uses is an [unused export](/rules/unused-export).
 
 | Code in a reachable file | Exports of `./m` counted as used |
 |:--|:--|
@@ -98,11 +98,11 @@ A reachable file can still contain dead code, so fallow checks every exported na
 | `import * as m from "./m"`, then `Object.keys(m)` | Every export except types |
 | `const m = require("./m")`, then `m.a` | `a` |
 | `const m = await import("./m")`, then `m.a` | `a` |
-| `import "./m"` | None. The file is reachable, but its exports aren't used. |
+| `import "./m"` | None. The file is reachable, but its exports are not used. |
 
 ### Barrel files
 
-A **barrel file** is a file that re-exports names from other files. The demo project uses one so other files can import from `./lib` instead of individual modules:
+A **barrel file** is a file that exports names from other files again. The demo project has one, so other files can import from `./lib` and not from each file:
 
 ```ts
 // src/lib/index.ts
@@ -110,7 +110,7 @@ export { formatPrice, formatPercent } from "./format";
 export { parseAmount } from "./parse";
 ```
 
-Fallow traces each name through barrel files back to its defining file, across any depth of nesting and through `export *`. Below, the solid arrow shows the import in `src/index.ts` and the dotted arrows show the barrel's re-exports:
+Fallow follows each name through barrel files back to the file that defines it, at each depth and through `export *`. Below, the solid arrow is the import in `src/index.ts`. The dotted arrows are the re-exports of the barrel file:
 
 ```mermaid
 flowchart LR
@@ -127,19 +127,19 @@ flowchart LR
   bPercent -.-> fPercent
 ```
 
-Because `src/index.ts` imports only `formatPrice` and nothing imports `formatPercent`, fallow flags `formatPercent` in two places: on line 3 of `format.ts` and on line 1 of the barrel file that re-exports it.
+`src/index.ts` imports only `formatPrice`, and no file imports `formatPercent`. Fallow reports `formatPercent` in two places: on line 3 of `format.ts`, and on line 1 of the barrel file that exports it again.
 
 ### Exports of an entry point
 
-By default, fallow doesn't flag exports on entry points, because external code (such as users of a published package) may import them.
+By default, fallow does not report the exports of an entry point. Code outside the project can import them, for example the users of a published package.
 
-Two exceptions apply. First, when a plugin knows which exports a framework expects (for example `default`, `metadata`, and `generateMetadata` in a Next.js page), fallow treats those names as used and still checks every other export in that file. Second, for test fixtures: if a file outside `fixtures/` or `__fixtures__/` imports a named export from a fixture file, fallow checks the fixture file's remaining exports (except its default export). A fixture file that nothing imports a named export from, or inside a fixture directory with its own `package.json`, keeps all its exports.
+There are two exceptions. First, a plugin can know which exports a framework expects, for example `default`, `metadata` and `generateMetadata` in a Next.js page. Fallow then marks those names as used and checks each other export in that file. Second, a file outside `fixtures/` or `__fixtures__/` can import a named export from a fixture file. Fallow then checks the other exports of the fixture file, but not its default export. A fixture file keeps all its exports when no file imports a named export from it, or when it is in a fixture directory with its own `package.json`.
 
-To check exports on regular entry points such as a package's `src/index.ts`, enable [`--include-entry-exports`](/cli/global-flags) or [`includeEntryExports`](/reference/config-files#includeentryexports). You don't need that option to catch stray exports in plugin-recognized framework files; fallow already checks them.
+To check the exports of other entry points, for example the `src/index.ts` of a package, turn on [`--include-entry-exports`](/cli/global-flags) or [`includeEntryExports`](/reference/config-files#includeentryexports). For the framework files that a plugin knows, you do not need that option: fallow already checks their other exports.
 
 ## What fallow cannot follow
 
-Reachability analysis depends on paths visible in source text. Paths constructed only at runtime can't be traced statically:
+Fallow follows the paths that it can read in the source text. It can follow a path that the code makes at runtime only when the source text shows the possible files:
 
 | Code | Result |
 |:--|:--|
@@ -147,13 +147,13 @@ Reachability analysis depends on paths visible in source text. Paths constructed
 | ``import(`./locales/${lang}.ts`)`` or `import("./locales/" + lang)` | Fallow marks every file in `./locales/` as reachable. |
 | `import.meta.glob(["./pages/*.ts", "!./pages/draft.ts"])` | Fallow marks every file matching the patterns as reachable. |
 | `new Worker(new URL("./worker.ts", import.meta.url))` | Fallow follows the path. |
-| `path.join(import.meta.dirname, "../scripts/run.ts")`, including with `__dirname` or `path.resolve` | Fallow follows the path. The file is reachable, though its exports aren't marked used. |
+| `path.join(import.meta.dirname, "../scripts/run.ts")`, also with `__dirname` or `path.resolve` | Fallow follows the path. The file is reachable, but fallow does not mark its exports as used. |
 | `spawn(process.execPath, ["scripts/run.ts"], { cwd: ROOT })`, where `ROOT` is a constant set to such a path | Fallow resolves the path relative to `ROOT`. |
 | `import(pathToFileURL(path.join(__dirname, "gen.mjs")).href)` | Fallow follows the import and marks the file's exports as used. |
-| `path.join(repoRoot, "scripts/run.ts")`, where `repoRoot` is computed at runtime | Fallow can't follow the path and reports the file as unused. |
-| `const p = "./plugins/" + name; import(p)` | Fallow can't follow the import and reports the plugin files as unused. |
+| `path.join(repoRoot, "scripts/run.ts")`, where the code computes `repoRoot` at runtime | Fallow cannot follow the path and reports the file as unused. |
+| `const p = "./plugins/" + name; import(p)` | Fallow cannot follow the import and reports the files in `./plugins/` as unused. |
 
-For imports fallow can't trace statically, list the files under `dynamicallyLoaded` in your config file. For files invoked from outside the project that fallow didn't detect, list them under `entry`:
+For an import that fallow cannot follow, add the files to `dynamicallyLoaded` in your config file. For a file that something outside the project runs and that fallow did not find, add it to `entry`:
 
 ```jsonc .fallowrc.jsonc
 { "dynamicallyLoaded": ["src/plugins/*.ts"], "entry": ["src/workers/*.ts"] }
@@ -161,7 +161,7 @@ For imports fallow can't trace statically, list the files under `dynamicallyLoad
 
 ## Why does fallow report it?
 
-When a finding looks unexpected, ask fallow to explain its reasoning. For an export, pass `--trace` with the file path and export name:
+When a finding is not what you expect, ask fallow why it reports it. For an export, give the file path and the export name to `--trace`:
 
 ```bash
 npx fallow dead-code --trace src/lib/format.ts:formatPercent
@@ -178,7 +178,7 @@ npx fallow dead-code --trace src/lib/format.ts:formatPercent
     -> src/lib/index.ts as 'formatPercent' (0 ref(s))
 ```
 
-For a file, use `--trace-file` to see whether it's an entry point and which files it imports:
+For a file, use `--trace-file`. It shows if the file is an entry point and which files it imports:
 
 ```bash
 npx fallow dead-code --trace-file scripts/seed.js
@@ -191,10 +191,10 @@ npx fallow dead-code --trace-file scripts/seed.js
     <- scripts/seed-data.js
 ```
 
-See [Find why fallow reports a finding](/guides/trace-a-finding) for the full list of trace commands.
+[Find why fallow reports a finding](/guides/trace-a-finding) lists all trace commands.
 
 ## Next
 
-- Next: [Findings, rules and gates](/concepts/findings). See how fallow classifies findings and decides when a run exits with code 1.
-- [Plugins](/concepts/plugins): how frameworks register entry points automatically.
-- [Production mode](/concepts/production-mode): run the same reachability walk without tests and development tools.
+- Next: [Findings, rules and gates](/concepts/findings). Learn how fallow sorts findings and when a run exits with code 1.
+- [Plugins](/concepts/plugins): how plugins register the entry points of a framework.
+- [Production mode](/concepts/production-mode): run the same walk without tests and development tools.
