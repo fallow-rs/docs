@@ -312,7 +312,8 @@ const blankMatches = (text, patterns) =>
 // the page does not survive the next generator run, so history wording in a
 // block is a defect of the tool text, and the fix belongs in the tool.
 // `history-text` and `term-link` skip these blocks: the other rules still check them.
-const GENERATED_BLOCK = /^\{\/\* generated:start [^\n]*\*\/\}$[\s\S]*?^\{\/\* generated:end \*\/\}$/gmu;
+// The marker syntax matches START_MARKER and END_MARKER in generate-reference.mjs.
+const GENERATED_BLOCK = /^[ \t]*\{\/\*[ \t]*generated:start[ \t][^\n]*?\*\/\}[ \t]*\r?$[\s\S]*?^[ \t]*\{\/\*[ \t]*generated:end[ \t]*\*\/\}[ \t]*\r?$/gmu;
 
 /** Blanks each generated block but keeps its line breaks, so line numbers stay true. */
 export const blankGenerated = (text) => text.replace(GENERATED_BLOCK, (block) => block.replace(/[^\n]/gu, ""));

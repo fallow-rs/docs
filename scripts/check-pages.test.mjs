@@ -796,11 +796,13 @@ test("term-link checks the hand-written prose of cli and configuration pages, an
   assert.deepEqual(
     termLinkLines({
       "cli/dupes.mdx": page("Each entry point counts."),
-      "configuration/rules.mdx": page(`${generated("Set the config file.")}\n\nA prose line.`),
+      "configuration/rules.mdx": page(`${generated("Set the config file.")}\n\nEach entry point counts.`),
       "cli/audit.mdx": page(`${generated("See [owner](/concepts/entry-points).")}\n\nEach entry point counts.`),
+      "cli/indented.mdx": page("  {/* generated:start cli-options x */}\nEach entry point counts.\n  {/*  generated:end  */}  \n\nA prose line."),
     }),
     [
       ["cli/dupes.mdx", 6, 'The first use of "entry point" has no li'],
+      ["configuration/rules.mdx", 10, 'The first use of "entry point" has no li'],
       ["cli/audit.mdx", 10, 'The first use of "entry point" has no li'],
     ],
   );
