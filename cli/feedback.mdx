@@ -59,15 +59,15 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 
 Without `--yes`, nothing is sent: fallow prints a preview and a prefilled `issues/new` link (matching `--dry-run`).
 
-With `--yes`, fallow uses the GitHub CLI (`gh`) to open the issue on `fallow-rs/fallow` and prints the resulting URL. Passing `--confirm <digest>` verifies the report still matches the preview's `digest`; if anything changed, fallow creates nothing and exits with code 2.
+With `--yes`, fallow uses the GitHub CLI (`gh`) to open the issue on `fallow-rs/fallow` and prints the resulting URL. Pass `--confirm <digest>` to check the final title and body against the `digest` of the preview. When they differ, fallow creates nothing and exits with code 2.
 
-The `submit_feedback` MCP tool wraps this command, returning a preview by default and submitting only when invoked with `submit: true` and the preview's `confirm` digest after user approval.
+The `submit_feedback` MCP tool wraps this command and returns a preview by default. After the user approves the preview, call the tool with `submit: true` and pass `feedback.digest` of the preview as `confirm`. The tool refuses `submit: true` without `confirm`.
 
 ### Report content
 
-The first line of the message becomes the issue title. Use `--input-json <file>` to load fields from a JSON file, or `--input-json -` to read from stdin; explicit CLI flags override matching JSON fields.
+The first line of the message becomes the issue title, after a prefix with the source (`Feedback` or `Agent feedback`) and the feedback type. fallow keeps up to 80 characters of that line. Use `--input-json <file>` to load fields from a JSON file, or `--input-json -` to read from stdin. A nonblank flag overrides the same JSON field. The JSON file must use known fields only and be 1 MiB or smaller. A nonblank message is required, from a flag or from the JSON file.
 
-Reports include only the text you provide plus the Fallow version and operating system. Pass `--no-diagnostics` (or set `DO_NOT_TRACK=1` or `FALLOW_TELEMETRY_DISABLED=1`) to omit the version and OS. Before printing or submitting, fallow replaces your home directory in paths with `~` and redacts common secret patterns (access tokens, JWTs, `Bearer` values, URL passwords, and PEM private keys) as `[redacted]`.
+Reports include only the text you provide plus the Fallow version, the operating system and the CPU architecture. Pass `--no-diagnostics` (or set `DO_NOT_TRACK=1` or `FALLOW_TELEMETRY_DISABLED=1`) to omit these diagnostics. Before printing or submitting, fallow replaces your home directory in paths with `~`. It replaces common secret patterns (access tokens, JWTs, `Bearer` values and URL passwords) with `[redacted]`, and PEM private keys with `[redacted private key]`. The scan does not find every secret, so do not put secrets in a report.
 
 ## Output
 
@@ -107,22 +107,22 @@ To create the issue, run the same command with --yes (uses the GitHub CLI).
 Or open this link: https://github.com/fallow-rs/fallow/issues/new?title=...
 ````
 
-With `--format json`, output contains a `feedback` object with these fields:
+With `--format json`, a preview, a created issue and a `manual` result contain a `feedback` object with these fields. Invalid input and a stale digest give an error object instead.
 
 | Field | Content |
 |:--|:--|
-| `status` | `"preview"` during a preview run. |
+| `status` | `"preview"` for a preview. `"created"` when `gh` succeeded and printed the issue URL. `"manual"` when fallow cannot confirm that `gh` created the issue. |
 | `repository` | Target repository (`fallow-rs/fallow`). |
 | `public` | Always `true`, since issues are public. |
 | `title` | Generated issue title. |
 | `body` | Issue body in Markdown. |
 | `digest` | Content digest to pass back to `--confirm`. |
 | `diagnostics_included` | `true` if the Fallow version and OS are included. |
-| `issue_url` | URL of the created issue, or `null` on preview. |
+| `issue_url` | URL of the created issue. `null` for `preview` and `manual`. |
 | `new_issue_url` | Prefilled GitHub `issues/new` URL. |
 | `new_issue_url_truncated` | `true` if the prefilled URL had to truncate the body. |
-| `reason` | Reason no issue was created, or `null`. |
-| `submit_command` | Command to submit the previewed report. |
+| `reason` | Why fallow cannot confirm the issue, for `manual`. Otherwise `null`. |
+| `submit_command` | A hint that tells how to submit the report, for `preview`. Otherwise `null`. |
 
 ## Exit codes
 
@@ -130,7 +130,7 @@ With `--format json`, output contains a `feedback` object with these fields:
 |:--|:--|
 | `0` | Preview printed or issue created successfully. |
 | `2` | Report content changed relative to the `--confirm` digest, or invalid input. |
-| `3` | `gh` CLI is unavailable; fallow still prints the prefilled link. |
+| `3` | fallow cannot confirm that `gh` created the issue: `gh` is not installed, is not signed in, failed, or printed no issue URL. fallow prints the prefilled link. Check the repository for the issue before you use the link. |
 
 See [Exit codes](/reference/exit-codes).
 
@@ -140,11 +140,11 @@ See [Exit codes](/reference/exit-codes).
 # Preview a false-positive report without submitting
 fallow feedback --type false-positive --command "fallow dead-code" "Export reported as unused"
 
-# Extract the preview digest for confirmation
-fallow feedback --format json --quiet "Export reported as unused" | jq -r '.feedback.digest'
+# Store the preview digest for confirmation
+digest=$(fallow feedback --format json --quiet "Export reported as unused" | jq -r '.feedback.digest')
 
 # Submit the issue only if its content still matches the preview digest
-fallow feedback --yes --confirm <digest> "Export reported as unused"
+fallow feedback --yes --confirm "$digest" "Export reported as unused"
 
 # Read report fields from stdin without version or OS diagnostics
 fallow feedback --input-json - --no-diagnostics < report.json
