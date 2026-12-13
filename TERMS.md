@@ -12,8 +12,9 @@ The owner pages are slugs in the page-type directories of `PAGE-TYPES.md`.
 A rule page in `rules/` is generated. It defines its term under "What it
 reports", not in bold. The `term-owner` check in `PAGE-TYPES.md` checks
 that each owner page exists and that only the owner page defines the term.
-The `term-link` check checks the link at the first use on the teaching pages
-and on the `integrations/` pages.
+The `term-link` check checks the link at the first use on the teaching pages,
+the `integrations/` pages, the command reference pages and the configuration
+pages.
 
 ## Terms to use
 

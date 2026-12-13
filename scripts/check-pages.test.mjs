@@ -784,10 +784,27 @@ test("term-link skips code, headings, link targets, tags, ambiguous words and pa
   assert.deepEqual(
     termLinkLines({
       "guides/code.mdx": page("## Entry point\n\nRun `entry point`.\n\n```md\nentry point\n```\n\n<Card title=\"entry point\" href=\"/x/entry-point\">x</Card>\n\nA business rule. A [file](/entry-point-list)."),
-      "cli/dupes.mdx": page("Each entry point counts."),
+      "reference/exit-codes.mdx": page("Each entry point counts."),
       "guides/word.mdx": page("The entry pointers and config filesystem stay."),
     }),
     [],
+  );
+});
+
+test("term-link checks the hand-written prose of cli and configuration pages, and skips a generated block", () => {
+  const generated = (body) => `{/* generated:start cli-options dupes */}\n${body}\n{/* generated:end */}`;
+  assert.deepEqual(
+    termLinkLines({
+      "cli/dupes.mdx": page("Each entry point counts."),
+      "configuration/rules.mdx": page(`${generated("Set the config file.")}\n\nEach entry point counts.`),
+      "cli/audit.mdx": page(`${generated("See [owner](/concepts/entry-points).")}\n\nEach entry point counts.`),
+      "cli/indented.mdx": page("  {/* generated:start cli-options x */}\nEach entry point counts.\n  {/*  generated:end  */}  \n\nA prose line."),
+    }),
+    [
+      ["cli/dupes.mdx", 6, 'The first use of "entry point" has no li'],
+      ["configuration/rules.mdx", 10, 'The first use of "entry point" has no li'],
+      ["cli/audit.mdx", 10, 'The first use of "entry point" has no li'],
+    ],
   );
 });
 
