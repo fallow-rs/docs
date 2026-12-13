@@ -42,6 +42,7 @@ export const RULES = [
   "diagram",
   "inbound-links",
   "term-owner",
+  "term-link",
 ];
 
 export const CHARACTER_LIMIT = 50_000;
@@ -847,6 +848,70 @@ export const checkTerms = (termsMd, pages) => {
 };
 
 // ---------------------------------------------------------------------------
+// term-link
+
+// The teaching pages: a reader of these pages meets a term for the first time.
+const TERM_LINK_SCOPES = new Set(["quickstart.mdx", "start", "concepts", "analysis", "guides"]);
+// Terms that are also plain English words: "a business rule", "handle an
+// error", "for instance", "gate a release". Their first match is often not
+// the term, so the check skips them.
+const AMBIGUOUS_TERMS = new Set(["rule", "gate", "handle", "instance"]);
+const HEADING_LINE = /^#{1,6}[ \t].*$/gmu;
+const JSX_TAG = /<\/?[A-Za-z][^>]*>/gu;
+const LINK_TARGET = /\]\([^)\n]*\)/gu;
+const URL_TEXT = /https?:\/\/[^\s<>)\]]+/gu;
+
+/** The prose of a teaching page: code, comments, headings, tags, link targets and URLs are blanked. */
+const termProseOf = (text) =>
+  [HEADING_LINE, JSX_TAG, LINK_TARGET, URL_TEXT].reduce(
+    (current, pattern) => current.replace(pattern, blankKeepingLines),
+    proseOf(text),
+  );
+
+/** The offset after the paragraph that holds `offset`: the next blank line, or the end of the page. */
+const paragraphEnd = (body, offset) => {
+  const end = /\n[ \t]*\n/u.exec(body.slice(offset));
+  return end === null ? body.length : offset + end.index;
+};
+
+/** The offset of the first link from `text` to `route`, or -1. */
+const firstLinkTo = (text, ownRoute, route) => {
+  for (const match of stripCode(text).matchAll(LINK)) {
+    const link = parseLink(match[1], ownRoute);
+    if (link.kind === "page" && trimSlashes(link.route) === route) return match.index;
+  }
+  return -1;
+};
+
+/**
+ * Checks that a teaching page links to the owner page of a term at the first
+ * use of the term. The link is in the same paragraph as the first use, or
+ * before it. The owner page itself needs no link.
+ */
+export const checkTermLinks = (termsMd, pages) => {
+  const terms = parseTerms(termsMd);
+  const found = [];
+  for (const [path, text] of pages) {
+    if (!TERM_LINK_SCOPES.has(pageScope(path))) continue;
+    const ownRoute = path.replace(/\.mdx$/u, "");
+    const body = termProseOf(text);
+    const ofPage = [];
+    for (const { term, owner } of terms) {
+      if (owner === path || AMBIGUOUS_TERMS.has(term)) continue;
+      const use = new RegExp(`(?<![\\w-])${termPattern(term)}(?![\\w-])`, "iu").exec(body);
+      if (use === null) continue;
+      const route = owner.replace(/\.mdx$/u, "");
+      const link = firstLinkTo(text, ownRoute, route);
+      if (link === -1 || link > paragraphEnd(body, use.index)) {
+        ofPage.push(violation("term-link", path, lineAt(body, use.index), `The first use of "${term}" has no link to /${route}. Link the term to its owner page in this paragraph or before it.`));
+      }
+    }
+    found.push(...ofPage.sort((left, right) => left.line - right.line));
+  }
+  return found;
+};
+
+// ---------------------------------------------------------------------------
 // All rules
 
 /**
@@ -877,7 +942,7 @@ export const checkProject = ({ pages, docsJson, inboundJson, termsMd, assetExist
     found.push(...checkInbound(inboundJson, index));
   }
   if (termsMd !== undefined) {
-    found.push(...checkTerms(termsMd, pages));
+    found.push(...checkTerms(termsMd, pages), ...checkTermLinks(termsMd, pages));
   }
   return found;
 };

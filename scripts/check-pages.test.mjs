@@ -21,6 +21,7 @@ import {
   checkNavigation,
   checkProject,
   checkSize,
+  checkTermLinks,
   checkTerms,
   compareBaseline,
   describeDiagram,
@@ -745,4 +746,45 @@ test("bare-flag ignores code, link targets, URLs, MDX comments and dashes that a
     "A range of 2--3, a re-export, -5, x -- y and a--b.",
   ].join("\n");
   assert.deepEqual(checkBareFlag("guides/a.mdx", page(body)), []);
+});
+
+// ---------------------------------------------------------------------------
+// term-link
+
+const linkTerms = termsOf(["entry point", "concepts/entry-points"], ["config file", "configuration/overview"], ["rule", "concepts/findings"]);
+const termLinkLines = (pages) => checkTermLinks(linkTerms, pagesOf(pages)).map(({ path, line, message }) => [path, line, message.slice(0, 40)]);
+
+test("term-link accepts a link in the paragraph of the first use or before it", () => {
+  assert.deepEqual(
+    termLinkLines({
+      "guides/same.mdx": page("Start at an entry point.\nSee [entry points](/concepts/entry-points#kinds)."),
+      "guides/before.mdx": page("Read [the concept](/concepts/entry-points/).\n\nEach entry point counts."),
+      "concepts/entry-points.mdx": page("An **entry point** is a file. Set it in the config file, see [config](/configuration/overview)."),
+    }),
+    [],
+  );
+});
+
+test("term-link reports a first use without a link, and a link only in a later paragraph", () => {
+  assert.deepEqual(
+    termLinkLines({
+      "guides/task.mdx": page("Intro.\n\nEach entry point counts.\n\nSee [entry points](/concepts/entry-points)."),
+      "start/first.mdx": page("Edit the config files."),
+    }),
+    [
+      ["guides/task.mdx", 8, 'The first use of "entry point" has no li'],
+      ["start/first.mdx", 6, 'The first use of "config file" has no li'],
+    ],
+  );
+});
+
+test("term-link skips code, headings, link targets, tags, ambiguous words and pages outside the teaching scopes", () => {
+  assert.deepEqual(
+    termLinkLines({
+      "guides/code.mdx": page("## Entry point\n\nRun `entry point`.\n\n```md\nentry point\n```\n\n<Card title=\"entry point\" href=\"/x/entry-point\">x</Card>\n\nA business rule. A [file](/entry-point-list)."),
+      "cli/dupes.mdx": page("Each entry point counts."),
+      "guides/word.mdx": page("The entry pointers and config filesystem stay."),
+    }),
+    [],
+  );
 });
