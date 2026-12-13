@@ -25,6 +25,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_FILE = "scripts/check-pages.baseline.json";
 const INBOUND_FILE = "scripts/inbound-links.json";
 const NAVIGATION_FILE = "docs.json";
+const TERMS_FILE = "TERMS.md";
 
 export const RULES = [
   "link-target",
@@ -40,6 +41,7 @@ export const RULES = [
   "mdx-syntax",
   "diagram",
   "inbound-links",
+  "term-owner",
 ];
 
 export const CHARACTER_LIMIT = 50_000;
@@ -765,14 +767,94 @@ export const checkInbound = (inboundJson, index) => {
 };
 
 // ---------------------------------------------------------------------------
+// term-owner
+
+// A generated rule page defines its issue type under "What it reports", not in bold.
+const GENERATED_OWNER_SCOPE = "rules";
+const TILDE_FENCE = /^[ \t]*~~~[\s\S]*?^[ \t]*~~~/gmu;
+const MDX_COMMENT = /\{\/\*[\s\S]*?\*\//gu;
+
+/** The rows of the "Terms to use" table: each term, its owner page and its line in TERMS.md. */
+const parseTerms = (termsMd) => {
+  const lines = toLines(termsMd.replace(/\r\n?/gu, "\n"));
+  const start = lines.findIndex((line) => line.trim() === "## Terms to use");
+  if (start === -1) return [];
+  const rows = [];
+  for (let index = start + 1; index < lines.length && !lines[index].startsWith("## "); index += 1) {
+    const cells = lines[index].split("|").map((cell) => cell.trim());
+    const owner = /^`([^`]+)`$/u.exec(cells[3] ?? "");
+    if (lines[index].trimStart().startsWith("|") && owner !== null && cells[1] !== "") {
+      rows.push({ term: cells[1], owner: `${owner[1]}.mdx`, line: index + 1 });
+    }
+  }
+  return rows;
+};
+
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/** The term and its plural, with any white space between the words. */
+const termPattern = (term) => {
+  const words = term.split(/\s+/u).map(escapeRegExp);
+  const last = words.pop();
+  const plural = last.endsWith("y") ? `(?:${last}|${last.slice(0, -1)}ies)` : `${last}s?`;
+  return [...words, plural].join("\\s+");
+};
+
+/** The prose of a page: code, MDX comments and the frontmatter are blanked, and line numbers stay true. */
+const blankKeepingLines = (block) => block.replace(/[^\n]/gu, " ");
+const proseOf = (text) =>
+  [TILDE_FENCE, MDX_COMMENT, FRONTMATTER_BLOCK].reduce(
+    (current, pattern) => current.replace(pattern, blankKeepingLines),
+    stripCode(text),
+  );
+
+/** The line of each bold definition of `term` (also the plural) in the prose of `text`. */
+const boldDefinitions = (term, text) => {
+  const body = proseOf(text);
+  const words = termPattern(term);
+  const pattern = new RegExp(`\\*\\*${words}\\*\\*|__${words}__`, "giu");
+  return [...body.matchAll(pattern)].map((match) => lineAt(body, match.index));
+};
+
+/**
+ * Checks the owner rule for the terms in TERMS.md. The owner page of each
+ * term exists and defines the term in bold once. No other page defines the
+ * term in bold: it links to the owner page.
+ */
+export const checkTerms = (termsMd, pages) => {
+  const found = [];
+  for (const { term, owner, line } of parseTerms(termsMd)) {
+    const ownerText = pages.get(owner);
+    if (ownerText === undefined) {
+      found.push(violation("term-owner", TERMS_FILE, line, `The owner page of "${term}" is ${owner}, but ${owner} does not exist. Name an existing page.`));
+    } else if (pageScope(owner) !== GENERATED_OWNER_SCOPE) {
+      const [first, ...extra] = boldDefinitions(term, ownerText);
+      if (first === undefined) {
+        found.push(violation("term-owner", TERMS_FILE, line, `${owner} does not define "${term}" in bold. Define the term once on its owner page, as **${term}**.`));
+      }
+      for (const extraLine of extra) {
+        found.push(violation("term-owner", owner, extraLine, `The page defines "${term}" in bold again. Keep the first definition, on line ${first}.`));
+      }
+    }
+    for (const [path, text] of pages) {
+      if (path === owner) continue;
+      for (const definitionLine of boldDefinitions(term, text)) {
+        found.push(violation("term-owner", path, definitionLine, `The page defines "${term}" in bold, but ${owner.replace(/\.mdx$/u, "")} owns the term. Link to the owner page instead.`));
+      }
+    }
+  }
+  return found;
+};
+
+// ---------------------------------------------------------------------------
 // All rules
 
 /**
  * Every violation of every rule.
- * @param {{ pages: Map<string, string>, docsJson: string, inboundJson?: string, assetExists?: (path: string) => boolean }} project
+ * @param {{ pages: Map<string, string>, docsJson: string, inboundJson?: string, termsMd?: string, assetExists?: (path: string) => boolean }} project
  *   `pages` maps a repository path (`cli/dupes.mdx`) to its MDX source.
  */
-export const checkProject = ({ pages, docsJson, inboundJson, assetExists = () => true }) => {
+export const checkProject = ({ pages, docsJson, inboundJson, termsMd, assetExists = () => true }) => {
   const index = buildIndex(pages);
   const found = [];
   for (const [path, text] of pages) {
@@ -793,6 +875,9 @@ export const checkProject = ({ pages, docsJson, inboundJson, assetExists = () =>
   found.push(...checkNavigation(pages, docsJson));
   if (inboundJson !== undefined) {
     found.push(...checkInbound(inboundJson, index));
+  }
+  if (termsMd !== undefined) {
+    found.push(...checkTerms(termsMd, pages));
   }
   return found;
 };
@@ -968,6 +1053,7 @@ const readProject = async () => {
     pages,
     docsJson: await readFile(resolve(ROOT, NAVIGATION_FILE), "utf8"),
     inboundJson: await readFile(resolve(ROOT, INBOUND_FILE), "utf8"),
+    termsMd: await readFile(resolve(ROOT, TERMS_FILE), "utf8"),
     assetExists: (path) => existsSync(resolve(ROOT, path)),
   };
 };

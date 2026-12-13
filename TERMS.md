@@ -9,8 +9,10 @@ once. Other pages link to the owner page at the first use. Do not use the
 words in the last column for the same thing.
 
 The owner pages are slugs in the page-type directories of `PAGE-TYPES.md`.
-Some of them do not exist yet. Until they exist, link to the page that
-explains the term today.
+A rule page in `rules/` is generated. It defines its term under "What it
+reports", not in bold. The `term-owner` check in `PAGE-TYPES.md` checks
+that each owner page exists and that only the owner page defines the term.
+It does not check the links at the first use.
 
 ## Terms to use
 

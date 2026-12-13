@@ -529,6 +529,7 @@ whole lines. Do not edit, merge or invent a line.
 | `mdx-syntax` | No text that stops the MDX build of the site. Outside code blocks, code spans, MDX comments and escapes, a `<` must start a known component or HTML tag, a closing tag or an autolink. A `{` or `}` must be part of an MDX comment, an explicit heading id or an attribute of a tag (`cols={2}`). Each known tag closes, and no line starts with `import` or `export`. Table cells and link text count as prose. Write the text in backticks, or escape it as `\<` or `\{`. |
 | `diagram` | Each `mermaid` block is a `flowchart`, a `sequenceDiagram` or a `stateDiagram-v2`, has at most 11 nodes, and sets no style, class or click action. A page has at most two diagrams. In a flowchart, no edge uses a node id before a later line gives the node its label, no label has `*`, `_` or a backtick, and no subgraph title has more than three words. The node count includes each name outside quotes, shapes and edge labels, so it is never too low. See [Diagrams](#diagrams). |
 | `inbound-links` | Each entry of `scripts/inbound-links.json` resolves to a page and to an explicit heading id. |
+| `term-owner` | Each owner page in `TERMS.md` exists. A page outside `rules/` defines its term in bold once. No other page defines the term in bold. |
 
 Pages that existed before a rule can break it. The baseline
 `scripts/check-pages.baseline.json` records these violations for each rule
