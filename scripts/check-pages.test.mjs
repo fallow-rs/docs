@@ -21,6 +21,7 @@ import {
   checkNavigation,
   checkProject,
   checkSize,
+  checkTermLinks,
   checkTerms,
   compareBaseline,
   describeDiagram,
@@ -745,4 +746,67 @@ test("bare-flag ignores code, link targets, URLs, MDX comments and dashes that a
     "A range of 2--3, a re-export, -5, x -- y and a--b.",
   ].join("\n");
   assert.deepEqual(checkBareFlag("guides/a.mdx", page(body)), []);
+});
+
+// ---------------------------------------------------------------------------
+// term-link
+
+const linkTerms = termsOf(["entry point", "concepts/entry-points"], ["config file", "configuration/overview"], ["rule", "concepts/findings"]);
+const termLinkLines = (pages) => checkTermLinks(linkTerms, pagesOf(pages)).map(({ path, line, message }) => [path, line, message.slice(0, 40)]);
+
+test("term-link accepts a link in the paragraph of the first use or before it", () => {
+  assert.deepEqual(
+    termLinkLines({
+      "guides/same.mdx": page("Start at an entry point.\nSee [entry points](/concepts/entry-points#kinds)."),
+      "guides/before.mdx": page("Read [the concept](/concepts/entry-points/).\n\nEach entry point counts."),
+      "concepts/entry-points.mdx": page("An **entry point** is a file. Set it in the config file, see [config](/configuration/overview)."),
+    }),
+    [],
+  );
+});
+
+test("term-link reports a first use without a link, and a link only in a later paragraph", () => {
+  assert.deepEqual(
+    termLinkLines({
+      "guides/task.mdx": page("Intro.\n\nEach entry point counts.\n\nSee [entry points](/concepts/entry-points)."),
+      "start/first.mdx": page("Edit the config files."),
+    }),
+    [
+      ["guides/task.mdx", 8, 'The first use of "entry point" has no li'],
+      ["start/first.mdx", 6, 'The first use of "config file" has no li'],
+    ],
+  );
+});
+
+test("term-link skips code, headings, link targets, tags, ambiguous words and pages outside the teaching scopes", () => {
+  assert.deepEqual(
+    termLinkLines({
+      "guides/code.mdx": page("## Entry point\n\nRun `entry point`.\n\n```md\nentry point\n```\n\n<Card title=\"entry point\" href=\"/x/entry-point\">x</Card>\n\nA business rule. A [file](/entry-point-list)."),
+      "cli/dupes.mdx": page("Each entry point counts."),
+      "guides/word.mdx": page("The entry pointers and config filesystem stay."),
+    }),
+    [],
+  );
+});
+
+test("term-link reads a URL line, CRLF, wide characters and a line break inside a term in the right paragraph", () => {
+  const owner = "[owner](/concepts/entry-points)";
+  assert.deepEqual(
+    termLinkLines({
+      "guides/url.mdx": page(`Each entry point counts.\nhttps://example.com\nSee ${owner}.`),
+      "guides/crlf.mdx": page(`Each entry\npoint counts.\n\nSee ${owner}.`.replace(/\n/gu, "\r\n")),
+      "guides/emoji.mdx": page(`{/* ${"\u{1F642}".repeat(40)} */}\n\nAn entry point. See ${owner}.`),
+      "guides/split.mdx": page("Use entry\n\npoint."),
+    }),
+    [["guides/crlf.mdx", 6, 'The first use of "entry point" has no li']],
+  );
+});
+
+test("term-link ignores a link in an MDX comment or a tilde fence, and reads plurals of -sis and -ex terms", () => {
+  const terms = termsOf(["entry point", "concepts/entry-points"], ["type-aware analysis", "analysis/type-aware"], ["maintainability index", "analysis/health"]);
+  const found = checkTermLinks(terms, pagesOf({
+    "guides/hidden.mdx": page("{/* [owner](/concepts/entry-points) */}\n\n~~~md\n[owner](/concepts/entry-points)\n~~~\n\nEach entry point counts."),
+    "guides/plural.mdx": page("Compare maintainability indices and type-aware analyses."),
+  }));
+  assert.deepEqual(found.map(({ path, line }) => [path, line]), [["guides/hidden.mdx", 12], ["guides/plural.mdx", 6], ["guides/plural.mdx", 6]]);
 });
