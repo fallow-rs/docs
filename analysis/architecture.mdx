@@ -5,7 +5,7 @@ keywords: ["architecture boundaries", "circular dependencies", "import cycles", 
 icon: "layer-group"
 ---
 
-Two structural problems make a codebase hard to change as it grows: circular imports, where modules depend on each other in a loop, and layer violations, where low-level code imports a layer it shouldn't depend on. If a price formatter imports the price catalog, any change to the catalog can break the formatter, and every formatter test ends up loading the catalog too. `fallow architecture` catches both.
+Two problems in the structure of a codebase make it hard to change as it grows. A circular import is a loop of modules that depend on each other. A layer violation is an import from low-level code into a layer that it must not depend on. If a price formatter imports the price catalog, a change to the catalog can break the formatter. Each formatter test then also loads the catalog. `fallow architecture` finds both problems.
 
 ```bash
 npx fallow architecture
@@ -13,7 +13,7 @@ npx fallow architecture
 
 ## What fallow finds
 
-The demo project starts clean, so to see both findings we'll add them: a `formatSku` function in `src/lib/format.ts` that imports `lookupPrice` from `src/services/catalog.ts`, and a `sampleOrder` function in `catalog.ts` that imports `createOrder` from `src/services/orders.ts` (which already imports `catalog.ts`). With three zones configured as in [Boundaries](#boundaries) below, `fallow architecture` prints:
+The demo project starts clean, so you add both [findings](/concepts/findings) to see them. Add a `formatSku` function in `src/lib/format.ts` that imports `lookupPrice` from `src/services/catalog.ts`. Then add a `sampleOrder` function in `catalog.ts` that imports `createOrder` from `src/services/orders.ts`, which already imports `catalog.ts`. With the three zones from [Boundaries](#boundaries) below, `fallow architecture` prints:
 
 ```text
 ── Architecture ─────────────────────────────────────
@@ -35,39 +35,39 @@ The demo project starts clean, so to see both findings we'll add them: a `format
 
 | Part | Meaning |
 |:--|:--|
-| `src/services/catalog.ts` and `→ orders.ts → catalog.ts` | Files in the cycle, in import order, with the last file importing the first again. |
-| `src/lib/format.ts:1` | File and line of the disallowed import. |
-| `→ src/services/catalog.ts` | Target file that the import loads. |
-| `(lib → services)` | Source zone and target zone. A zone is a named group of files in your config file; here, no rule allows `lib` to import `services`. |
+| `src/services/catalog.ts` and `→ orders.ts → catalog.ts` | The files in the cycle, in import order. The last file imports the first file again. |
+| `src/lib/format.ts:1` | The file and the line of the import that the rules do not allow. |
+| `→ src/services/catalog.ts` | The target file that the import loads. |
+| `(lib → services)` | The source zone and the target zone. A zone is a named group of files in your [config file](/configuration/overview). Here, no rule allows `lib` to import `services`. |
 
-The main architecture findings are:
+The main [issue types](/concepts/findings) of the architecture analysis are:
 
 | Finding | What it is | Rule |
 |:--|:--|:--|
 | Circular dependency | Files that import each other in a loop, directly or through other files. | [`circular-dependency`](/rules/circular-dependency) |
-| Re-export cycle | [Barrel files](/concepts/entry-points) that re-export from each other in a loop, with no file in the loop declaring the symbols. | [`re-export-cycle`](/rules/re-export-cycle) |
+| Re-export cycle | [Barrel files](/concepts/entry-points) that re-export from each other in a loop. No file in the loop declares the names. | [`re-export-cycle`](/rules/re-export-cycle) |
 | Package cycle | [Workspace](/concepts/workspaces) packages that import each other in a loop. | [`package-cycle`](/rules/package-cycle) |
-| Boundary violation | An import from one zone to another zone that your rules don't allow. | [`boundary-violation`](/rules/boundary-violation) |
+| Boundary violation | An import from one zone to another zone that your rules do not allow. | [`boundary-violation`](/rules/boundary-violation) |
 
-When you define boundaries, fallow can also flag files that don't match any zone ([`boundary-coverage`](/rules/boundary-coverage)) and calls that a file's zone forbids ([`boundary-call-violation`](/rules/boundary-call-violation)).
+When you define boundaries, fallow can also report files that match no zone ([`boundary-coverage`](/rules/boundary-coverage)). It can also report calls that the zone of a file forbids ([`boundary-call-violation`](/rules/boundary-call-violation)).
 
 ## How fallow decides
 
-Fallow builds the same import graph it uses for [dead code](/analysis/dead-code), so both analyses follow the same imports.
+Fallow follows the same imports as the [dead code](/analysis/dead-code) analysis.
 
 ### Cycles
 
-A cycle is any chain of imports that leads back to its starting file, at any length.
+A cycle is a chain of imports of any length that leads back to its first file.
 
-- An `import type` loads nothing at runtime, and TypeScript also strips plain imports whose names are only used as types (for example, a class referenced in a type annotation). A cycle that closes only through type-only imports isn't reported. Under `verbatimModuleSyntax` or `preserveValueImports`, TypeScript preserves plain imports, so they do count. The [`circular-dependency` rule page](/rules/circular-dependency) lists the other cases that count.
-- Dynamic `import()` calls count as edges by default. To skip lazy imports, enable [`circularDependencies.ignoreLazyImports`](/reference/config-architecture#circulardependencies-ignorelazyimports).
-- Package cycles are detected from imports in your source code, ignoring `package.json` dependency lists. Imports from test files and config files are excluded, while type-only imports still count because a declaration build can still need the other package first.
+- An `import type` loads nothing at runtime. TypeScript also removes plain imports whose names are used only as types, for example a class in a type annotation. Fallow does not report a cycle that closes only through type-only imports. Under `verbatimModuleSyntax` or `preserveValueImports`, TypeScript keeps plain imports, so they count. The [`circular-dependency` rule page](/rules/circular-dependency) lists the other cases that count.
+- A dynamic `import()` call counts as an import by default. To skip lazy imports, turn on [`circularDependencies.ignoreLazyImports`](/reference/config-architecture#circulardependencies-ignorelazyimports).
+- Fallow finds package cycles from the imports in your source code. It ignores the dependency lists in `package.json`. Fallow leaves out the imports from test files and configuration files. Type-only imports still count, because a declaration build can need the other package first.
 
-Cycles are risky because JavaScript evaluates the modules in an order that depends on whichever file was imported first. A module can read another module's export before it's initialized and get `undefined`. A re-export cycle is almost always a bug, since importing through the loop finds no declaration.
+A cycle is a risk because JavaScript evaluates the modules in an order that depends on the file that it imports first. A module can read an export of another module before JavaScript initializes it, and get `undefined`. A re-export cycle is almost always a bug, because an import through the loop finds no declaration.
 
 ### Boundaries
 
-Cycles need zero configuration, while boundaries depend on rules you define. A **zone** is a named group of files matched by glob patterns, and each rule lists the zones it may import:
+Cycles need no configuration. Boundaries depend on rules that you define. A **zone** is a named group of files that glob patterns match. Each rule lists the zones that its `from` zone can import:
 
 ```jsonc
 // .fallowrc.json
@@ -87,7 +87,7 @@ Cycles need zero configuration, while boundaries depend on rules you define. A *
 }
 ```
 
-These rules set up three layers where each zone can only import zones below it. Solid arrows show allowed imports; the dotted arrow is the import in `format.ts` that breaks `lib`'s rule:
+These rules set up three layers. Each zone can import only the zones below it. The solid arrows show the allowed imports. The dotted arrow is the import in `format.ts` that breaks the rule of `lib`:
 
 ```mermaid
 flowchart TD
@@ -100,9 +100,9 @@ flowchart TD
   lib -. "format.ts:1 imports catalog.ts" .-> services
 ```
 
-Each file belongs to the first matching zone, and files in the same zone can always import each other. An empty `allow` list isolates a zone so it can't import any other zone. Fallow checks every analyzed file, including unused files. [Boundary configuration](/configuration/boundaries) covers built-in presets, auto-detected zones, and the rest of the options.
+Each file belongs to the first zone that matches it. Files in the same zone can always import each other. An empty `allow` list isolates a zone, so that it cannot import any other zone. Fallow checks every analyzed file, also the [unused files](/rules/unused-file). [Boundary configuration](/configuration/boundaries) covers the built-in presets, the zones that fallow detects automatically, and the other options.
 
-To inspect the active zones and rules, run:
+To see the active zones and rules, run:
 
 ```bash
 npx fallow list --boundaries
@@ -122,35 +122,35 @@ Rules:
   lib                  (isolated, no imports allowed)
 ```
 
-Before editing a file, run `fallow guard <file>` to see which zones it's allowed to import.
+Before you edit a file, run `fallow guard <file>` to see the zones that the file can import.
 
 ### Policy rules
 
-Some projects forbid specific calls or packages in parts of the codebase, such as banning `Date` in domain logic or disallowing imports of `moment`. You can define those rules in a JSON rule pack and load it with [`rulePacks`](/reference/config-plugins#rulepacks). Fallow reports each matching call or import as a [policy violation](/rules/policy-violation). Run `fallow architecture --policy` to filter to policy findings, and use [`fallow rule-pack`](/cli/rule-pack) to create and validate packs.
+Some projects forbid specific calls or packages in parts of the codebase. Examples are `Date` in domain logic, or imports of `moment`. You define these rules in a JSON rule pack and load it with [`rulePacks`](/reference/config-plugins#rulepacks). Fallow reports each matching call or import as a [policy violation](/rules/policy-violation). Run `fallow architecture --policy` to show only the policy findings. Use [`fallow rule-pack`](/cli/rule-pack) to create and validate packs.
 
 ## Act on a finding
 
 ### Break a cycle
 
-Inspect the files in the cycle and look for the easiest import to remove. In the example above, `catalog.ts` only imports `createOrder` for `sampleOrder`, so moving `sampleOrder` to `orders.ts` breaks the loop. Most cycles respond to one of these fixes:
+Look at the files in the cycle and find the import that is easiest to remove. In the example above, `catalog.ts` imports `createOrder` only for `sampleOrder`. Move `sampleOrder` to `orders.ts` to break the loop. Most cycles go away with one of these fixes:
 
 | Situation | Fix |
 |:--|:--|
-| Two files share a function or constant. | Move it to a third file that both import. |
-| A low-level file calls back into a high-level file. | Pass the function as a parameter so the low-level file doesn't import it. |
-| One side only needs a type. | Switch the import to `import type`. |
+| Two files share a function or constant. | Move it to a third file that both files import. |
+| A low-level file calls back into a high-level file. | Pass the function as a parameter, so that the low-level file does not import it. |
+| One side needs only a type. | Change the import to `import type`. |
 | A re-export cycle. | Remove one `export * from` line in the loop. |
 | A package cycle. | Move the shared code into a package that both packages can import. |
 
-Removing one import breaks that cycle. Run `fallow architecture --cycles` again afterward, because a large group of connected files can contain more cycles than the first report lists.
+When you remove one import, you break that cycle. Run `fallow architecture --cycles` again after that. A large group of connected files can hold more cycles than the first report lists.
 
-To accept a specific cycle, list its files in [`circularDependencies.allow`](/reference/config-architecture#circulardependencies-allow). Fallow still reports any new cycle that forms through those files.
+To accept a specific cycle, list its files in [`circularDependencies.allow`](/reference/config-architecture#circulardependencies-allow). Fallow still reports each new cycle that forms through those files.
 
 ### Fix or accept a boundary violation
 
-Change the import so it follows your layer rules. In the example, `formatSku` in `src/lib/format.ts` needs a price from `services`, so you can move `formatSku` into `services` or pass the price as a parameter.
+Change the import so that it follows your layer rules. In the example, `formatSku` in `src/lib/format.ts` needs a price from `services`. Move `formatSku` into `services`, or pass the price as a parameter.
 
-If the import makes sense and the rule is too strict, add the target zone to the rule's `allow` list. To accept a single import as an exception, add a suppression comment on the line above it:
+If the import is correct and the rule is too strict, add the target zone to the `allow` list of the rule. To accept one import as an exception, add a suppression comment on the line above it:
 
 ```ts
 // fallow-ignore-next-line boundary-violation
@@ -159,9 +159,9 @@ import { lookupPrice } from "../services/catalog";
 
 ## Fail a run
 
-Circular dependencies and boundary violations default to `error` severity, so the example run exits with code 1. Re-export cycles, package cycles, and policy violations default to `warn`; add `--fail-on-issues` if you want them to fail the run too.
+Circular dependencies and boundary violations have the [severity](/concepts/findings) `error` by default, so the example run exits with code 1. Re-export cycles, package cycles and policy violations have the severity `warn` by default. Add `--fail-on-issues` to make them fail the run too.
 
-Adding boundaries to an existing codebase often turns up a backlog of violations. Start with the rule at `warn`, and switch it to `error` once the backlog is cleared:
+When you add boundaries to an existing codebase, fallow often reports a backlog of boundary violations. Set the [rule](/concepts/findings) to `warn` first. Change it to `error` when you have cleared the backlog:
 
 ```jsonc
 // .fallowrc.json
@@ -172,17 +172,17 @@ Adding boundaries to an existing codebase often turns up a backlog of violations
 }
 ```
 
-To fail only on cycles and boundary violations introduced by a change, see [Changed code and baselines](/concepts/changed-code).
+To fail only on the cycles and boundary violations that a change adds, see [Changed code and baselines](/concepts/changed-code).
 
 ## What fallow cannot see
 
-- Imports constructed dynamically at runtime, which aren't part of the static import graph.
-- Calls made through values passed in from another zone, because boundary rules only check imports.
-- Every path inside a large cycle. A large group of interconnected files can contain many paths, so fallow lists at most 20 cycles per group and stops searching a group after 500,000 followed imports. If the search stops before finding a cycle, fallow looks for one short cycle of 12 files or fewer and reports it.
+- Imports that code builds at runtime. These imports are not part of the static imports that fallow follows.
+- Calls through values that come from another zone. Boundary rules check only imports.
+- Every path in a large cycle. A large group of connected files can hold many paths. Fallow lists at most 20 cycles per group, and stops the search in a group after 500,000 followed imports. If the search stops before it finds a cycle, fallow looks for one short cycle of 12 files or fewer and reports it.
 
 ## Reference
 
-`fallow dead-code` also reports architecture findings in its `Structure` section. Its `--circular-deps`, `--re-export-cycles`, `--package-cycles`, `--boundary-violations`, and `--policy-violations` flags are deprecated aliases for `fallow architecture` with `--cycles`, `--boundaries`, and `--policy`.
+`fallow dead-code` also reports architecture findings in its `Structure` section. Its flags `--circular-deps`, `--re-export-cycles`, `--package-cycles`, `--boundary-violations` and `--policy-violations` are deprecated aliases for `fallow architecture` with `--cycles`, `--boundaries` and `--policy`.
 
 - [`fallow architecture`](/cli/architecture): options, JSON output, and exit codes.
 - [Boundary configuration](/configuration/boundaries): presets, zones, and rules.
