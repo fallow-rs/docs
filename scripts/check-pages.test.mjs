@@ -770,15 +770,17 @@ test("term-link reports a first use without a link, and a link only in a later p
     termLinkLines({
       "guides/task.mdx": page("Intro.\n\nEach entry point counts.\n\nSee [entry points](/concepts/entry-points)."),
       "start/first.mdx": page("Edit the config files."),
+      "integrations/ci.mdx": page("Each entry point counts."),
     }),
     [
       ["guides/task.mdx", 8, 'The first use of "entry point" has no li'],
       ["start/first.mdx", 6, 'The first use of "config file" has no li'],
+      ["integrations/ci.mdx", 6, 'The first use of "entry point" has no li'],
     ],
   );
 });
 
-test("term-link skips code, headings, link targets, tags, ambiguous words and pages outside the teaching scopes", () => {
+test("term-link skips code, headings, link targets, tags, ambiguous words and pages outside the term-link scopes", () => {
   assert.deepEqual(
     termLinkLines({
       "guides/code.mdx": page("## Entry point\n\nRun `entry point`.\n\n```md\nentry point\n```\n\n<Card title=\"entry point\" href=\"/x/entry-point\">x</Card>\n\nA business rule. A [file](/entry-point-list)."),
