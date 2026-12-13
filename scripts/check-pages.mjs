@@ -793,20 +793,29 @@ const parseTerms = (termsMd) => {
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
+/** The plural of the last word of a term, by its ending. */
+const PLURALS = [
+  ["y", (word) => `(?:${word}|${word.slice(0, -1)}ies)`],
+  ["sis", (word) => `(?:${word}|${word.slice(0, -2)}es)`],
+  ["ex", (word) => `(?:${word}|${word}es|${word.slice(0, -2)}ices)`],
+];
+
 /** The term and its plural, with any white space between the words. */
 const termPattern = (term) => {
   const words = term.split(/\s+/u).map(escapeRegExp);
   const last = words.pop();
-  const plural = last.endsWith("y") ? `(?:${last}|${last.slice(0, -1)}ies)` : `${last}s?`;
-  return [...words, plural].join("\\s+");
+  const plural = PLURALS.find(([ending]) => last.endsWith(ending))?.[1](last) ?? `${last}s?`;
+  // The words of a term can break over a line, but not over a paragraph.
+  return [...words, plural].join("(?:[ \\t]+|[ \\t]*\\n[ \\t]*)");
 };
 
 /** The prose of a page: code, MDX comments and the frontmatter are blanked, and line numbers stay true. */
-const blankKeepingLines = (block) => block.replace(/[^\n]/gu, " ");
+// Without the `u` flag, the pattern blanks each UTF-16 code unit, so offsets stay true.
+const blankKeepingLines = (block) => block.replace(/[^\n]/g, " ");
 const proseOf = (text) =>
   [TILDE_FENCE, MDX_COMMENT, FRONTMATTER_BLOCK].reduce(
     (current, pattern) => current.replace(pattern, blankKeepingLines),
-    stripCode(text),
+    stripCode(text.replace(/\r\n?/gu, "\n")),
   );
 
 /** The line of each bold definition of `term` (also the plural) in the prose of `text`. */
@@ -856,16 +865,16 @@ const TERM_LINK_SCOPES = new Set(["quickstart.mdx", "start", "concepts", "analys
 // error", "for instance", "gate a release". Their first match is often not
 // the term, so the check skips them.
 const AMBIGUOUS_TERMS = new Set(["rule", "gate", "handle", "instance"]);
-const HEADING_LINE = /^#{1,6}[ \t].*$/gmu;
+const HEADING_LINE = /^[ \t]{0,3}#{1,6}[ \t].*$/gmu;
 const JSX_TAG = /<\/?[A-Za-z][^>]*>/gu;
 const LINK_TARGET = /\]\([^)\n]*\)/gu;
 const URL_TEXT = /https?:\/\/[^\s<>)\]]+/gu;
 
-/** The prose of a teaching page: code, comments, headings, tags, link targets and URLs are blanked. */
-const termProseOf = (text) =>
+/** The prose of a teaching page without headings, tags, link targets and URLs. */
+const termProseOf = (prose) =>
   [HEADING_LINE, JSX_TAG, LINK_TARGET, URL_TEXT].reduce(
     (current, pattern) => current.replace(pattern, blankKeepingLines),
-    proseOf(text),
+    prose,
   );
 
 /** The offset after the paragraph that holds `offset`: the next blank line, or the end of the page. */
@@ -874,9 +883,9 @@ const paragraphEnd = (body, offset) => {
   return end === null ? body.length : offset + end.index;
 };
 
-/** The offset of the first link from `text` to `route`, or -1. */
-const firstLinkTo = (text, ownRoute, route) => {
-  for (const match of stripCode(text).matchAll(LINK)) {
+/** The offset of the first link in `prose` to `route`, or -1. */
+const firstLinkTo = (prose, ownRoute, route) => {
+  for (const match of prose.matchAll(LINK)) {
     const link = parseLink(match[1], ownRoute);
     if (link.kind === "page" && trimSlashes(link.route) === route) return match.index;
   }
@@ -894,15 +903,17 @@ export const checkTermLinks = (termsMd, pages) => {
   for (const [path, text] of pages) {
     if (!TERM_LINK_SCOPES.has(pageScope(path))) continue;
     const ownRoute = path.replace(/\.mdx$/u, "");
-    const body = termProseOf(text);
+    // The prose keeps the link targets and URLs, so a blanked URL line does not end a paragraph.
+    const prose = proseOf(text);
+    const body = termProseOf(prose);
     const ofPage = [];
     for (const { term, owner } of terms) {
       if (owner === path || AMBIGUOUS_TERMS.has(term)) continue;
       const use = new RegExp(`(?<![\\w-])${termPattern(term)}(?![\\w-])`, "iu").exec(body);
       if (use === null) continue;
       const route = owner.replace(/\.mdx$/u, "");
-      const link = firstLinkTo(text, ownRoute, route);
-      if (link === -1 || link > paragraphEnd(body, use.index)) {
+      const link = firstLinkTo(prose, ownRoute, route);
+      if (link === -1 || link > paragraphEnd(prose, use.index)) {
         ofPage.push(violation("term-link", path, lineAt(body, use.index), `The first use of "${term}" has no link to /${route}. Link the term to its owner page in this paragraph or before it.`));
       }
     }

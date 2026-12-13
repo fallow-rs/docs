@@ -530,7 +530,7 @@ whole lines. Do not edit, merge or invent a line.
 | `diagram` | Each `mermaid` block is a `flowchart`, a `sequenceDiagram` or a `stateDiagram-v2`, has at most 11 nodes, and sets no style, class or click action. A page has at most two diagrams. In a flowchart, no edge uses a node id before a later line gives the node its label, no label has `*`, `_` or a backtick, and no subgraph title has more than three words. The node count includes each name outside quotes, shapes and edge labels, so it is never too low. See [Diagrams](#diagrams). |
 | `inbound-links` | Each entry of `scripts/inbound-links.json` resolves to a page and to an explicit heading id. |
 | `term-owner` | Each owner page in `TERMS.md` exists. A page outside `rules/` defines its term in bold once. No other page defines the term in bold. |
-| `term-link` | On a tutorial, concept, analysis or guide page, the first use of each term of `TERMS.md` has a link to the owner page. The link is in the same paragraph or before it. The check skips code, headings, tags, link targets and the owner page. It also skips the terms "rule", "gate", "handle" and "instance", because they are also plain English words. |
+| `term-link` | On a tutorial, concept, analysis or guide page, the first use of each term of `TERMS.md` has a link to the owner page. The link is in the same paragraph or before it. A link in an MDX comment or in code does not count. The check skips the frontmatter, code, headings, tags, link targets and the owner page. It also skips the terms "rule", "gate", "handle" and "instance", because they are also plain English words. |
 
 Pages that existed before a rule can break it. The baseline
 `scripts/check-pages.baseline.json` records these violations for each rule

@@ -788,3 +788,25 @@ test("term-link skips code, headings, link targets, tags, ambiguous words and pa
     [],
   );
 });
+
+test("term-link reads a URL line, CRLF, wide characters and a line break inside a term in the right paragraph", () => {
+  const owner = "[owner](/concepts/entry-points)";
+  assert.deepEqual(
+    termLinkLines({
+      "guides/url.mdx": page(`Each entry point counts.\nhttps://example.com\nSee ${owner}.`),
+      "guides/crlf.mdx": page(`Each entry\npoint counts.\n\nSee ${owner}.`.replace(/\n/gu, "\r\n")),
+      "guides/emoji.mdx": page(`{/* ${"\u{1F642}".repeat(40)} */}\n\nAn entry point. See ${owner}.`),
+      "guides/split.mdx": page("Use entry\n\npoint."),
+    }),
+    [["guides/crlf.mdx", 6, 'The first use of "entry point" has no li']],
+  );
+});
+
+test("term-link ignores a link in an MDX comment or a tilde fence, and reads plurals of -sis and -ex terms", () => {
+  const terms = termsOf(["entry point", "concepts/entry-points"], ["type-aware analysis", "analysis/type-aware"], ["maintainability index", "analysis/health"]);
+  const found = checkTermLinks(terms, pagesOf({
+    "guides/hidden.mdx": page("{/* [owner](/concepts/entry-points) */}\n\n~~~md\n[owner](/concepts/entry-points)\n~~~\n\nEach entry point counts."),
+    "guides/plural.mdx": page("Compare maintainability indices and type-aware analyses."),
+  }));
+  assert.deepEqual(found.map(({ path, line }) => [path, line]), [["guides/hidden.mdx", 12], ["guides/plural.mdx", 6], ["guides/plural.mdx", 6]]);
+});
