@@ -1,0 +1,180 @@
+---
+title: "Keep one owner per state"
+sidebarTitle: "One owner per state"
+description: "Allow writes to one database table only from its owner module, and fail CI when other code writes to it with Prisma or Drizzle."
+keywords: ["one owner", "state ownership", "write policy", "Prisma", "Drizzle", "forbidden calls", "calls.forbidden", "banned-call", "rule pack", "boundary-violation", "policy-violation"]
+icon: "lock"
+---
+
+Make one module the only writer of one piece of state, such as the `booking` table, and fail CI when other code writes to it. This check is an architecture boundary check. It finds the write calls that fallow can see in the source. It is not formal verification. [What the check misses](#what-the-check-misses) lists the gaps.
+
+## Before you start
+
+- Put all writes to the state in one owner module. The examples use `src/services/booking/**` as the owner and `src/**` as the rest of the app.
+- Put your test and fixture files in names or folders that a glob can match, such as `**/*.test.ts` and `**/__tests__/**`.
+- Read [Forbidden calls](/configuration/boundaries#forbidden-calls) for how a call pattern matches.
+
+## Steps
+
+### 1. Declare the zones
+
+A file joins the first zone that matches it. Put the test zone first, then the owner zone, then the app zone. Then tests and the owner module do not fall into `app`, and their writes give no findings.
+
+```jsonc
+// .fallowrc.json
+{
+  "boundaries": {
+    "zones": [
+      { "name": "tests", "patterns": ["**/*.test.ts", "**/__tests__/**"] },
+      { "name": "booking", "patterns": ["src/services/booking/**"] },
+      { "name": "app", "patterns": ["src/**"] }
+    ],
+    "coverage": { "requireAllFiles": true }
+  }
+}
+```
+
+A call rule checks only the files of its zone. [Zone coverage](/configuration/boundaries#boundary-coverage) with `requireAllFiles` reports each file outside all zones, so no new folder escapes the rule.
+
+### 2. Check the zone order
+
+```bash
+npx fallow list --boundaries
+```
+
+```text
+Zones:
+  tests                2 files  **/*.test.ts, **/__tests__/**
+  booking              1 file  src/services/booking/**
+  app                  3 files  src/**
+```
+
+Make sure that the test files and the owner files are not counted in `app`.
+
+### 3. Forbid the writes outside the owner
+
+Add the write methods of your client to `boundaries.calls.forbidden` with `"from": "app"`.
+
+<Tabs>
+  <Tab title="Prisma">
+    Prisma puts each model on the client, so the pattern can name the model. `*.booking.update` matches `prisma.booking.update()` and `this.client.booking.update()`.
+
+    ```jsonc
+    // .fallowrc.json (add under "boundaries")
+    "calls": {
+      "forbidden": [
+        {
+          "from": "app",
+          "callee": [
+            "*.booking.create", "*.booking.createMany",
+            "*.booking.update", "*.booking.updateMany",
+            "*.booking.upsert",
+            "*.booking.delete", "*.booking.deleteMany"
+          ]
+        }
+      ]
+    }
+    ```
+  </Tab>
+  <Tab title="Drizzle">
+    Drizzle gives the table as an argument (`db.insert(bookings)`), so the pattern cannot name the table. The rule forbids all writes through the client outside the owner zone.
+
+    ```jsonc
+    // .fallowrc.json (add under "boundaries")
+    "calls": {
+      "forbidden": [
+        { "from": "app", "callee": ["db.insert", "db.update", "db.delete"] }
+      ]
+    }
+    ```
+
+    Use the name of your client in the pattern. `db.insert` matches only a call on the name `db`. `*.insert` also matches unrelated methods, such as `cache.insert()`. When a class keeps the client in a field, add `*.db.insert` to match `this.db.insert()`. That pattern also matches every other object with a `db` field.
+  </Tab>
+</Tabs>
+
+### 4. Optional: use a rule pack
+
+A [rule pack](/cli/rule-pack) holds the same patterns as a `banned-call` rule with a message. Its findings are policy violations. Set `severity` to `error`, so that a finding fails CI. Use `zones` to limit the rule to the `app` zone.
+
+```jsonc
+// rule-packs/booking-writes.jsonc
+{
+  "$schema": "../node_modules/fallow/rule-pack-schema.json",
+  "version": 1,
+  "name": "booking-writes",
+  "rules": [
+    {
+      "id": "prisma-booking-writes",
+      "kind": "banned-call",
+      "callees": [
+        "*.booking.create", "*.booking.createMany",
+        "*.booking.update", "*.booking.updateMany",
+        "*.booking.upsert",
+        "*.booking.delete", "*.booking.deleteMany"
+      ],
+      "zones": ["app"],
+      "severity": "error",
+      "message": "Write bookings through src/services/booking."
+    },
+    {
+      "id": "drizzle-writes",
+      "kind": "banned-call",
+      "callees": ["db.insert", "db.update", "db.delete"],
+      "zones": ["app"],
+      "severity": "error",
+      "message": "Write bookings through src/services/booking."
+    }
+  ]
+}
+```
+
+Add the pack to the config with `"rulePacks": ["rule-packs/booking-writes.jsonc"]`, and keep the zones of step 1. Use one form for one rule: `calls.forbidden` or the pack.
+
+### 5. Fail CI on a write
+
+Run the check in CI. A finding with severity `error` makes the command exit with code 1.
+
+```bash
+npx fallow architecture --boundaries   # calls.forbidden
+npx fallow architecture --policy       # rule pack
+```
+
+## Check the result
+
+Put a write in a route file, such as `src/routes/admin.ts`, and run the check:
+
+```bash
+npx fallow architecture --boundaries
+```
+
+```text
+● Boundary calls (2)
+  src/routes/admin.ts:7 this.client.booking.delete matches forbidden `*.booking.delete` in zone 'app'
+  src/routes/admin.ts:11 prisma.booking.updateMany matches forbidden `*.booking.updateMany` in zone 'app'
+```
+
+Writes in `src/services/booking/` and in test files give no findings. Move the write into the owner module and call the owner from the route. The command then exits with code 0.
+
+## What the check misses {#what-the-check-misses}
+
+The check reads call expressions in the source. It does not see these writes:
+
+- A callee in a local variable: `const write = db.booking.update; write(...)`.
+- A computed member with a dynamic key: `db[table].update(...)`.
+- A renamed import of the client: with `import { db as database }`, the pattern `db.insert` does not match `database.insert(...)`.
+- Raw SQL: `prisma.$executeRaw`, ``db.execute(sql`...`)``, and SQL in strings. Fallow does not read the SQL text.
+
+[Forbidden calls](/configuration/boundaries#forbidden-calls) gives the full matching rules. When a module must use one of these forms, keep it in the owner zone.
+
+## If it fails
+
+- **Tests and fixtures flood the findings.** The test zone is not the first zone, or its globs miss your fixture folders. Run `npx fallow list --boundaries` and move the test zone to the top.
+- **The owner module gets findings.** A broader zone, such as `app`, comes before the owner zone. Put the owner zone before `app`.
+- **No findings, but you expect some.** The file is outside the `app` zone, or the call uses a form from [What the check misses](#what-the-check-misses). Enable `coverage.requireAllFiles`.
+- **Rule pack findings do not fail CI.** Pack rules default to the severity of `policy-violation`. Set `"severity": "error"` on each rule.
+
+## Related
+
+- [Boundaries](/configuration/boundaries): zones, coverage, and forbidden calls.
+- [`fallow rule-pack`](/cli/rule-pack): create and test rule packs.
+- [`fallow architecture`](/cli/architecture): options and output for the check.
