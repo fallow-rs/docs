@@ -21,6 +21,7 @@ import {
   checkNavigation,
   checkProject,
   checkSize,
+  checkTerms,
   compareBaseline,
   describeDiagram,
   flowchartLabelProblems,
@@ -371,6 +372,45 @@ test("mdx-syntax reports a bare angle bracket, a bare brace, an unknown or unclo
   assert.deepEqual(lines(checkMdxSyntax("guides/task.mdx", page(body))), [6, 7, 7, 8, 9, 9, 10, 11, 12, 13, 14]);
 });
 
+test("term-owner skips MDX comments, the frontmatter and tilde fences, and reads underscores, plurals and line breaks", () => {
+  const terms = termsOf(["plugin", "concepts/plugins"], ["clone family", "analysis/duplication"], ["entry point", "concepts/entry-points"]);
+  const pages = pagesOf({
+    "concepts/plugins.mdx": '---\ntitle: "P"\ndescription: "D"\nkeywords: ["**plugin**"]\n---\n\n{/* **plugin** */}\n\n~~~md\n**plugin**\n~~~\n',
+    "analysis/duplication.mdx": page("A **clone family** is a set."),
+    "concepts/entry-points.mdx": page("An __entry\npoint__ is a file."),
+    "guides/task.mdx": page("**Clone families** group the clones."),
+  });
+  assert.deepEqual(
+    checkTerms(terms, pages).map(({ path, line }) => [path, line]),
+    [
+      ["TERMS.md", 7],
+      ["guides/task.mdx", 6],
+    ],
+  );
+});
+
+test("term-owner reports each extra definition, and other pages also when the owner page is missing", () => {
+  const terms = termsOf(["plugin", "concepts/plugins"], ["severity", "concepts/missing"]);
+  const pages = pagesOf({
+    "concepts/plugins.mdx": page("A **plugin**.\n\nA **plugin**.\n\nA **plugins**."),
+    "guides/task.mdx": page("A **severity** is a level. Not **severitys**."),
+  });
+  assert.deepEqual(
+    checkTerms(terms, pages).map(({ path, line }) => [path, line]),
+    [
+      ["concepts/plugins.mdx", 8],
+      ["concepts/plugins.mdx", 10],
+      ["TERMS.md", 8],
+      ["guides/task.mdx", 6],
+    ],
+  );
+});
+
+test("term-owner reads compact rows and Windows line ends", () => {
+  const terms = "## Terms to use\r\n\r\n|Term|Definition|Owner page|Do not use|\r\n|:--|:--|:--|:--|\r\n|plugin|Meaning.|`concepts/missing`|other|\r\n";
+  assert.deepEqual(checkTerms(terms, pagesOf({})).map(({ path, line }) => [path, line]), [["TERMS.md", 5]]);
+});
+
 // ---------------------------------------------------------------------------
 // inbound-links
 
@@ -381,6 +421,45 @@ const INBOUND_PAGES = buildIndex(
     "cli/dupes.mdx": page("## Options"),
   }),
 );
+// ---------------------------------------------------------------------------
+// term-owner
+
+const termsOf = (...rows) =>
+  ["# Terms", "", "## Terms to use", "", "| Term | Definition | Owner page | Do not use |", "|:--|:--|:--|:--|", ...rows.map(([term, owner]) => `| ${term} | Meaning. | \`${owner}\` | other |`), "", "## Internal names", "", "| Internal name | Say instead |", "|:--|:--|", "| sidecar | type-aware analysis |", ""].join("\n");
+
+test("term-owner accepts one bold definition on the owner page and a rule page as owner", () => {
+  const pages = pagesOf({
+    "concepts/entry-points.mdx": page("An **entry point** is a file."),
+    "rules/unused-file.mdx": page("## What it reports"),
+    "guides/task.mdx": page("Start at an [entry point](/concepts/entry-points).\n\n```md\nAn **entry point** in code.\n```"),
+  });
+  assert.deepEqual(checkTerms(termsOf(["entry point", "concepts/entry-points"], ["unused file", "rules/unused-file"]), pages), []);
+});
+
+test("term-owner reports a missing owner page, a missing or repeated definition, and a definition on another page", () => {
+  const terms = termsOf(["entry point", "concepts/entry-points"], ["plugin", "concepts/plugins"], ["finding", "concepts/findings"], ["gate", "concepts/gates"]);
+  const pages = pagesOf({
+    "concepts/entry-points.mdx": page("Text without a definition."),
+    "concepts/plugins.mdx": page("A **plugin** knows a tool.\n\nEach **Plugin** has a name."),
+    "concepts/findings.mdx": page("A **finding** is one problem."),
+    "guides/task.mdx": page("Intro.\n\nA **finding** is a problem."),
+  });
+  const found = checkTerms(terms, pages);
+  assert.deepEqual(
+    found.map(({ rule, path, line }) => [rule, path, line]),
+    [
+      ["term-owner", "TERMS.md", 7],
+      ["term-owner", "concepts/plugins.mdx", 8],
+      ["term-owner", "guides/task.mdx", 8],
+      ["term-owner", "TERMS.md", 10],
+    ],
+  );
+  assert.match(found[0].message, /does not define "entry point" in bold/u);
+  assert.match(found[1].message, /again\. Keep the first definition, on line 6/u);
+  assert.match(found[2].message, /concepts\/findings/u);
+  assert.match(found[3].message, /concepts\/gates\.mdx does not exist/u);
+});
+
 const inbound = (value) => checkInbound(JSON.stringify(value, null, 2), INBOUND_PAGES);
 
 test("inbound-links accepts existing pages, explicit ids, landings and moved pages", () => {
