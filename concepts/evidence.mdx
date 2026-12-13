@@ -5,63 +5,63 @@ keywords: ["static analysis", "syntactic analysis", "type-aware", "runtime cover
 icon: "layer-group"
 ---
 
-Fallow flags `cancelOrder` in `src/services/orders.ts` as an unused export. How much confidence should you put in that finding? Reading source text alone can miss code invoked indirectly by a framework or at runtime, which is how dead-code cleanups occasionally break production even after CI passes. By default, fallow inspects syntax only. Two opt-in levels add stronger evidence: the TypeScript type checker and live execution data from your running app.
+Fallow reports `cancelOrder` in `src/services/orders.ts` as an [unused export](/rules/unused-export). How much can you trust that [finding](/concepts/findings)? The source text does not show code that a framework calls, or code that runs by a path that the app makes at runtime. For that reason, a dead code cleanup can break production after CI passes. By default, fallow reads only the syntax. Two opt-in levels add stronger evidence: the TypeScript type checker, and data about the functions that ran in your deployed app.
 
 ## What the report cannot tell you
 
-Nothing in the demo project imports `cancelOrder`. Before deleting it, two questions remain:
+No file in the demo project imports `cancelOrder`. Before you delete it, answer two questions:
 
-- Does code reach the function through a type relationship that static imports don't reveal?
-- Does the deployed app actually call the function?
+- Does code reach the function through a type relationship that the imports do not show?
+- Does the deployed app call the function?
 
-Default syntactic analysis answers neither question. Each requires a stronger source of evidence.
+The default syntax analysis answers neither question. Each question needs a stronger source of evidence.
 
 ## Three levels
 
-Each level draws on an additional source of facts and takes a bit more setup than the one before it:
+Each level adds a source of facts, and each level needs more setup than the level before it:
 
-| | Syntax | Type-aware analysis | Runtime coverage |
+| | Syntax | [Type-aware analysis](/analysis/type-aware) | [Runtime coverage](/analysis/runtime-coverage) |
 |:--|:--|:--|:--|
 | Turn it on | Default | `--type-aware` | `fallow health --runtime-coverage ./coverage` |
 | Source | Source text of every file | The TypeScript type checker | Function calls in a deployed app under real traffic |
-| Sees | Files, imports, exports, re-export chains, function bodies | The exact declaration each reference resolves to | Which functions actually executed during the capture |
+| Sees | Files, imports, exports, re-export chains, function bodies | The exact declaration of each reference | Which functions ran during the capture |
 | Needs | Nothing extra | Node.js 20 or later, plus the `fallow-type-aware` package or `fallow type-aware setup` | Coverage data captured from your app |
 
 ### Syntax
 
-By default, fallow parses your source text directly without requiring Node.js, the TypeScript compiler, or installed dependencies. From that parse, it builds the [module graph](/concepts/entry-points#the-module-graph) that every analysis reads. Unused files, unused exports, duplication, complexity, circular dependencies, and architecture boundaries all come from this level.
+By default, fallow parses your source text. It does not need Node.js, the TypeScript compiler or installed dependencies. From the parse, it builds the [module graph](/concepts/entry-points#the-module-graph) that each analysis reads. [Unused files](/rules/unused-file), unused exports, duplication, complexity, circular dependencies and architecture boundaries all come from this level.
 
-Syntax alone can't inspect the static type of a value. In a call like `item.render()`, it can't always tell which class `render` belongs to. It also can't resolve values computed at runtime, such as a path stored in a variable or a dynamic lookup like `handlers[name]()`.
+The syntax alone does not show the static type of a value. In a call such as `item.render()`, fallow cannot always tell which class `render` is part of. It also cannot resolve a value that the code computes at runtime, for example a path in a variable or a dynamic lookup such as `handlers[name]()`.
 
 ### Type-aware analysis
 
-[Type-aware analysis](/analysis/type-aware) closes the type gap. It runs the TypeScript type checker in a separate process to verify candidates found at the syntax level, resolving references to their exact declarations even across aliases, re-exports, and method calls.
+Type-aware analysis closes the type gap. It runs the TypeScript type checker in a separate process, and checks the findings of the syntax level. It resolves each reference to its exact declaration, also through aliases, re-exports and method calls.
 
-This pass only filters out false positives; it never invents new findings. For unused exports, unused types, unused class members, and private type leaks:
+This analysis only removes false positives. It does not add new findings. For unused exports, unused types, unused class members and private type leaks:
 
 - If the type checker finds a reference to the exact declaration, fallow drops the finding.
 - If an interface, abstract class, or framework contract requires the declaration, fallow drops the finding.
-- If the type checker finds no reference, or can't decide, fallow keeps the finding.
+- If the type checker finds no reference, or cannot decide, fallow keeps the finding.
 
-Type-aware analysis also provides exact symbol traces and tells you which tests are affected when a symbol changes. The tradeoff is a second process running the type checker and slower analysis times. Keep `tsc --noEmit` in your workflow for compiler errors, since fallow doesn't report TypeScript type errors.
+Type-aware analysis also gives exact traces of a name, and tells you which tests a change to a name affects. The cost is a second process for the type checker and a slower analysis. Fallow does not report TypeScript type errors, so keep `tsc --noEmit` for compiler errors.
 
 ### Runtime coverage
 
-The type checker still reads source code without running it, so it can't tell whether a function ever executes. [Runtime coverage](/analysis/runtime-coverage) brings in execution data from a deployed app handling real traffic. Fallow merges that data into the health report and marks each function with one of these values:
+The type checker also reads the source code and does not run it. It cannot tell if a function runs. Runtime coverage is data about the functions that ran in a deployed app with real traffic. Fallow merges that data into the health report, and gives each function one of these values:
 
 | Static result | Calls in the capture | Value |
 |:--|:--|:--|
 | Unused | None | `safe_to_delete`: strongest signal to delete |
-| Used | None | `review_required`: may be seasonal, error-path only, or genuinely dead |
+| Used | None | `review_required`: the function can run only in some seasons or on an error path, or it is dead |
 | Any | A few, below the low-traffic threshold | `low_traffic` |
 | Any | At or above the low-traffic threshold | `active` |
-| Any | The capture couldn't track the function | `coverage_unavailable`: no signal |
+| Any | The capture could not track the function | `coverage_unavailable`: no signal |
 
-Runtime coverage refines static findings without overriding them: an export nothing imports stays flagged as unused regardless of the capture. All static analysis is free, while runtime coverage requires a license beyond a single local capture (see [Runtime coverage](/analysis/runtime-coverage#capture-once-on-your-machine)). The same data highlights which functions handle the most traffic. Keep in mind that zero calls only means the function didn't run during that capture window; it could still run at year-end, during an outage, or for a single customer, especially if the capture was short or traffic was low.
+Runtime coverage adds to the static findings, but does not replace them. An export that no file imports stays unused, whatever the capture shows. All static analysis is free. Runtime coverage needs a license after one capture on your machine ([Runtime coverage](/analysis/runtime-coverage#capture-once-on-your-machine)). The same data shows which functions get the most traffic. Zero calls means only that the function did not run during the capture. It can still run at the end of the year, during an outage, or for one customer. This risk is higher when the capture was short or the traffic was low.
 
 ## Can I delete this function?
 
-Each level rules out a different category of doubt, so high-stakes deletions can combine all three. The diagram follows `cancelOrder` down through the levels:
+Each level removes a different doubt. For a deletion with a high risk, use all three levels. The diagram follows `cancelOrder` through the levels:
 
 ```mermaid
 flowchart TD
@@ -74,21 +74,21 @@ flowchart TD
   runtime -->|"no call"| verdict
 ```
 
-Syntax finds no import, so fallow flags an unused export. When the type checker also finds no reference to the declaration, the finding remains. When runtime coverage then records zero calls, fallow marks the function `safe_to_delete`. Any evidence of usage stops the chain: the type checker drops the finding, or runtime coverage marks the function `active` or `low_traffic`.
+The syntax shows no import, so fallow reports an unused export. When the type checker also finds no reference to the declaration, the finding stays. When runtime coverage then records zero calls, fallow marks the function `safe_to_delete`. Each sign of use stops the chain: the type checker removes the finding, or runtime coverage marks the function `active` or `low_traffic`.
 
 ## What static analysis can never know
 
-Both syntax analysis and the type checker inspect code without executing it, so neither can know:
+The syntax analysis and the type checker read the code and do not run it. Neither can know:
 
-- Whether a reachable path ever executes. Reachability shows a function can run, never that it actually has.
-- Values coming from outside the program, such as environment variables, user input, API responses, or paths built from configuration.
-- Lookups by string name, such as reflection or a dynamic handler registry.
-- External callers importing a published package from another repository.
+- If a reachable path runs. A reachable function can run, but that does not show that it ran.
+- Values from outside the program, for example environment variables, user input, API responses, or paths that the code builds from configuration.
+- Lookups by a string name, for example reflection or a dynamic handler registry.
+- Callers in another repository that import a published package.
 
-Runtime coverage answers only the first of those questions, and only for the window you captured. See [Known limits of fallow](/guides/limits) for every known gap and how to handle it.
+Runtime coverage answers only the first question, and only for the time of the capture. [Known limits of fallow](/guides/limits) lists each known gap and what to do about it.
 
 ## Next
 
-- Next: [Production mode](/concepts/production-mode). Find code kept reachable only by your test suite.
+- Next: [Production mode](/concepts/production-mode). Find code that only your tests keep reachable.
 - [Type-aware analysis](/analysis/type-aware): install type-aware analysis and read its output.
 - [Runtime coverage](/analysis/runtime-coverage): capture execution data from a deployed app.
