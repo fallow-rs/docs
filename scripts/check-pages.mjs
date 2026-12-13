@@ -859,8 +859,9 @@ export const checkTerms = (termsMd, pages) => {
 // ---------------------------------------------------------------------------
 // term-link
 
-// The teaching pages: a reader of these pages meets a term for the first time.
-const TERM_LINK_SCOPES = new Set(["quickstart.mdx", "start", "concepts", "analysis", "guides"]);
+// The teaching pages and the integration pages: a reader of these pages meets
+// a term for the first time.
+const TERM_LINK_SCOPES = new Set(["quickstart.mdx", "start", "concepts", "analysis", "guides", "integrations"]);
 // Terms that are also plain English words: "a business rule", "handle an
 // error", "for instance", "gate a release". Their first match is often not
 // the term, so the check skips them.
@@ -893,7 +894,7 @@ const firstLinkTo = (prose, ownRoute, route) => {
 };
 
 /**
- * Checks that a teaching page links to the owner page of a term at the first
+ * Checks that a page in a term-link scope links to the owner page of a term at the first
  * use of the term. The link is in the same paragraph as the first use, or
  * before it. The owner page itself needs no link.
  */
