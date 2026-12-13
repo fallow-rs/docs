@@ -29,8 +29,8 @@ const PAGE_NAMES = new Map([
 export const normalize = (name) =>
   name.toLowerCase().replaceAll("+", "plus").replace(/[^a-z0-9]/g, "");
 
-// The heading after the plugin tables. The tables below it describe the
-// config of some plugins, so their rows do not count as plugin rows.
+// The heading after the plugin tables. Text below it does not hold plugin
+// rows, so the check reads only the text above it.
 const NOTES_HEADING = "{#plugin-notes}";
 
 /** The normalized names of the plugin rows above the notes heading. */

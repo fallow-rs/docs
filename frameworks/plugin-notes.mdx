@@ -1,0 +1,396 @@
+---
+title: "Plugin notes"
+sidebarTitle: "Plugin notes"
+description: "Read how some built-in plugins treat config files, convention directories and framework-consumed code, so you can explain a finding."
+keywords: ["plugins", "Next.js", "Angular", "Nuxt", "Module Federation", "Vue", "Svelte", "Tailwind", "pnpm catalogs"]
+icon: "book"
+---
+
+Most plugins need only a dependency name. The plugins below read deeper config structures or follow conventions that can explain a finding. [Built-in plugins](/frameworks/built-in) lists the packages and files that activate each plugin.
+
+## Next.js {#nextjs-entry-files}
+
+The Next.js plugin registers these files as entry points at the project root and under `src/` (with `.ts`, `.tsx`, `.js`, or `.jsx` extensions):
+
+- `app/**/` convention files: `page`, `layout`, `loading`, `error`, `not-found`, `template`, `default`, `route`, `global-error`, `forbidden`, `unauthorized`, `opengraph-image`, `twitter-image`, `icon`, `apple-icon`, `manifest`, `sitemap`, and `robots`.
+- `app/global-not-found.*`.
+- Every file under `pages/`.
+- `middleware.*`, `proxy.*`, `instrumentation.*`, and `instrumentation-client.*` (`.ts` or `.js` only).
+
+To verify this in your repo, run `npx fallow list --entry-points`. Route files appear with `(nextjs)` after their path, such as `app/orders/page.tsx (nextjs)`. If none appear, run `npx fallow list --plugins` to check whether the plugin activated.
+
+If `next.config.*` sets `pageExtensions`, fallow matches pages and routes with those extensions too, while metadata files (`opengraph-image` through `robots`) keep the four default extensions.
+
+## Jest {#jest-configs}
+
+The Jest plugin parses every Jest config in a package (`jest.config.*`, `jest-*.config.*`, and `jest.*.config.*`) and adds each config's test patterns. Any `--config` file passed to `jest` in a script also becomes an entry point.
+
+Simple `testRegex` patterns are translated to globs automatically (for example, `\.integration-spec\.ts$` becomes `**/*.integration-spec.ts`). If fallow can't translate a complex regex, add those test files to `entry` in your config file.
+
+## Manual mocks in Vitest and Jest {#manual-mocks}
+
+Manual mocks live in `__mocks__/` directories, such as `src/lib/__mocks__/parse.ts` for `src/lib/parse.ts`. Jest and Vitest treat them differently:
+
+- Jest automatically treats every file under `__mocks__/` as an entry point, even without a `jest.mock` call.
+- In Vitest, calling `vi.mock("./lib/parse")` without a factory function marks `src/lib/__mocks__/parse.ts` as reachable, and `vi.mock("zod")` marks the root `__mocks__/zod.ts` as reachable.
+- Calling `vi.mock("./lib/parse", () => ({}))` with an inline factory bypasses the manual mock file, so fallow reports the mock file as unused if nothing else references it.
+
+Fallow can't follow mock calls whose module path comes from a variable. See [Fix a false positive](/guides/false-positives) for how to handle those.
+
+## Nx {#nx-run-commands-targets}
+
+Fallow parses `command` and `commands` inside `nx:run-commands` targets (including `configurations`) just like npm scripts, expanding `{projectRoot}` and `{workspaceRoot}`. For example, `tsx scripts/seed.ts` marks `scripts/seed.ts` as an entry point.
+
+When a command delegates to another target in the same project (such as `nx ts-node -- src/run.ts`), fallow follows that target's command as well.
+
+Fallow only parses targets that run inside the project directory (for example, with `cwd` set to `{projectRoot}`). A nested project's target without `cwd` runs from the workspace root, and a target pointing `cwd` elsewhere could resolve relative paths against the wrong folder, so fallow skips both.
+
+## TypeORM {#typeorm-migrations}
+
+Fallow reads the `migrations` option from `DataSource` configs in `data-source.{ts,js}`, `*.data-source.{ts,js}`, `*.datasource.{ts,js}`, and `ormconfig.{ts,js,json}`, turning each glob into an entry pattern since TypeORM loads migrations dynamically. If a template expression chooses between two paths, fallow picks the `src/` path or maps a `dist/` path back to `src/`.
+
+Files inside `entity`, `entities`, `migration`, `migrations`, `subscriber`, and `subscribers` directories (at the root or under `src/`) are entry points too. Fallow intentionally skips the `entities` and `subscribers` config options so marking every matching file as an entry point doesn't hide unused exports inside them.
+
+## Classes and enums that a library reads by reflection {#classes-and-enums-that-a-library-reads-by-reflection}
+
+Fallow treats every member of a class or enum as used when it's passed to reflection-based APIs:
+
+- An entity class passed (as a value or type argument) to `getRepository`, `getCustomRepository`, `getTreeRepository`, `getMongoRepository`, or `createQueryBuilder`.
+- An entity class passed to `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `findAndCount`, or `findAndCountBy` in a file importing `typeorm`, `@nestjs/typeorm`, or a `@mikro-orm/` package.
+- An enum passed to `registerEnumType` from `@nestjs/graphql` or `type-graphql`.
+
+## Angular {#angular}
+
+The Angular plugin reads `styles`, `scripts`, `main`, and `polyfills` from build targets in `angular.json` as entry points. For ng-packagr libraries, `lib.entryFile` in `ng-package.json` or `ng-package.prod.json` (defaulting to `src/public_api.ts` relative to the config directory) becomes the public API entry point, and fallow reads secondary entry-point configs across the package subtree too. `@Component` `templateUrl` and `styleUrl` fields count as imports of those template and stylesheet files.
+
+[Health](/analysis/health) scores both external `.html` templates and inline `template` strings as `<template>` findings, counting:
+
+- `@if`, `@for`, `@switch`, `@case`, `@defer (when ...)`, and `@let` blocks,
+- `*ngIf` and `*ngFor` directives,
+- bound attributes (`[x]`, `(x)`, `bind-x`, `on-x`) and `{{ }}` interpolations.
+
+Inline template findings point to the `@Component` decorator line; suppress them by putting `// fallow-ignore-next-line complexity` directly above the decorator. For external templates, put `<!-- fallow-ignore-file complexity -->` at the top of the `.html` file.
+
+## Ionic page lifecycle methods {#ionic-lifecycle}
+
+Plugins can declare framework lifecycle hooks so fallow marks matching class methods as used. When `@ionic/angular` is installed, the Ionic plugin marks `ionViewWillEnter`, `ionViewDidEnter`, `ionViewWillLeave`, and `ionViewDidLeave` as used. See [Unused class members](/rules/unused-class-member#notes) for other automatically recognized methods.
+
+## OpenTelemetry SDK classes {#opentelemetry-sdk-classes}
+
+The OpenTelemetry SDK invokes registered interface methods by name, so fallow marks these members as used:
+
+| Class | Members that count as used |
+|:--|:--|
+| `implements Sampler` | `shouldSample`, `toString` |
+| `implements SpanProcessor` | `onStart`, `onEnding`, `onEnd`, `shutdown`, `forceFlush` |
+| `implements SpanExporter` | `export`, `shutdown`, `forceFlush` |
+| `implements PushMetricExporter` | `export`, `forceFlush`, `selectAggregationTemporality`, `selectAggregation`, `shutdown` |
+| `extends MetricReader` | `onInitialized`, `onForceFlush`, `onShutdown` |
+| `implements LogRecordProcessor` | `onEmit`, `enabled`, `shutdown`, `forceFlush` |
+| `implements LogRecordExporter` | `export`, `shutdown`, `forceFlush` |
+| `implements ContextManager` | `active`, `with`, `bind`, `enable`, `disable` |
+| `implements TextMapPropagator` | `inject`, `extract`, `fields` |
+| `implements TextMapGetter` | `keys`, `get` |
+| `implements TextMapSetter` | `set` |
+
+## Cloudflare Workers {#cloudflare-durable-objects}
+
+Calling a method on a Durable Object stub credits the matching method on the Durable Object class. Fallow reads binding types from the `worker-configuration.d.ts` file generated by `wrangler types`, resolving stubs from the `env` import of `cloudflare:workers`, `this.env` on subclasses of `cloudflare:workers` base classes, or the `env` parameter of an `ExportedHandler<Env>` handler.
+
+```ts
+import { env } from "cloudflare:workers";
+
+export async function join(name: string): Promise<void> {
+  // uses Room.join() through the ROOM binding of Env
+  await env.ROOM.getByName(name).join();
+}
+```
+
+Stubs created at module top level aren't credited (create them inside a function body), and shorthand handlers like `{ fetch }` referencing a separate function don't include the `env` type.
+
+Because the Workers runtime invokes handler methods by name, any class extending a `cloudflare:workers` base class (directly or through a chain of local subclasses) gets credit for these methods:
+
+| Base class | Methods that count as used |
+|:--|:--|
+| `DurableObject` | `alarm`, `fetch`, `connect`, `webSocketMessage`, `webSocketClose`, `webSocketError` |
+| `WorkerEntrypoint` | `email`, `fetch`, `connect`, `queue`, `scheduled`, `tail`, `tailStream`, `test`, `trace` |
+| `WorkflowEntrypoint` | `run` |
+
+The base class must be imported from `cloudflare:workers` (named or namespace, such as `cf.DurableObject`); a local class or another package's class with the same name won't match. A `static` method with a handler name is also credited even though the runtime only calls instance methods, while all other methods on the class stay checked.
+
+## Alchemy stacks {#alchemy-stacks}
+
+Nothing in your application imports an Alchemy stack file, so fallow treats these files as entry points automatically:
+
+- every `alchemy.run.*` file at any depth,
+- every stack file passed to `alchemy deploy`, `dev`, `destroy`, or `plan` in a `package.json` script,
+- every bundle entry referenced in a resource's `main` property.
+
+Because stacks run at deploy time, stack files are support entries while the Worker code they import stays reachable in [production mode](/concepts/production-mode). Fallow also marks `@effect/platform-node` and `@effect/platform-bun` as used because the Alchemy CLI loads them via dynamic `import()`.
+
+## Webpack {#webpack-config-directories}
+
+Beyond the root config, fallow reads webpack configs inside `config/`, `build/`, and `webpack/` whenever the file exports a webpack configuration (a config object, an array of configs, or a `webpack-merge` call). Under `build/`, fallow only reads `webpack.<target>.{ts,js,mjs,cjs}` so compiled build output isn't mistaken for config. Helper modules like `config/webpack.paths.js` that don't export a config stay flagged if nothing imports them.
+
+Entry values pointing to packages credit those packages even with resource queries (`webpack-hot-middleware/client?reload=true` credits `webpack-hot-middleware`). Glob-shaped entries stay entry patterns, and extensionless entries match either the source file or directory index.
+
+Bundler resolution follows each tool's rules:
+
+- Rspack resolves relative entries and Module Federation `exposes` targets against `context`; rsbuild resolves them against `root`.
+- Rspack and rsbuild configs live at the package root; the `config/`, `build/`, and `webpack/` directories apply to webpack only.
+- In webpack configs inside `config/`, `build/`, or `webpack/`, `exposes` targets and `remotes` scope resolve against the package root (matching webpack's behavior when `context` isn't set).
+
+### Inline loader requests {#webpack-inline-loader-requests}
+
+Imports can specify loaders inline, like `require('!raw-loader!./shim.js')`. Fallow handles these across every project, even when the webpack plugin isn't active:
+
+- The request resolves to its final segment (`./shim.js`), ignoring `!`, `!!`, and `-!` prefixes and loader `?options`. Every loader package counts as a used dependency, and loaders in `devDependencies` aren't flagged as dev dependencies in production code.
+- Loader imports mark every value export of the target resource (including `default`) as used; type exports count only when explicitly imported.
+- Text loaders (`raw-loader`, `file-loader`, `url-loader`, and similar) read files as raw text, bytes, or URLs, so the target file counts as used without tracing its own imports. Executing loaders like `css-loader` or `babel-loader` keep the target's imports active.
+- Because a text loader doesn't execute the target, it doesn't cross an [architecture boundary](/analysis/architecture), doesn't pull server code into a `"use client"` file for [`client-server-leak`](/rules/client-server-leak), and doesn't mark a [mixed barrel](/rules/mixed-client-server-barrel) as client or server. A package behind a text loader (`raw-loader!pkg/notes.txt`) counts as a used dependency without counting as a production import. `require.resolve("./x")` follows the same rules since it only returns a path.
+- Worker loaders (`worker-loader`, `sharedworker-loader`, `comlink-loader`, `service-worker-loader`, and similar) behave like `new Worker(...)`: [`circularDependencies.ignoreLazyImports`](/reference/config-architecture#circulardependencies-ignorelazyimports) ignores cycles through them, and [`fallow list --entry-weight`](/cli/list) classifies them as off-thread code instead of startup weight.
+- Because `!` is legal in filenames, prefix-free requests like `./we!rd.js` or `pkg/a!b.js` resolve as plain paths first when that file exists. If no such file exists (for example, in a checkout without installed packages), fallow splits on `!` just like webpack, treating `pkg/a` as a loader for `b.js`.
+- Loaders configured in webpack's `module.rules` count as used dependencies, but don't alter how fallow traces imports. Rule conditions (`test`, `include`, `exclude`, `issuer`, `resourceQuery`, `oneOf`) rely on regexes and dynamic code, and applying a text-loader rule to the wrong files would silently hide real imports.
+- If the target resource can't be resolved, the unresolved-import finding reports the full request string, so any `ignoreUnresolvedImports` entry needs to match that full string.
+
+## Vite+ {#vite-plus}
+
+Vite+ consolidates tool configuration inside `vite.config.*`. Fallow parses each block using the corresponding tool's conventions:
+
+| Block | What fallow reads |
+|:--|:--|
+| `build`, `resolve`, `test` | Vite and Vitest configs (`vite-plus` activates both plugins). |
+| `pack` | Every `entry` value as a runtime entry point. |
+| `lint` | Packages in `jsPlugins`, `overrides[].jsPlugins`, and `extends` as used dependencies. |
+| `fmt` | Nothing. |
+| `staged` | Commands, parsed like a lint-staged config. |
+| `run.tasks` | Commands, parsed like `package.json` scripts (tasks setting `cwd` are skipped). |
+
+`pack` can be a single tsdown config or an array of configs. Fallow reads `staged` and `run.tasks` from the root `vite.config.*` and from every workspace package, treats scripts in `.vite-hooks/` like Git hook scripts, and recognizes `vi.mock` calls imported from `vite-plus/test` as Vitest mocks.
+
+Using `vp`, `vpr`, or `vpx` in scripts credits `vite-plus`, and fallow inspects arguments based on the subcommand:
+
+| Command | What fallow reads |
+|:--|:--|
+| `vp lint`, `vp fmt`, `vp check` | File targets (not entry points), same as Oxlint and Oxfmt. |
+| `vp test -c <file>` | The file as a Vitest config. |
+| `vp pack <file>` | The file as an entry point. |
+| `vp build`, `vp dev`, `vp preview` | Arguments, same as `vite`. |
+| `vp run <task>`, `vpr <task>` | Declared script invocation, including pnpm `-r`, `-w`, and `--filter` flags. |
+| `vp exec`, `vp dlx`, `vpx` | Child command, same as `npx` (`vp exec` with `-r` or `--filter` creates no entry points). |
+| Other subcommands | No file arguments. |
+
+## Egg.js and tegg {#eggjs-and-tegg}
+
+Egg loads modules by directory convention, so fallow marks `app.js`, `agent.js`, `app/router.js` (or `app/router/index.js`), everything under `app/controller`, `app/service`, `app/middleware`, `app/schedule`, and `app/extend`, plus `config/config.*.js` and `config/plugin.*.js` as entry points. Nested apps (such as test fixtures) follow the same rules and are detected via `config/config.default.*` or `config/plugin.*`.
+
+For tegg, fallow marks every source file in directories whose `package.json` defines `eggModule` or that appear in `config/module.json`, skipping hidden directories, `node_modules`, `test`, `coverage`, declaration files, and `vitest.config.*`.
+
+A `package` field in `config/plugin.*` (like `exports.redis = { enable: true, package: "@eggjs/redis" }`) credits that dependency in the nearest `package.json` with a dependency section outside `test` or `fixtures` directories, so fixture apps credit the workspace package that runs their tests.
+
+## Module Federation {#module-federation}
+
+Fallow parses `exposes`, `remotes`, and `shared` from `module-federation.config.*` and from Federation plugin calls (`ModuleFederationPlugin`, `NextFederationPlugin`, `moduleFederationPlugin`, `pluginModuleFederation`, and `federation`) in webpack, rspack, rsbuild, vite, and `next.config.*` files, whenever the first argument is an object declaring at least one of those keys.
+
+- `exposes`: every exposed target becomes a runtime entry point, with its exports governed by [`includeEntryExports`](/reference/config-files#includeentryexports). Targets referencing a package instead of a local file (`"./utils": "shared-utils"`) credit that dependency in the config's owning package.
+- `remotes`: imports from remote aliases and their subpaths (like `import("checkout/Button")`) aren't reported as unlisted dependencies inside the config's directory tree.
+- `shared`: every named package counts as used in the nearest `package.json` at or above the config. Fallow reads object form, array form, object entries inside arrays, `import`, and `packageName` fields. Trailing `/` keys credit the same package; relative paths share local modules and credit no package.
+
+Fallow locates plugin calls inside:
+
+- nested plugin arrays or plugin lists stored in variables,
+- tool keys such as `tools.rspack.plugins`,
+- hook bodies like rsbuild's `appendPlugins` or Next.js's `webpack(config)`,
+- helper modules imported via relative `import` or `require` (one hop deep, with diagnostics and traces pointing to the helper file).
+
+Fallow also follows one level of indirection to the options object: immutable same-file `const` or `export const` bindings, non-null assertions (`mfConfig!`), computed callees (`container['ModuleFederationPlugin']`), relative imports of sibling files, spreads or `Object.assign({}, base)` over same-file bindings, and the array form of `exposes`. Every config reader in fallow follows `export const config = { ... }; export default config` the same way.
+
+Fallow skips the array form of `remotes`, non-literal values, `require()` of external packages, and array elements containing globs, nested arrays, or non-strings.
+
+### Runtime remotes {#federation-runtime-remotes}
+
+Fallow also reads dynamic Federation runtime calls in files that import from `@module-federation/runtime` or `@module-federation/enhanced/runtime` (local functions with the same name are ignored):
+
+- `registerRemotes([{ name: "checkout", entry }])` registers `checkout` and any literal `alias`.
+- `loadRemote("checkout/Button")` registers `checkout` (scoped names keep two segments, like `@scope/remote`).
+- `init({ remotes })` and `createInstance({ remotes })` register their `remotes` option, plus `registerRemotes` and `loadRemote` calls on the returned instance.
+
+Runtime remotes apply only within the workspace containing the file, treat `<script>` blocks in `.vue` and `.svelte` files as one module, and require static string literal arguments.
+
+### Diagnostics {#federation-diagnostics}
+
+Fallow inspects Federation configs statically; it doesn't fetch remote containers or validate remote exports, versions, or shared singletons. Whenever a key can't be read statically, fallow adds a `plugin-config-unreadable` entry (with `degrades_analysis`) to [`workspace_diagnostics[]`](/reference/json-output#workspace-diagnostics) and warns on stderr:
+
+| Field | Values |
+|:--|:--|
+| `plugin` | `module-federation` for `module-federation.config.*` and runtime calls, or `webpack`, `rspack`, `rsbuild`, `vite`, or `nextjs` for bundler configs |
+| `key` | The Federation key, or `registerRemotes`, `loadRemote`, `init`, or `createInstance` for runtime calls |
+| `reason` | `not-object-literal`, `array-form`, `spread`, `unreadable-entries`, or `dynamic-argument` (open set) |
+| `path` | The config file or the source file of a runtime call |
+
+For exposed modules fallow can't read statically, list them in [`dynamicallyLoaded`](/reference/config-files#dynamicallyloaded) (or [`entry`](/reference/config-files#entry) if they're standalone entry points). Add unreadable remote aliases to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies), which also suppresses unused-dependency findings for those names.
+
+### Trace the Federation source {#trace-the-federation-source}
+
+Running `--trace-file` on an exposed module lists every config that exposes it, and `--trace-dependency` on a remote alias lists every config declaring that alias as supplied by a remote container. Human output prints one `Source:` line per config, while JSON output (and the MCP `trace_file` and `trace_dependency` tools) adds a `sources` array:
+
+```json
+{ "kind": "module-federation", "plugin": "webpack", "config": "packages/cart/webpack.config.js", "key": "exposes" }
+```
+
+For runtime-only remotes, `config` is the source file and `key` is the function name. Traces unrelated to Federation omit `sources`.
+
+## Nuxt {#nuxt}
+
+### Convention directories {#nuxt-convention-directories}
+
+Matching Nuxt's own scanner, fallow scans `plugins/`, `middleware/`, and `modules/` one level deep. `plugins/bar.ts` and `plugins/foo/index.ts` become entry points, while `plugins/foo/helper.ts` stays checked unless something imports it. Files explicitly listed under `plugins` in `nuxt.config` become entry points at any depth, and `modules/<name>/runtime/` files stay entry points because modules typically load them through `resolver.resolve()` paths fallow can't trace statically.
+
+String overrides for `dir.pages`, `dir.layouts`, `dir.middleware`, and `dir.plugins` in `nuxt.config` resolve relative to `srcDir`, while `dir.modules` resolves relative to the project root. The same rules apply under `app/` and inside local layers.
+
+### Local layers {#nuxt-local-layers}
+
+Any directory with a `nuxt.config` file that's referenced via a relative path in `extends` or placed under `layers/<name>` is treated as a local layer. Fallow scans local layers just like the project root: convention files become entry points, root files (`app.vue`, `app.config.*`) always count as used, and when [`autoImports`](/reference/config-files#autoimports) is enabled, components and composables become auto-import sources. Chains where one local layer extends another resolve as well.
+
+Fallow doesn't scan files inside remote layers (`github:` or `gh:`) or npm package layers, though it reads a package layer's `modules` from the nearest `node_modules/<name>` (without following its own `extends`). For instance, `extends: ["docus"]` activates `@nuxt/content` for your app even if `@nuxt/content` isn't installed directly, keeping `components/content/` and `content.config.*` as entry points.
+
+Imports starting with `#layers/<name>/` resolve to whichever local layer sets `$meta.name` to `<name>` (defaulting to the folder name for `layers/<name>`). A layer added via `extends` without `$meta.name` has no alias, leaving `#layers/<name>/` unresolved. Setting `$meta.name` in the root `nuxt.config` maps that alias to the project root.
+
+### Auto-import scope {#nuxt-auto-import-scope}
+
+With [`autoImports`](/reference/config-files#autoimports) enabled, an auto-imported symbol only credits files in the app that uses it and the layers that app extends. In a monorepo, rendering `<Card />` in one app won't mask an unused `Card.vue` in a sibling app. Files under `components/global/`, `*.global.vue` files, and (with `@nuxt/content`) `components/content/` always stay entry points.
+
+When an app extends a layer via a relative path outside the app or via a workspace package name, names are shared in both directions between that app and the layer, while two apps extending the same layer stay isolated from each other.
+
+For `nuxt-og-image`, static calls like `defineOgImage("Docs.takumi")` or `defineOgImageComponent("Docs")` mark the matching component under `OgImage/`, `og-image/`, `OgImageCommunity/`, or `OgImageTemplate/` as used. Dot segments join in PascalCase, ignoring renderer suffixes (`.satori`, `.browser`, `.takumi`) and directory prefixes. Templates without a static call stay reported.
+
+## Storybook {#storybook-stories}
+
+Fallow resolves `stories` patterns from `.storybook/main` relative to `.storybook/`, matching Storybook itself. Patterns can reach into sibling workspaces, though anything escaping the project root is dropped. Because Storybook treats a leading `/` as an absolute filesystem path, patterns like `/src/**` match nothing. Fallow supports the `{ directory, files }` object form too, defaulting `files` to `**/*.@(mdx|stories.@(js|jsx|mjs|ts|tsx))` when omitted.
+
+## Extglob groups in tool globs {#extglob-groups-in-tool-globs}
+
+Fallow translates extglob groups (`@(..)`, `?(..)`, `+(..)`, `*(..)`, and `!(..)`) in Storybook `stories`, Playwright `testMatch`, Vitest `test.include`/`test.exclude`, Rstest `include`/`exclude`, Jasmine `spec_files`/`helpers`, and `import.meta.glob` patterns. Because fallow's glob matcher doesn't support repeating groups directly, it rewrites each group conservatively so include globs never under-match and exclude globs never over-exclude:
+
+| Group | In an include glob | In an exclude glob |
+|:--|:--|:--|
+| `@(a\|b)` | `{a,b}` | `{a,b}` |
+| `?(a\|b)` | `{,a,b}` | `{,a,b}` |
+| `+(a\|b)` | `{a,b}*` (so `*.test.+(ts\|js)` also matches `a.test.tsx`) | `{a,b}` (once) |
+| `*(a\|b)` | `*` | `{,a,b}` (zero or one time) |
+| `!(a\|b)` | `*`, minus files matching `a` or `b` | Excludes no files. |
+
+## Vue and Svelte files {#vue-and-svelte-files}
+
+Fallow understands `.vue` and `.svelte` blocks directly without needing a separate plugin. See [File types](/guides/file-types#vue-and-svelte) for the basics.
+
+- `<script src="./x.ts">` counts as an import in Vue, while in Svelte it's raw browser HTML and adds no import.
+- In Vue templates, component tags (`<MyComponent>`), custom directives (`v-focus-trap` mapping to `vFocusTrap`), object bindings (`v-on="handlers"`, `v-bind="attrs"`), template expressions, and namespace calls like `utils.formatDate` all count as uses.
+- In Svelte markup, component tags (`<Button>`), directives (`use:`, `transition:`, `animate:`, `in:`, `out:`), attribute expressions, and store references (`$myStore` mapping to `myStore`) all count as uses.
+- Vue merges `<script>` and `<script setup>` into one module: `<script setup>` and the template can reference imports from `<script>` (including types referenced only in `generic="..."`), while plain `<script>` can't reference imports from `<script setup>`.
+- Svelte merges `<script module>` (or `<script context="module">`) with the instance script the same way: the instance script and markup can use module-script imports (including as `$name` stores), while the module script can't reference instance-script imports.
+
+## CSS and Sass files {#css-and-sass-files}
+
+- `@use "components/button"` resolves in order: `components/_button.scss`, `components/button/_index.scss`, then `components/button/index.scss`. Built-in Sass modules like `sass:math` are never flagged as unresolved.
+- When a bare `@use` or `@import` doesn't resolve relative to the current file, fallow checks project include paths (such as Angular's `stylePreprocessorOptions.includePaths`), then `node_modules`.
+- Remote URLs (`https://...`) and data URIs in `@import` are ignored.
+- Tailwind v4 `@plugin "daisyui"` resolves as a package name even inside `.scss` files. Local plugins like `@plugin "./plugin.js"` mark the file reachable and its `default` export used. `@plugin` works inside Vue and Svelte `<style>` blocks too.
+- In CSS modules, `composes: base from "./shared.module.css"` imports the `base` class from that file; `composes: name from global` and `composes: name` without `from` don't reference another file.
+
+## HTML in tagged templates {#html-tagged-templates}
+
+Fallow extracts `<script src>` and `<link rel="stylesheet|modulepreload" href>` only from templates tagged with `html` (like Hono's `` html`...` ``), ignoring tags like `css`, `sql`, and `gql`. Interpolated paths like `` html`<script src="${base}/app.js">` `` are skipped. Root-relative paths starting with `/` resolve like HTML files, without the `public/` fallback.
+
+## Pinia stores {#pinia-stores}
+
+[`unused-store-member`](/rules/unused-store-member) activates only when `pinia` or `@pinia/nuxt` is a declared dependency. Beyond the standard reads listed on the rule page, fallow counts:
+
+- `store.member` inside `.vue` or `.svelte` templates,
+- `this.member` or `this.$state.member` inside getters or actions of the same store,
+- reads inside a setup store's setup function (such as `count.value` in a `computed`), because Pinia requires returned refs for hydration even when only the setup body reads them,
+- reads through `$state` (`store.$state.count` or `const { count } = store.$state`), while writes to `store.$state` don't count as reads.
+
+Dynamic whole-store access (`{ ...store }`, `Object.keys(store)`, `store[key]`) or whole-state access (`save(store.$state)`) marks every member as used. This rule applies to Pinia only, not Vuex or Svelte stores.
+
+## Component rules by framework {#component-rules-by-framework}
+
+[`unrendered-component`](/rules/unrendered-component) covers two frameworks beyond single-file components:
+
+- **Angular** (`@angular/core`): `@Component` classes whose element selector never appears in any template. Fallow skips routed components, `bootstrapApplication`, lazy `loadComponent`, and dynamic renders (`ViewContainerRef.createComponent`, `*ngComponentOutlet`).
+- **Lit** (`lit`, `lit-element`, or `@lit/reactive-element`): custom elements (`@customElement("x-foo")` or `customElements.define("x-foo", C)`) never rendered in an `html` template or `.html` file and never referenced via `createElement`, `customElements.get`, `whenDefined`, or `new`. Published elements and elements inside `docs`, `dev`, `demo`, or `demos` folders are skipped because external site tooling typically renders them.
+
+The opt-in [`absent-component-prop`](/rules/absent-component-prop) rule checks these framework declarations and call sites (a required typed prop stays required even if destructuring or `withDefaults` gives it a fallback):
+
+| Framework | Declarations | Callers | Cases that prevent a finding |
+|:--|:--|:--|:--|
+| React and Preact, also Next.js | JSX function and arrow components with same-file inline types, interfaces or type aliases, untyped destructure defaults, `memo` and `forwardRef` | JSX attributes and children, also through imported aliases, namespace members and proven spreads | Unresolved prop types, other wrappers, a component value that escapes, an unknown spread |
+| Solid | JSX components with Solid bindings and local prop types | JSX attributes, children and proven spreads | Other wrappers, unresolved types, opaque use |
+| Qwik | `component$` wrappers, also with same-file generic prop types | JSX attributes, children and proven spreads | Other wrappers, unresolved types, opaque use |
+| Vue and Nuxt | Typed or runtime `defineProps`, local named types, `withDefaults`, Options API props | Static tags, camel-case and kebab-case bindings, `v-model`, literal or local constant `v-bind` | Dynamic or scoped component use, exposed or forwarded props, `defineModel`, rest props |
+| Svelte and SvelteKit | Typed or destructured Svelte 5 `$props`, untyped defaults, `export let` props | Static tags, shorthand attributes, `bind`, children, proven spreads | Dynamic components, `$bindable`, rest props, forwarding |
+| Astro | Same-file `Props` interfaces or type aliases, `Astro.props` reads and destructure defaults | Static tags, explicit attributes, proven spreads | Dynamic tags, unresolved types, opaque props use |
+| Angular | `Component` or `Directive` classes with `@Input` or signal `input` declarations, also with an alias | Static selectors with attribute, property or two-way bindings in inline or external templates | Inheritance, `hostDirectives` and other metadata, dynamic outlets, imperative use |
+| Lit | Direct `LitElement` or `ReactiveElement` subclasses with property decorators and attribute aliases | Imported `html` templates, static tags, HTML attributes, case-sensitive `.property` bindings | Other inheritance or registration, imperative DOM use, injected HTML |
+| Ember and Glimmer | Component subclasses with optional fields in a same-file typed `Signature.Args` | Static Glimmer tags and named `@arguments` | Registry lookup, other signatures, whole-args forwarding, computed argument access |
+
+A proven spread is an object literal or an immutable local binding whose own keys are statically known. A `.tsx` extension alone doesn't identify a JSX framework, and if a project declares more than one of Preact, Solid, and Qwik, fallow skips JSX prop findings.
+
+## pnpm catalogs and overrides {#pnpm-catalogs-and-overrides}
+
+The pnpm plugin inspects `.pnpmfile.mjs` and `.pnpmfile.cjs` next to the lockfile along with any paths configured under `pnpmfile` in `pnpm-workspace.yaml` or `.npmrc`.
+
+Catalog checks also inspect `catalog:` values inside pnpm overrides:
+
+- A `catalog:` value in an override references that target package's catalog entry, so `"parent>child": "catalog:x"` credits `child` in catalog `x`.
+- If the catalog doesn't declare that package, `pnpm install` fails, and [`unresolved-catalog-reference`](/rules/unresolved-catalog-reference) points directly to the override line.
+- Override keys with version selectors (such as `vite@^5`) don't replace `catalog:` references in `package.json`, since pnpm rejects them on install.
+
+Fallow reads your pnpm version from `packageManager` and checks only the override sources that version supports (see [Override sources and the pnpm version](/explanations/dead-code#pnpm-override-sources)). A major-only version like `pnpm@10` isn't treated as older than `10.5.1`, while prereleases sort before their release (`pnpm@10.0.0-rc.3` is before `10.5.1`). If `packageManager` doesn't specify pnpm, fallow checks both `pnpm-workspace.yaml` `overrides` and `pnpm.overrides`.
+
+The `pnpm-workspace-overrides-ignored` diagnostic includes a `cause` field:
+
+| `cause` | Meaning | Fix |
+|:--|:--|:--|
+| `pnpm-version` | Your pnpm version is older than 10.5.1 (takes precedence if both apply). | Bump `packageManager` to pnpm 10.5.1 or later, or move entries to `pnpm.overrides`. |
+| `package-json-overrides` | Your pnpm version is 10 or older and the root `package.json` declares `pnpm.overrides` or `resolutions`. | Consolidate overrides into one place. |
+
+## Tailwind {#tailwind-config}
+
+For Tailwind v3, the Tailwind plugin parses `tailwind.config.{ts,js,cjs,mjs}`:
+
+- Globs in `content` mark matched files as used.
+- Packages in `plugins` (via `require()` or strings) and `presets` count as used dependencies.
+- Imports in the config file (like `tailwindcss/defaultTheme`) count as used dependencies.
+
+```js
+// tailwind.config.js
+import defaultTheme from "tailwindcss/defaultTheme";
+
+export default {
+  content: ["./src/**/*.{js,ts,jsx,tsx}"],
+  plugins: [require("@tailwindcss/typography")],
+};
+```
+
+Here both `tailwindcss` and `@tailwindcss/typography` count as used. For Tailwind v4, fallow reads `@plugin`, `@apply`, and `@tailwind` directives straight from your CSS files (see [File types](/guides/file-types#css)).
+
+## How a plugin reads a config file {#config-file-reading}
+
+Built-in plugins parse tool configs statically without executing them. Fallow extracts values from:
+
+- `export default { ... }`, `module.exports = { ... }`, top-level JSON objects, and objects with `satisfies` or `as` assertions,
+- wrapper calls like `defineConfig({ ... })`, including factory functions returning an object,
+- `const config = { ... }; export default config` (with or without type annotations),
+- same-file constants referenced in config fields, like `setupFiles: SETUP`,
+- local bindings returned from config functions (for example, `return [web]` where `const web = { ...common, entry }`),
+- every argument of Vite's `mergeConfig(...)`, plus exported arrays of webpack or rspack configs,
+- both branches of conditional array spreads like `...(isCi ? ["a"] : ["b"])`.
+
+Computed keys and calls imported from other modules can't be evaluated statically. Add files referenced that way to [`entry`](/reference/config-files#entry).
+
+## Related
+
+- [Built-in plugins](/frameworks/built-in): the packages and files that activate each plugin.
+- [Plugins](/concepts/plugins): how plugins shape your analysis results.
+- [False positives](/guides/false-positives): fix a finding for code that a tool loads.
