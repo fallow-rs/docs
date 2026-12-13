@@ -311,7 +311,7 @@ const blankMatches = (text, patterns) =>
 // The text of a generated block comes from the tool contracts. An edit in
 // the page does not survive the next generator run, so history wording in a
 // block is a defect of the tool text, and the fix belongs in the tool.
-// Only `history-text` skips these blocks: the other rules still check them.
+// `history-text` and `term-link` skip these blocks: the other rules still check them.
 const GENERATED_BLOCK = /^\{\/\* generated:start [^\n]*\*\/\}$[\s\S]*?^\{\/\* generated:end \*\/\}$/gmu;
 
 /** Blanks each generated block but keeps its line breaks, so line numbers stay true. */
@@ -859,9 +859,10 @@ export const checkTerms = (termsMd, pages) => {
 // ---------------------------------------------------------------------------
 // term-link
 
-// The teaching pages and the integration pages: a reader of these pages meets
-// a term for the first time.
-const TERM_LINK_SCOPES = new Set(["quickstart.mdx", "start", "concepts", "analysis", "guides", "integrations"]);
+// The teaching pages and the integration pages, where a reader meets a term
+// for the first time, and the hand-written prose of the command and
+// configuration reference.
+const TERM_LINK_SCOPES = new Set(["quickstart.mdx", "start", "concepts", "analysis", "guides", "integrations", "cli", "configuration"]);
 // Terms that are also plain English words: "a business rule", "handle an
 // error", "for instance", "gate a release". Their first match is often not
 // the term, so the check skips them.
@@ -905,7 +906,8 @@ export const checkTermLinks = (termsMd, pages) => {
     if (!TERM_LINK_SCOPES.has(pageScope(path))) continue;
     const ownRoute = path.replace(/\.mdx$/u, "");
     // The prose keeps the link targets and URLs, so a blanked URL line does not end a paragraph.
-    const prose = proseOf(text);
+    // A generated block is not hand-written, so an edit of the page cannot add its link.
+    const prose = proseOf(blankGenerated(text));
     const body = termProseOf(prose);
     const ofPage = [];
     for (const { term, owner } of terms) {
