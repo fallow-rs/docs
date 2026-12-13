@@ -895,6 +895,34 @@ const firstLinkTo = (prose, ownRoute, route) => {
   return -1;
 };
 
+/** The terms that end with `term` and qualify it, for example "review verdict" for "verdict". */
+const qualifiedTerms = (term, terms) =>
+  terms.filter((other) => other.term.toLowerCase().endsWith(` ${term.toLowerCase()}`));
+
+const termUse = (term, body) => new RegExp(`(?<![\\w-])${termPattern(term)}(?![\\w-])`, "iu").exec(body);
+
+/**
+ * The first use of `term` on its own in `body`, or null. A use inside a
+ * longer term that ends with `term` does not count. When the page uses
+ * a longer term before the short form, the short form has the meaning of
+ * the longer term on that page, and the result is also null.
+ */
+const firstOwnUse = (term, terms, body) => {
+  const longer = qualifiedTerms(term, terms);
+  const masked = longer.reduce(
+    (current, { term: other }) =>
+      current.replace(new RegExp(`(?<![\\w-])${termPattern(other)}(?![\\w-])`, "giu"), blankKeepingLines),
+    body,
+  );
+  const use = termUse(term, masked);
+  if (use === null) return null;
+  const qualifiedFirst = longer.some(({ term: other }) => {
+    const longerUse = termUse(other, body);
+    return longerUse !== null && longerUse.index < use.index;
+  });
+  return qualifiedFirst ? null : use;
+};
+
 /**
  * Checks that a page in a term-link scope links to the owner page of a term at the first
  * use of the term. The link is in the same paragraph as the first use, or
@@ -913,7 +941,7 @@ export const checkTermLinks = (termsMd, pages) => {
     const ofPage = [];
     for (const { term, owner } of terms) {
       if (owner === path || AMBIGUOUS_TERMS.has(term)) continue;
-      const use = new RegExp(`(?<![\\w-])${termPattern(term)}(?![\\w-])`, "iu").exec(body);
+      const use = firstOwnUse(term, terms, body);
       if (use === null) continue;
       const route = owner.replace(/\.mdx$/u, "");
       const link = firstLinkTo(prose, ownRoute, route);

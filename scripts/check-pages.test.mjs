@@ -829,3 +829,18 @@ test("term-link ignores a link in an MDX comment or a tilde fence, and reads plu
   }));
   assert.deepEqual(found.map(({ path, line }) => [path, line]), [["guides/hidden.mdx", 12], ["guides/plural.mdx", 6], ["guides/plural.mdx", 6]]);
 });
+
+test("term-link reads a longer term first, and a short form after it has the meaning of the longer term", () => {
+  const terms = termsOf(["verdict", "concepts/changed-code"], ["review verdict", "concepts/findings"]);
+  const found = checkTermLinks(terms, pagesOf({
+    "cli/qualified.mdx": page("Write a [review verdict](/concepts/findings).\n\nEach verdict has a reason."),
+    "cli/bare-first.mdx": page("Each verdict counts.\n\nWrite a [review verdict](/concepts/findings)."),
+    "cli/only-long.mdx": page("Write review verdicts."),
+    "guides/both.mdx": page("The [verdict](/concepts/changed-code) is `fail`. Each review verdict counts."),
+  }));
+  assert.deepEqual(found.map(({ path, line, message }) => [path, line, message.slice(0, 40)]), [
+    ["cli/bare-first.mdx", 6, 'The first use of "verdict" has no link t'],
+    ["cli/only-long.mdx", 6, 'The first use of "review verdict" has no'],
+    ["guides/both.mdx", 6, 'The first use of "review verdict" has no'],
+  ]);
+});

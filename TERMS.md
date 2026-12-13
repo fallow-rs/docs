@@ -16,6 +16,11 @@ The `term-link` check checks the link at the first use on the teaching pages,
 the `integrations/` pages, the command reference pages and the configuration
 pages.
 
+A longer term can qualify a shorter term, for example "review verdict" and
+"verdict". When a page uses the longer term first, the shorter term on that
+page has the meaning of the longer term. The `term-link` check then expects
+only the link of the longer term.
+
 ## Terms to use
 
 | Term | Definition | Owner page | Do not use |
@@ -41,6 +46,8 @@ pages.
 | config file | The file that holds the fallow settings, for example `.fallowrc.json`, `.fallowrc.jsonc` or `fallow.toml`. | `configuration/overview` | config, settings file, rc file, fallowrc (in prose) |
 | changed-code check | A run of `fallow audit`: the analyses on the files that a change touches, with one verdict. | `concepts/changed-code` | PR check, diff check, incremental analysis, audit mode |
 | verdict | The result of a changed-code check: `pass`, `warn` or `fail`. | `concepts/changed-code` | status, outcome, result, grade |
+| review verdict | The decision of a reviewer on one candidate of `fallow security` or `fallow similar-code`, in a verdict file. | `concepts/findings` | reviewer verdict, review decision, agent verdict |
+| runtime coverage verdict | The state that runtime coverage gives one function or the whole report, for example `safe_to_delete` or `cold-code-detected`. | `analysis/runtime-coverage` | coverage status, runtime status |
 | audit gate | The findings that count for the verdict of a changed-code check, set with `--gate` or `audit.gate`: `new-only` (the default) or `all`. | `concepts/changed-code` | audit scope (the `Audit scope` line of the output names the changed files and the base), gate mode |
 | coding agent | A program that edits the code of a project on request, for example Claude Code, Codex or Cursor. | `start/first-agent` | AI agent, assistant, harness (in prose; `harness` stays as an output value) |
 | commit gate | The hook that runs `fallow audit` before a coding agent commits or pushes, and blocks the command on the verdict `fail`. | `integrations/claude-hooks` | agent gate, pre-commit gate, commit hook |
