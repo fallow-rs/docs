@@ -5,7 +5,7 @@ keywords: ["unused dependencies", "unlisted dependencies", "devDependencies", "t
 icon: "box"
 ---
 
-Unused packages in `package.json` slow down every install and give you more dependencies to keep updated. Packages your code imports without listing in `package.json` are worse: they only happen to work while another package pulls them in transitively. In the demo project, `src/services/orders.ts` imports `uuid`, which isn't listed in `package.json`, so a clean install breaks that import. `fallow dead-code` checks your `package.json` files against what your code uses.
+Unused packages in `package.json` make each install slower and give you more dependencies to update. Packages that your code imports but `package.json` does not list are worse. They work only while another package installs them as a transitive dependency. In the demo project, `src/services/orders.ts` imports `uuid`, and `package.json` does not list it. A clean install breaks that import. `fallow dead-code` compares your `package.json` files with the packages that your code uses.
 
 ```bash
 npx fallow dead-code --unused-deps --unlisted-deps --unlisted-binaries
@@ -29,7 +29,7 @@ npx fallow dead-code --unused-deps --unlisted-deps --unlisted-binaries
 ✗ 1 unused dependency · 1 unlisted dependency (0.06s)
 ```
 
-Each [finding](/concepts/findings) points to a package: `left-pad` is listed in `dependencies` without any imports, while `uuid` is imported without being listed. A package can also end up in the wrong section of `package.json`. To see those findings, add `picocolors` to `dependencies` and import it only in `src/math.test.ts`, then add `ms` to `devDependencies` and import it in `src/index.ts`. The same command also reports:
+Each [finding](/concepts/findings) names a package. `dependencies` lists `left-pad`, but no code imports it. Your code imports `uuid`, but `package.json` does not list it. A package can also be in the wrong section of `package.json`. To see these findings, add `picocolors` to `dependencies` and import it only in `src/math.test.ts`. Then add `ms` to `devDependencies` and import it in `src/index.ts`. The same command then also reports:
 
 ```text
 ● Test-only production dependencies (consider moving to devDependencies) (1)
@@ -46,29 +46,29 @@ Each [finding](/concepts/findings) points to a package: `left-pad` is listed in 
 |:--|:--|:--|
 | Unused dependencies | A package in `dependencies` that no code uses. Fallow runs the same check for `devDependencies` ([`unused-dev-dependency`](/rules/unused-dev-dependency)) and `optionalDependencies` ([`unused-optional-dependency`](/rules/unused-optional-dependency)). | [`unused-dependency`](/rules/unused-dependency) |
 | Unlisted dependencies | Your code imports a package that no applicable `package.json` lists. | [`unlisted-dependency`](/rules/unlisted-dependency) |
-| Unlisted binaries | A script or process call invokes a command that no installed or listed package provides. The finding names the script too. | [`unlisted-binary`](/rules/unlisted-binary) |
-| Test-only production dependencies | A package in `dependencies` imported only by test files. | [`test-only-dependency`](/rules/test-only-dependency) |
-| Dev dependencies used in production | A package in `devDependencies` imported by shipped code, so a production install would omit it. | [`dev-dependency-in-production`](/rules/dev-dependency-in-production) |
+| Unlisted binaries | A script or a process call runs a command that no installed or listed package supplies. The finding also names the script. | [`unlisted-binary`](/rules/unlisted-binary) |
+| Test-only production dependencies | A package in `dependencies` that only test files import. | [`test-only-dependency`](/rules/test-only-dependency) |
+| Dev dependencies used in production | A package in `devDependencies` that shipped code imports. A production install leaves it out. | [`dev-dependency-in-production`](/rules/dev-dependency-in-production) |
 
-One more check runs in [production mode](/concepts/production-mode). With `--production`, fallow flags any package in `dependencies` used only through `import type` statements as a [type-only dependency](/rules/type-only-dependency), at `warn` severity by default. The test-only check doesn't run in production mode because test files are excluded.
+One more check runs in [production mode](/concepts/production-mode). With `--production`, fallow reports a package in `dependencies` as a [type-only dependency](/rules/type-only-dependency) when only `import type` statements use it. Its [severity](/concepts/findings) is `warn` by default. The test-only check does not run in production mode, because production mode leaves out the test files.
 
-In a pnpm workspace, fallow also inspects the catalogs and overrides in `pnpm-workspace.yaml`, covering [unused catalog entries](/rules/unused-catalog-entry), [empty catalog groups](/rules/empty-catalog-group), [unresolved catalog references](/rules/unresolved-catalog-reference), [unused overrides](/rules/unused-dependency-override), and [overrides that pnpm rejects](/rules/misconfigured-dependency-override).
+In a pnpm monorepo, fallow also inspects the catalogs and overrides in `pnpm-workspace.yaml`. It reports [unused catalog entries](/rules/unused-catalog-entry), [empty catalog groups](/rules/empty-catalog-group), [unresolved catalog references](/rules/unresolved-catalog-reference), [unused overrides](/rules/unused-dependency-override) and [overrides that pnpm rejects](/rules/misconfigured-dependency-override).
 
 ## How fallow decides
 
-Imports aren't the only way a project uses a package, so fallow treats a package as used if any of these apply:
+A project can use a package in more ways than an import. Fallow counts a package as used when one of these is true:
 
 | Use | Example |
 |:--|:--|
 | A [reachable](/concepts/entry-points) file imports it. | `import { z } from "zod"`, `require("zod")`, `import("zod")` |
 | A `package.json` script runs one of its binaries. | `"build": "tsc"` uses `typescript`. |
-| A config file read by a [plugin](/concepts/plugins) references it. | `vite.config.ts` imports `esbuild`. |
-| An installed package you use requires it as a peer dependency. | A used package listing `react` in `peerDependencies`. |
-| It's the `@types/*` package for a listed package. | `@types/left-pad` alongside `left-pad`. |
+| A configuration file that a [plugin](/concepts/plugins) reads refers to it. | `vite.config.ts` imports `esbuild`. |
+| An installed package that you use requires it as a peer dependency. | A used package that lists `react` in `peerDependencies`. |
+| It is the `@types/*` package of a listed package. | `@types/left-pad` next to `left-pad`. |
 
-When parsing scripts, fallow strips wrappers like `cross-env`, `npx`, and `pnpm exec` to find the underlying command, then reads each installed package's `bin` field to map the command back to its package. Fallow also scans CI files such as GitHub workflows.
+In scripts, fallow removes wrappers like `cross-env`, `npx` and `pnpm exec` to find the command below them. Then it reads the `bin` field of each installed package to find the package of the command. Fallow also scans CI files such as GitHub workflows.
 
-If a result surprises you, trace the package. In the demo, `vitest` is used because a test file imports it and the `test` script runs it:
+To see why fallow counts a package as used or unused, trace it. In the demo, `vitest` is used because a test file imports it and the `test` script runs it:
 
 ```bash
 npx fallow dead-code --trace-dependency vitest
@@ -83,21 +83,21 @@ npx fallow dead-code --trace-dependency vitest
   Referenced from package.json scripts, CI configs or git hooks.
 ```
 
-In a monorepo, fallow checks each [workspace](/concepts/workspaces) against its own `package.json`, counting only files inside that workspace.
+In a monorepo, fallow checks each [workspace](/concepts/workspaces) against its own `package.json`. It counts only the files in that workspace.
 
 ## Act on a finding
 
-Each finding maps to a direct fix in `package.json`:
+Each finding has a direct fix in `package.json`:
 
 | Finding | Action |
 |:--|:--|
 | Unused dependency | Remove the package, or move it to the workspace that imports it. |
 | Unlisted dependency | Add the package to the `package.json` of the code that imports it. |
-| Unlisted binary | Add the package providing the command to `devDependencies`. If the command comes from the system, add its name to [`ignoreBinaries`](/reference/config-dead-code#ignorebinaries). |
+| Unlisted binary | Add the package that supplies the command to `devDependencies`. If the command comes from the system, add its name to [`ignoreBinaries`](/reference/config-dead-code#ignorebinaries). |
 | Test-only or type-only dependency | Move the package to `devDependencies`. |
 | Dev dependency in production | Move the package to `dependencies`. |
 
-`fallow fix` can remove unused `dependencies`, `devDependencies`, `optionalDependencies`, and unused catalog entries from `package.json` and `pnpm-workspace.yaml`, though it won't move packages between sections. Run a dry run first; in the demo, it lists unused exports alongside the dependency fix:
+`fallow fix` can remove unused `dependencies`, `devDependencies`, `optionalDependencies` and unused catalog entries from `package.json` and `pnpm-workspace.yaml`. It does not move packages between sections. Do a dry run first. In the demo, the dry run also lists [unused exports](/rules/unused-export) next to the dependency fix:
 
 ```bash
 npx fallow fix --dry-run
@@ -115,20 +115,20 @@ Dry run complete. No files were modified.
 
 ### Common false positives {#common-wrong-results}
 
-Most false positives happen when a package is used somewhere fallow doesn't scan:
+Most false positives occur when a project uses a package in a place that fallow does not scan:
 
 | Finding | Cause | Fix |
 |:--|:--|:--|
-| Unused `devDependency` loaded by name from a JSON config file. | No active plugin reads that config file. | Add the package to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies), or write a [custom plugin](/guides/custom-plugins). |
-| Unused `devDependency` invoked only by a shell script or Makefile. | Fallow reads `package.json` scripts and CI files, skipping standalone shell files and Makefiles. | Invoke the command from a `package.json` script, or add the package to `ignoreDependencies`. |
-| Unlisted binary check in a project without `node_modules`. | Without installed packages, fallow skips reporting unlisted binaries. | Install dependencies before running fallow. |
+| Unused `devDependency` that a JSON configuration file loads by name. | No active plugin reads that configuration file. | Add the package to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies), or write a [custom plugin](/guides/custom-plugins). |
+| Unused `devDependency` that only a shell script or a Makefile runs. | Fallow reads `package.json` scripts and CI files. It skips standalone shell files and Makefiles. | Run the command from a `package.json` script, or add the package to `ignoreDependencies`. |
+| Unlisted binary check in a project without `node_modules`. | Without installed packages, fallow does not report unlisted binaries. | Install the dependencies before you run fallow. |
 | Dev dependency in production reported for a tool script. | A runtime script reaches that file. | Declare the tool script in a `framework` entry with the [`support` role](/reference/config-plugins#framework-entrypointrole). |
 
-Because JSON doesn't allow comments, you can't suppress a finding inside `package.json` with an inline comment. Add the package to `ignoreDependencies`, or set the rule to `off`.
+JSON does not allow comments, so you cannot suppress a finding in `package.json` with an inline comment. Add the package to `ignoreDependencies`, or set the [rule](/concepts/findings) to `off`.
 
 ## Fail a run
 
-Unused dependencies and unlisted dependencies default to `error` [severity](/concepts/findings), so `left-pad` and `uuid` make the command exit with code 1. The other dependency rules default to `warn`, so `picocolors` and `ms` appear in the report without failing the run (each rule page lists its default). To fail on `warn` findings too, pass `--fail-on-issues` or set those rules to `error`:
+Unused dependencies and unlisted dependencies have the severity `error` by default. So `left-pad` and `uuid` make the command exit with code 1. The other dependency rules have the severity `warn` by default. So `picocolors` and `ms` show in the report, but the run does not fail. Each rule page gives its default. To fail on `warn` findings too, pass `--fail-on-issues` or set those rules to `error`:
 
 ```jsonc
 // .fallowrc.jsonc
@@ -140,15 +140,15 @@ Unused dependencies and unlisted dependencies default to `error` [severity](/con
 }
 ```
 
-To fail only on unused packages without failing on misplaced sections, see [Gate on dependency findings](/cli/dead-code#gate-on-dependency-findings). Because the type-only and dev-in-production rules check shipped code, add a `--production` run in CI to catch them there. To fail only on packages added by a change, see [Changed code and baselines](/concepts/changed-code).
+To fail on unused packages but not on packages in the wrong section, see [Gate on dependency findings](/cli/dead-code#gate-on-dependency-findings). The type-only rule and the dev-in-production rule check shipped code. Add a `--production` run in CI to find these findings there. To fail only on the packages that a change adds, see [Changed code and baselines](/concepts/changed-code).
 
 ## What fallow cannot see
 
-- Packages referenced only outside `package.json` scripts, CI files, and plugin config files, which may show up as unused.
-- Commands constructed dynamically at runtime.
-- `bin` fields and peer dependencies of packages that aren't installed. Install dependencies before running fallow.
+- Packages that the project uses only in files that fallow does not scan. Fallow scans `package.json` scripts, CI files and the configuration files that plugins read. It can report other packages as unused.
+- Commands that code builds at runtime.
+- The `bin` fields and peer dependencies of packages that are not installed. Install the dependencies before you run fallow.
 
-For every known limitation and its workaround, see [Known limits of fallow](/guides/limits).
+[Known limits of fallow](/guides/limits) lists each known limit and its workaround.
 
 ## Reference
 
