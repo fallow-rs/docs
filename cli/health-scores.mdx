@@ -1,0 +1,116 @@
+---
+title: "fallow health scores"
+description: "Formulas behind the health score, maintainability index, CRAP score, and refactoring targets that fallow health reports."
+keywords: ["fallow health", "health score", "maintainability index", "CRAP", "refactoring targets", "formula", "cli reference"]
+icon: "terminal"
+---
+
+This page gives the formulas behind the scores that [`fallow health`](/cli/health) reports.
+
+See [Health](/analysis/health) for how to act on the scores.
+
+## Health score {#health-score-formula}
+
+The score starts at 100. Fallow subtracts each penalty in `health_score.penalties`, rounds to one decimal place, and clamps to `[0, 100]`. Penalties for skipped analyses are `null` and subtract nothing.
+
+| Penalty | Formula | Maximum |
+|:--|:--|:--|
+| `dead_files` | `dead_file_pct` × 0.2 | 15 |
+| `dead_exports` | `dead_export_pct` × 0.2 | 15 |
+| `complexity` | `critical_complexity_pct` × 4 | 20 |
+| `p90_complexity` | (`p90_cyclomatic` − 10), used only when `critical_complexity_pct` is absent | 10 |
+| `maintainability` | `maintainability_low_pct` × 1.5 | 15 |
+| `hotspots` | `hotspot_count` ÷ (1 percent of files, rounded up, minimum 1) × 10 | 10 |
+| `unused_deps` | `unused_deps_per_k_files` × 0.5 | 25 |
+| `circular_deps` | `circular_deps_per_k_files` × 0.5 | 25 |
+| `unit_size` | `functions_over_60_loc_per_k` × 0.5 | 10 |
+| `coupling` | `coupling_high_pct` × 0.5 | 5 |
+| `duplication` | `duplication_pct` − 5 | 10 |
+| `prop_drilling` | 1 per prop-drilling chain (only when `prop-drilling` is enabled) | 5 |
+
+Letter grades: `A` (85+), `B` (70+), `C` (55+), `D` (40+), and `F` (below 40). `formula_version` is `3`.
+
+## Maintainability index {#maintainability-index-formula}
+
+Each file's `maintainability_index` is computed as:
+
+```text
+MI = 100 − complexity_density × 30 × min(lines ÷ 50, 1) − dead_code_ratio × 20 − min(ln(fan_out + 1) × 4, 15)
+```
+
+- `complexity_density` is total cyclomatic complexity in the file divided by its line count.
+- `dead_code_ratio` is the fraction of unused value exports (`1` for an unused file, `0` for a file with no value exports).
+- The result is clamped between 0 and 100.
+
+## CRAP {#crap-formula}
+
+```text
+CRAP = CC² × (1 − coverage)³ + CC
+```
+
+`CC` is the function's cyclomatic complexity. With a coverage file, `coverage` is the measured function coverage (`coverage_model: "istanbul"`). Without one, fallow estimates it (`coverage_model: "static_estimated"`): 85 percent if imported directly by a test, 40 percent for other functions in a test-reachable file, and 0 percent if no test reaches the file. Only value imports count as direct test references, not `import type`. Older snapshots may contain `static_binary`, a legacy model not emitted by current runs.
+
+A fully covered function scores `CC`, while an uncovered function scores `CC² + CC`. Under the static estimate, an untested function with cyclomatic complexity 5 scores `5² + 5 = 30`, which matches the default threshold.
+
+Fallow marks each CRAP score from the static estimate:
+
+- The human CRAP row ends with `(estimated coverage)`. A measured score shows the measured coverage, for example `(21% tested)`.
+- In JSON, `coverage_source` is `estimated` or `estimated_component_inherited`, and the note of the `add-tests` or `increase-coverage` action says that the score is an estimate.
+- The SARIF and CodeClimate messages end with `estimated coverage`.
+- The human `fallow audit` output counts the CRAP findings that use estimated coverage.
+
+An estimated score keeps the severity of the finding in `fallow health`. Under `fallow audit --gate new-only`, a finding that exceeds only the CRAP limit with an estimated score does not fail the audit (see [Estimated CRAP](/cli/audit#estimated-crap-new-only)). Pass `--coverage` when a CRAP finding decides whether you refactor or add tests.
+
+Each finding includes `coverage_tier`: `none` (0 percent), `partial` (below 70 percent), or `high` (70 percent or higher). The first recommended action follows directly from the formula:
+
+| Condition | First action |
+|:--|:--|
+| `cyclomatic` below `maxCrap`, `coverage_tier` is `none` | `add-tests` |
+| `cyclomatic` below `maxCrap`, `coverage_tier` is `partial` or `high` | `increase-coverage` |
+| `cyclomatic` at or above `maxCrap` (even full coverage cannot bring CRAP below the limit) | `refactor-function` |
+
+A CRAP-only finding also gets a secondary `refactor-function` action if its cyclomatic complexity is within [`health.crapRefactorBand`](/reference/config-health#health-craprefactorband) (default 5) of `maxCyclomatic` and its cognitive complexity is at least half of `maxCognitive`. The cognitive check avoids recommending refactors for flat `switch` statements that branch heavily but stay readable.
+
+Findings omit `suppress-line` hints from `actions` when a baseline is active or [`health.suggestInlineSuppression`](/reference/config-health#health-suggestinlinesuppression) is `false`. In those cases, `actions_meta` includes `"suppression_hints_omitted": true` with `reason` set to `baseline-active` or `config-disabled`.
+
+## Refactoring targets {#refactoring-targets}
+
+```text
+priority = min(complexity_density, 1) × 30 + hotspot_score ÷ 100 × 25 + dead_code_ratio × 20 + min(fan_in ÷ fan_in_p95, 1) × 15 + min(fan_out ÷ fan_out_p95, 1) × 10
+efficiency = priority ÷ effort
+```
+
+`effort` is 1 (`low`), 2 (`medium`), or 3 (`high`). Targets are sorted by `efficiency`, highest first.
+
+- `high` effort: 500 or more lines, fan-in at or above `fan_in_p95`, or 15 or more functions with complexity density above 0.5.
+- `low` effort: fewer than 100 lines, 3 or fewer functions, and fan-in below the 25th percentile (at least 2).
+- `medium` effort: all other files.
+
+`target_thresholds` records the project percentiles: `fan_in_p95` (minimum 5), `fan_in_p75` (minimum 3), `fan_out_p95` (minimum 8), and `fan_out_p90` (minimum 5).
+
+Fallow evaluates the rules below in order and assigns each file the first matching category. Human output displays the label, while JSON `factors` still list every contributing signal.
+
+| `category` | Label | Rule | `confidence` |
+|:--|:--|:--|:--|
+| `urgent_churn_complexity` | `churn+complexity` | Hotspot score of 50 or higher, `Accelerating` trend, and complexity density above 0.5. | `low` |
+| `break_circular_dependency` | `circular dependency` | File is in an import cycle with fan-in of 5 or higher. | `high` |
+| `split_high_impact` | `high impact` | Complexity density above 0.3, and either fan-in at or above `fan_in_p95`, or fan-in at or above `fan_in_p75` with 5 or more functions. | `medium` |
+| `remove_dead_code` | `dead code` | At least half of value exports are unused, with 3 or more value exports. | `high` |
+| `extract_complex_functions` | `complexity` | Contains a function with cognitive complexity of 30 or higher. | `high` |
+| `extract_dependencies` | `coupling` | Fan-out at or above `fan_out_p90` and maintainability index below 60. Entry points are excluded. | `medium` |
+| `add_test_coverage` | `untested risk` | 2 or more functions at or above `maxCrap`, and complexity density above 0.3. | `high` |
+| `break_circular_dependency` | `circular dependency` | Any other file in an import cycle. | `high` |
+| `resolve_hidden_coupling` | `hidden coupling` | Part of a strong [change coupling](/cli/health#change-coupling) pair (degree 0.5 or higher) not matched by any earlier rule. | `medium` |
+
+A strong change-coupling pair also appends the `hidden_coupling` factor (`value`: degree, `threshold`: `0.5`) to both files' targets regardless of their assigned category.
+
+The `evidence` object links each target to its underlying data (omitted when empty):
+
+| Field | Content |
+|:--|:--|
+| `unused_exports` | For `remove_dead_code`: names of unused exports. |
+| `complex_functions` | `name`, `line`, and `cognitive` per function (for `extract_complex_functions`: all functions with cognitive complexity 30+; for `add_test_coverage`: up to 3 functions with the highest cognitive complexity). |
+| `cycle_path` | For `break_circular_dependency`: files in the cycle. |
+| `co_change_partners` | For `resolve_hidden_coupling`: up to 5 co-changing files, strongest first, with `path`, `shared_revisions`, and `degree`. |
+| `direct_callers` | Up to 5 files importing the target, with the imported symbols. |
+| `clone_siblings` | Up to 5 other instances of clones in the file, with their `dup:` handle for `fallow dupes --trace`. |
