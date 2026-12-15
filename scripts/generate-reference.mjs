@@ -946,13 +946,26 @@ export const teachingPage = (issue) => {
   return match;
 };
 
+// The CLI reference uses schema_version. The capability manifest uses
+// manifest_version. Both expose the same rule rows.
+const ruleVersion = (contract) => String(contract.manifest_version ?? contract.schema_version ?? "1");
+
+export const ruleRows = (contract) => {
+  const version = ruleVersion(contract);
+  const rows = version === "2" ? contract.rules : contract.issue_types;
+  if (!["1", "2"].includes(version) || !Array.isArray(rows)) {
+    throw new Error(`Invalid rule list for contract version ${version}.`);
+  }
+  return rows;
+};
+
 /**
  * The navigation groups of the rule pages: the groups of {@link RULE_GROUPS}
  * that have a rule, each with its pages in the order of their titles.
  */
 export const ruleNavigationGroups = (contract) => {
   const pages = new Map(RULE_GROUPS.map((group) => [group.page, []]));
-  for (const issue of contract.issue_types) {
+  for (const issue of ruleRows(contract)) {
     const teaching = teachingPage(issue);
     const list = pages.get(teaching.page);
     if (list === undefined) {
@@ -1068,8 +1081,8 @@ const yesNo = (value) => (value ? "Yes" : "No");
  * gives the reference link of a dotted config key, for example
  * `rules.unused-files`.
  */
-export const ruleFacts = (issue, configLink = () => undefined) => {
-  const rows = [["Issue type", code(issue.id)]];
+export const ruleFacts = (issue, configLink = () => undefined, version = "1") => {
+  const rows = [[version === "2" ? "Rule code" : "Issue type", code(issue.id)]];
   if (issue.rule_id) {
     rows.push(["Rule id in SARIF output", code(issue.rule_id)]);
   }
@@ -1079,11 +1092,16 @@ export const ruleFacts = (issue, configLink = () => undefined) => {
   if (issue.default_severity) {
     rows.push(["Default severity", code(issue.default_severity)]);
   }
-  if (issue.config_key) {
-    const link = configLink(`rules.${issue.config_key}`);
-    rows.push(["Config key in `rules`", link ? `[${code(issue.config_key)}](${link})` : code(issue.config_key)]);
+  // A finding can share a detector with other findings. Only link a v2
+  // code when the config schema declares that exact setting.
+  const key = version === "2" ? issue.id : issue.config_key;
+  const link = key && configLink(`rules.${key}`);
+  if (link || (version === "1" && key)) {
+    rows.push(["Config key in `rules`", link ? `[${code(key)}](${link})` : code(key)]);
   }
-  if (issue.filter_flag) {
+  if (version === "2" && issue.only_rules) {
+    rows.push(["Filter option", cellCode(`--only-rules ${issue.only_rules}`)]);
+  } else if (version === "1" && issue.filter_flag) {
     rows.push(["Filter option", cellCode(issue.filter_flag)]);
   }
   if (issue.suppress_comment) {
@@ -1280,7 +1298,7 @@ const noteLines = (issue) => (issue.note ? ["", `**Note.** ${escapeProse(termina
 
 /** The `rule <id>` block of a rule page. */
 export const renderRule = (contract, id, configLink) => {
-  const issue = contract.issue_types.find((entry) => entry.id === id);
+  const issue = ruleRows(contract).find((entry) => entry.id === id);
   if (issue === undefined) {
     throw new Error(`The contract has no issue type "${id}".`);
   }
@@ -1298,7 +1316,7 @@ export const renderRule = (contract, id, configLink) => {
     ...section("Fix", explanation.how_to_fix),
     "## Facts",
     "",
-    ...ruleFacts(issue, configLink),
+    ...ruleFacts(issue, configLink, ruleVersion(contract)),
     ...noteLines(issue),
   ];
   return lines.join("\n");
@@ -1361,14 +1379,16 @@ export const updateRulePage = (contract, issue, existing, file, configLink) => {
 /** The index of all issue types, grouped by category in contract order, alphabetical inside a group. */
 export const renderIssueIndex = (contract) => {
   const groups = new Map();
-  for (const issue of contract.issue_types) {
+  for (const issue of ruleRows(contract)) {
     if (!groups.has(issue.category)) {
       groups.set(issue.category, []);
     }
     groups.get(issue.category).push(issue);
   }
   const lines = [
-    "Every [finding](/concepts/findings) has an issue type. Open any rule page below for an example, fix guidance, and configuration facts.",
+    ruleVersion(contract) === "2"
+      ? "Every [finding](/concepts/findings) has a rule code. Open a rule page for an example, a fix, and the settings for the rule."
+      : "Every [finding](/concepts/findings) has an issue type. Open any rule page below for an example, fix guidance, and configuration facts.",
   ];
   for (const [category, issues] of groups) {
     lines.push("", `## ${escapeProse(category)} {#${anchorId(category)}}`, "");
@@ -1380,7 +1400,7 @@ export const renderIssueIndex = (contract) => {
         issue.command ? code(`fallow ${issue.command}`) : "",
         issue.default_severity ? code(issue.default_severity) : "",
       ]);
-    lines.push(...table(["Issue type", "Reports", "Command", "Default severity"], rows));
+    lines.push(...table([ruleVersion(contract) === "2" ? "Rule code" : "Issue type", "Reports", "Command", "Default severity"], rows));
   }
   return lines.join("\n");
 };
@@ -1420,7 +1440,7 @@ export const buildRuleAnchors = (contract, inbound) => {
         anchors.add(anchor);
       }
     }
-    for (const issue of contract.issue_types) {
+    for (const issue of ruleRows(contract)) {
       const anchor = anchorOfUrl(issue.docs_url, page);
       if (anchor !== null) {
         anchors.add(anchor);
@@ -1433,9 +1453,9 @@ export const buildRuleAnchors = (contract, inbound) => {
         continue;
       }
       const forms = new Set([anchor, singular(anchor)]);
-      const exact = contract.issue_types.filter((issue) => forms.has(issue.id));
-      const named = contract.issue_types.filter((issue) => [issue.config_key, issue.summary_docs_anchor].some((name) => name === anchor));
-      const linked = contract.issue_types.filter((issue) => anchorOfUrl(issue.docs_url, page) === anchor);
+      const exact = ruleRows(contract).filter((issue) => forms.has(issue.id));
+      const named = ruleRows(contract).filter((issue) => [issue.config_key, issue.summary_docs_anchor].some((name) => name === anchor));
+      const linked = ruleRows(contract).filter((issue) => anchorOfUrl(issue.docs_url, page) === anchor);
       const pick = [exact, named, linked].find((candidates) => candidates.length === 1)?.[0] ?? null;
       map[anchor] = pick === null ? null : `rules/${pick.id}`;
     }
@@ -1738,10 +1758,14 @@ const renderKeys = (context, keys) => {
   return out.join("\n").replace(/\n{3,}/gu, "\n\n").trim();
 };
 
-const assignAreas = (keys) => {
+const assignAreas = (keys, version) => {
   const assigned = new Map();
   for (const area of CONFIG_AREAS) {
-    for (const key of area.keys) {
+    for (const name of area.keys) {
+      if (version === "2" && name === "regression") {
+        continue;
+      }
+      const key = version === "2" && name === "duplicates" && keys.includes("duplication") ? "duplication" : name;
       if (!keys.includes(key)) {
         throw new Error(`CONFIG_AREAS names "${key}", which the config schema does not have.`);
       }
@@ -1763,7 +1787,7 @@ const assignAreas = (keys) => {
  * one page for each area of {@link CONFIG_AREAS} and an index page. Returns
  * the page bodies and a function that gives the link of a dotted config key.
  */
-export const renderConfigPages = (schema, limit = PAGE_CHARACTER_LIMIT) => {
+export const renderConfigPages = (schema, limit = PAGE_CHARACTER_LIMIT, version = "1") => {
   const keys = Object.keys(schema.properties);
   const single = newConfigContext(schema);
   const body = renderKeys(single, keys);
@@ -1774,7 +1798,7 @@ export const renderConfigPages = (schema, limit = PAGE_CHARACTER_LIMIT) => {
       link: (dotted) => (single.locations.has(dotted) ? `/reference/config#${single.locations.get(dotted)}` : undefined),
     };
   }
-  const assigned = assignAreas(keys);
+  const assigned = assignAreas(keys, version);
   const context = newConfigContext(schema);
   const locations = new Map();
   const pages = CONFIG_AREAS.map((area) => {
@@ -1901,7 +1925,7 @@ const CONFIG_KEYWORDS = ["fallow config", ".fallowrc.json", "fallow.toml", "conf
  */
 export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () => undefined }) => {
   const files = new Map();
-  const config = renderConfigPages(schema);
+  const config = renderConfigPages(schema, PAGE_CHARACTER_LIMIT, ruleVersion(contract));
   if (config.split) {
     files.set(
       "reference/config.mdx",
@@ -1951,13 +1975,15 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
   files.set(
     "reference/issue-types.mdx",
     generatedPage(
-      { title: "Issue types", description: "Every issue type fallow reports, grouped by category with its command, default severity, and rule page.", keywords: ["issue types", "rules", "fallow rules", "findings"], icon: "list-check" },
+      ruleVersion(contract) === "2"
+        ? { title: "Rules", description: "Each rule with its command, default severity, and rule page.", keywords: ["rules", "fallow rules", "findings"], icon: "list-check" }
+        : { title: "Issue types", description: "Every issue type fallow reports, grouped by category with its command, default severity, and rule page.", keywords: ["issue types", "rules", "fallow rules", "findings"], icon: "list-check" },
       "issue-types",
       "",
       renderIssueIndex(contract),
     ),
   );
-  for (const issue of contract.issue_types) {
+  for (const issue of ruleRows(contract)) {
     const path = `rules/${issue.id}.mdx`;
     files.set(path, updateRulePage(contract, issue, existing(path), path, config.link));
   }
@@ -1989,7 +2015,9 @@ export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
   [
     "# Contracts",
     "",
-    "These files are the source of the generated reference pages. `fallow schema --cli-reference --pretty` writes `cli-reference.json`: each command, option, exit code, environment variable, issue type and MCP tool and resource. `fallow config-schema` writes `config-schema.json`: the JSON Schema of the config file.",
+    ruleVersion(contract) === "2"
+      ? "The reference pages use these files. `fallow schema --cli-reference --pretty` writes `cli-reference.json` with the commands, options, exit codes, environment variables, rules, MCP tools and resources. `fallow schema config` writes the config schema to `config-schema.json`."
+      : "These files are the source of the generated reference pages. `fallow schema --cli-reference --pretty` writes `cli-reference.json`: each command, option, exit code, environment variable, issue type and MCP tool and resource. `fallow config-schema` writes `config-schema.json`: the JSON Schema of the config file.",
     "",
     mainBuild
       ? `The files come from ${MAIN_BUILD} of fallow, with the version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
@@ -2195,9 +2223,10 @@ const updateContracts = async (source, { mainBuild = false } = {}) => {
   } else {
     const run = (args) => execFileSync(path, args, { encoding: "utf8", env: FALLOW_ENV, maxBuffer: SCHEMA_OUTPUT_LIMIT });
     cli = run(["schema", "--cli-reference", "--pretty"]);
-    config = run(["config-schema"]);
+    config = run(JSON.parse(cli).schema_version === 2 ? ["schema", "config"] : ["config-schema"]);
   }
   const contract = JSON.parse(cli);
+  ruleRows(contract);
   JSON.parse(config);
   await mkdir(resolve(ROOT, "contracts"), { recursive: true });
   await writeFile(resolve(ROOT, CLI_CONTRACT), withNewline(cli));

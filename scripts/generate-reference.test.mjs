@@ -51,6 +51,7 @@ import {
   readableBlocks,
   renderContractReadme,
   ruleNavigationGroups,
+  ruleRows,
   updateNavigation,
   renderPageBlocks,
   renderRule,
@@ -869,4 +870,35 @@ test("parses the command-line arguments", () => {
   assert.throws(() => parseArguments(["--update-contracts"]), /needs a path/u);
   assert.throws(() => parseArguments(["--nope"]), /Unknown argument/u);
   assert.throws(() => parseArguments(["--check", "rules"]), /only the write mode/u);
+});
+
+test("version 2 uses exact rule codes for selection and config links", () => {
+  const rules = [
+    { id: "unused-export", category: "Dead code", label: "Unused exports", description: "An export has no caller", only_rules: "unused-export" },
+    { id: "untested-file", category: "Health", label: "Untested files", description: "A file has no test", only_rules: null, default_severity: "off", note: "Set rules.coverage-gap to configure the severity of this finding." },
+  ];
+  const reference = { schema_version: 2, rules };
+  assert.deepEqual(ruleRows({ manifest_version: "2", rules }), rules);
+  const link = (name) => name === "rules.unused-export" ? "/reference/config#rules-unused-export" : undefined;
+  const selected = renderRule(reference, "unused-export", link);
+  assert.ok(selected.includes("[`unused-export`](/reference/config#rules-unused-export)"));
+  assert.ok(selected.includes("`--only-rules unused-export`"));
+  const shared = renderRule(reference, "untested-file", link);
+  assert.ok(shared.includes("rules.coverage-gap"));
+  assert.ok(!shared.includes("Filter option") && !shared.includes("Config key in"));
+  assert.deepEqual(ruleNavigationGroups(reference).flatMap((group) => group.pages), ["rules/unused-export", "rules/untested-file"]);
+  assert.throws(() => ruleRows({ schema_version: 2, issue_types: [] }), /Invalid rule list/);
+  assert.throws(() => ruleRows({ schema_version: 3, rules }), /Invalid rule list/);
+});
+
+test("version 2 groups the renamed duplication config and rejects unassigned keys", () => {
+  const schema = structuredClone(SCHEMA);
+  delete schema.properties.regression;
+  schema.properties.duplication = schema.properties.duplicates;
+  delete schema.properties.duplicates;
+  const config = renderConfigPages(schema, undefined, "2");
+  assert.equal(config.link("duplication.minTokens"), "/reference/config-duplication#duplication-mintokens");
+  assert.equal(config.link("regression"), undefined);
+  schema.properties.unknown = { type: "boolean" };
+  assert.throws(() => renderConfigPages(schema, undefined, "2"), /unknown have no area/);
 });
