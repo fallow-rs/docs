@@ -1,136 +1,154 @@
 ---
 title: "Node.js bindings"
 sidebarTitle: "Node.js bindings"
-description: "Run fallow's analyses directly inside Node.js with @fallow-cli/fallow-node and get the same structured reports as the CLI."
-keywords: ["Node.js", "napi", "bindings", "programmatic API", "@fallow-cli/fallow-node", "JavaScript", "TypeScript", "library", "detectDeadCode", "computeHealth"]
+description: "Analyze a project, check architecture rules, inspect an export, and review a Git diff with the v4 Node.js API."
+keywords: ["Node.js", "bindings", "@fallow-cli/fallow-node", "JavaScript", "TypeScript", "analyze", "audit", "guard", "inspect", "similarCode"]
 icon: "node-js"
 ---
 
-A Node.js tool, for example an internal dashboard, a code review bot or a release script, can start the CLI as a child process. Then the tool must find the binary, buffer stdout and handle exit codes. `@fallow-cli/fallow-node` runs the analyses of fallow in your Node.js process instead. It returns the same reports as `--format json`, as plain JavaScript objects.
-
-Use the Node.js bindings when you embed fallow in a JavaScript or TypeScript program. Use the CLI for shell scripts and CI jobs.
+Use `@fallow-cli/fallow-node` to run fallow in your Node.js process. Each function returns a promise that resolves to a JavaScript object. Read `kind` to identify the report.
 
 ## Before you start
 
-- Node.js 22 or later.
-- A JavaScript or TypeScript project with its dependencies installed.
+Use Node.js 22 or later. Install the dependencies of your JavaScript or TypeScript project. For an audit, choose a Git base that exists in your checkout.
 
 ## Steps
 
-1. Install the package:
+1. Install the native package.
 
    ```bash
    npm install @fallow-cli/fallow-node
    ```
 
-   The package is a native addon. npm downloads the prebuilt binary for your platform: macOS, Linux (glibc or musl), or Windows on x64 or arm64.
-
-2. Call the analysis functions from your script. This example prints the dead-code summary, each [unused export](/rules/unused-export) and the [health score](/analysis/health#health-score) of the project:
+2. Save this script as `report.mjs` in the project root. It lists [unused exports](/rules/unused-export).
 
    ```js
-   // report.mjs
-   import { detectDeadCode, computeHealth } from "@fallow-cli/fallow-node";
+   import { analyze } from "@fallow-cli/fallow-node";
 
-   const root = process.argv[2] ?? process.cwd();
-
-   const deadCode = await detectDeadCode({ root });
-   console.log(`${deadCode.kind}: ${deadCode.summary.total_issues} issues`);
-   for (const item of deadCode.unused_exports) {
-     console.log(`unused export ${item.path}:${item.line} ${item.export_name}`);
+   const report = await analyze({
+     kind: "dead-code",
+     onlyRules: ["unused-export"],
+   });
+   console.log(report.kind, report.summary.total_findings);
+   for (const finding of report.findings) {
+     if (finding.rule === "unused-export") {
+       console.log(finding.location.path, finding.details.export_name);
+     }
    }
-
-   const health = await computeHealth({ root, score: true });
-   console.log(`health score ${health.health_score.score} (${health.health_score.grade})`);
    ```
 
-   In ES modules, import each function by name, or import the default export that holds all functions. In CommonJS, use `require("@fallow-cli/fallow-node")`.
+3. Run the script.
 
-3. Run the script from the root of your project.
+   ```bash
+   node report.mjs
+   ```
 
 ## Check the result
 
-On the demo project, the script returns the same [findings](/concepts/findings) as `fallow dead-code` and `fallow health --score`:
-
-```bash
-node report.mjs
-```
-
-```text
-dead-code: 6 issues
-unused export src/lib/format.ts:3 formatPercent
-unused export src/lib/index.ts:1 formatPercent
-unused export src/services/orders.ts:18 cancelOrder
-health score 60.8 (C)
-```
-
-The count of 6 includes all dead-code findings, also the [unused file](/rules/unused-file) and the two dependency findings. The loop prints only the unused exports. Each report holds `kind` and `schema_version`. All file paths are relative to `root`. See [JSON output](/reference/json-output) for the full report schemas.
+The first line shows `dead-code` and the number of [findings](/concepts/findings). Each subsequent line shows a path and an export name. Compare the output with `fallow dead-code --only-rules unused-export --format json`.
 
 ## If it fails
 
-A failed binding call never stops your Node.js process. The call rejects with a `FallowNodeError`. The error has the fields `message` and `exitCode`, and the optional fields `code`, `help` and `context`:
+A failed [gate](/concepts/findings#gates) still returns a report. Check `exit_code` and `gate_outcomes`. For invalid input or an analysis error, the function rejects the promise with a `FallowError`.
 
-```js
-try {
-  await detectDeadCode({ root: "/does/not/exist" });
-} catch (error) {
-  console.log(error.code, error.exitCode);
-}
-```
+Read `message`, `code`, and `exitCode` on the error. The error can also include `help` and `context`. See [Exit codes](/reference/exit-codes).
 
-```text
-FALLOW_INVALID_ROOT 2
-```
-
-The error exit codes are the same as in the CLI. See [Exit codes](/reference/exit-codes).
-
-- **`Cannot find native binding`.** npm skipped optional dependencies, or `node_modules` came from another operating system or architecture. Run `npm install` again on the target machine.
+If Node.js reports `Cannot find native binding`, run `npm install` on the target machine with optional dependencies enabled.
 
 ## Reference
 
 ### Functions {#functions}
 
-Each function is `async` and accepts an optional options object.
+Use named imports or the default export in ES modules. In CommonJS, use `require("@fallow-cli/fallow-node")`.
 
-| Function | CLI equivalent | Returns |
+| Function | Purpose | Report `kind` |
 |:--|:--|:--|
-| `detectDeadCode(options?)` | `fallow dead-code --format json` | `DeadCodeReport` |
-| `detectCircularDependencies(options?)` | `fallow dead-code --circular-deps --format json` | `DeadCodeReport` with only circular dependencies |
-| `detectBoundaryViolations(options?)` | `fallow dead-code --boundary-violations --format json` | `DeadCodeReport` with only boundary violations |
-| `detectArchitecture(options?)` | `fallow architecture --format json` | `ArchitectureReport` |
-| `detectDuplication(options?)` | `fallow dupes --format json` | `DuplicationReport` |
-| `detectSimilarCode(options?)` | `fallow similar-code --format json` | `SimilarCodeReport` |
-| `detectFeatureFlags(options?)` | `fallow flags --format json` | `FeatureFlagsReport` |
-| `computeComplexity(options?)` | `fallow health --format json` | `HealthReport` |
-| `computeHealth(options?)` | `fallow health --format json` | Same as `computeComplexity` |
+| `analyze(options?)` | Run the combined checks or select one analysis. | `combined`, `dead-code`, `architecture`, `duplication`, `health`, or `feature-flags` |
+| `audit(options?)` | Check changes against a Git base. | `audit` or `audit-brief` |
+| `guard({ files })` | Check the architecture rules for existing or proposed paths. | `guard` |
+| `inspect({ target })` | Collect evidence for one file or export. | `inspect_target` |
+| `similarCode(options?)` | Find [similar code](/analysis/similar-code) for review. | `similar-code` |
 
-`detectSimilarCode` needs the local model of [similar-code analysis](/analysis/similar-code), and it never downloads that model. First run `fallow similar-code setup --local` one time with the CLI.
+For `analyze`, omit `kind` for a combined report. Set `kind` to `"flags"` for the `feature-flags` report. For the other analyses, use the report name.
+
+For `similarCode`, install the local model first with `fallow similar-code setup --local`. The function never downloads the model.
+
+### Check a proposed path {#guard}
+
+Pass paths relative to the project root in `files`. You can check a path before you create the file.
+
+```js
+import { guard } from "@fallow-cli/fallow-node";
+
+const report = await guard({ files: ["src/services/orders.ts"] });
+for (const file of report.files) {
+  console.log(file.path, file.exists, file.zone?.name);
+  console.log(file.boundary.allowed_zones, file.policy_rules);
+}
+```
+
+Check `boundary.configured` and `boundary.unrestricted` before you interpret an empty `allowed_zones` list.
+
+### Inspect a file or export {#inspect}
+
+Set `target.type` to `"file"` for a file. For an export, use `"symbol"` and supply `exportName`.
+
+```js
+import { inspect } from "@fallow-cli/fallow-node";
+
+const file = "src/services/orders.ts";
+const moduleReport = await inspect({ target: { type: "file", file } });
+const symbol = await inspect({
+  target: { type: "symbol", file, exportName: "cancelOrder" },
+  symbolChain: true,
+  includeChurn: true,
+});
+console.log(moduleReport.evidence, symbol.evidence);
+```
+
+Set `symbolChain: true` to request the call chain for an export. Set `includeChurn: true` to request Git change history. Both options default to `false`.
+
+### Choose an audit view {#audit}
+
+Use `audit({ base: "main" })` for the standard report. The default view is `"report"`. Set `view: "brief"` to include review priorities, decisions, and the impact of the change.
+
+```js
+import { audit } from "@fallow-cli/fallow-node";
+
+const brief = await audit({ base: "main", view: "brief" });
+console.log(brief.kind, brief.verdict, brief.changed_files_count);
+for (const unit of brief.focus.review_here) {
+  console.log(unit.file);
+}
+```
+
+Read `decisions` for questions that need review. Use `impact_closure` to check which other files the change can affect.
+
+Both views accept [audit options](/cli/audit) such as `gate`, `worsened`, `failOnWarnings`, and `reportOnly`. The brief uses all configured sections. It ignores `onlyAnalyses` and `skipAnalyses`. Use the standard report to limit the analyses.
 
 ### Shared options {#options}
 
-The options object of each function accepts these shared fields. Enum options take the same lowercase strings as the CLI, for example `"mild"`.
+Use camelCase for option names. See the [TypeScript declarations](https://github.com/fallow-rs/fallow/blob/main/crates/napi/types/index.d.ts) for the options of each function.
 
-| Field | Type | CLI equivalent |
-|:--|:--|:--|
-| `root` | `string` | `--root` (defaults to `process.cwd()`). |
-| `configPath` | `string` | `--config` |
-| `allowRemoteExtends` | `boolean` | `--allow-remote-extends` |
-| `noCache` | `boolean` | `--no-cache` |
-| `threads` | `number` | `--threads` |
-| `diffFile` | `string` | `--diff-file` (file path only; the bindings do not read diffs from stdin). |
-| `production` | `boolean` | `--production` |
-| `changedSince` | `string` | `--changed-since` |
-| `workspace` | `string[]` | `--workspace` |
-| `changedWorkspaces` | `string` | `--changed-workspaces` |
-| `explain` | `boolean` | `--explain` |
+| Option | Value |
+|:--|:--|
+| `root` | Project path. The default is `process.cwd()`. |
+| `configPath` | Path to the [config file](/configuration/overview). |
+| `allowRemoteExtends` | Set to `true` to allow remote config files for this call. |
+| `noCache`, `threads` | Disable the cache or set the number of threads. |
+| `diffFile` | Path to a unified diff. The bindings do not read standard input. |
+| `explain` | Request metric definitions for reports that support them. |
+| `production`, `changedSince` | Select [production mode](/concepts/production-mode) or a Git ref for changed files. |
+| `workspace`, `changedWorkspaces` | Supply an array of [workspace](/concepts/workspaces) selectors or a Git ref for changed packages. |
 
-Each function also accepts the CLI flags of its command in camelCase (for example `unusedExports` for `--unused-exports`, `minTokens` for `--min-tokens`, and `score` for `--score`). Check [`types/index.d.ts`](https://github.com/fallow-rs/fallow/blob/main/crates/napi/types/index.d.ts) for the typed options of each function.
+For a combined run or a standard audit, select analyses with `onlyAnalyses` or `skipAnalyses`. Choose from `dead-code`, `architecture`, `duplication`, and `health`. Use one list per call.
 
-The dead-code, architecture, duplication, complexity and health functions apply the `baselines` section of the [config file](/configuration/overview), as the CLI does. Pass `noBaseline: true` to turn the section off for one call, as `--no-baseline` does.
+For dead code or architecture, select rules with `onlyRules` or `skipRules`. For example, use `analyze({ kind: "architecture", onlyRules: ["cycles"] })` to check import cycles.
 
-The bindings cover only read-only analyses. They do not expose commands that write files (`fix`, `init`, `--save-baseline`) or watch mode.
+Pass `noBaseline: true` to ignore the configured [baselines](/concepts/changed-code) for a combined run, audit, dead code, architecture, duplication, or health check.
 
 ## Related
 
 - [JSON output](/reference/json-output)
 - [MCP server](/integrations/mcp)
-- [`fallow dead-code`](/cli/dead-code)
+- [Migrate to v4](/guides/v4-names)
