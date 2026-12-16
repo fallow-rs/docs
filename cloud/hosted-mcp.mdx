@@ -2,7 +2,7 @@
 title: "Hosted MCP server for production data"
 sidebarTitle: "Hosted MCP server"
 description: "Connect Claude Code or other coding agents to Fallow Cloud production telemetry over HTTP MCP without a local fallow install."
-keywords: ["hosted MCP", "Fallow Cloud", "MCP server", "production data", "runtime context", "Claude Code", "agent", "error groups", "CPU profile", "branch usage", "remote MCP server"]
+keywords: ["hosted MCP", "Fallow Cloud", "MCP server", "OAuth 2.1", "production data", "runtime context", "Claude Code", "Codex", "agent", "error groups", "CPU profile", "branch usage", "remote MCP server"]
 icon: "server"
 ---
 
@@ -13,41 +13,43 @@ The [local fallow MCP server](/integrations/mcp) includes cloud tools too. Use t
 ## Requirements
 
 - A Fallow Cloud organization on Solo Free, [Open Source](/cloud/open-source), a Team trial, or a paid plan.
-- A read-only API key (`fallow_read_k1_`), created in the dashboard under Settings, API keys with the "Read-only (coding agents)" scope.
+- A browser session for OAuth 2.1 sign-in (recommended for interactive coding sessions), or a read-only API key (`fallow_read_k1_`) for CI, scripts, and headless environments.
 - A beacon streaming production data (see [Cloud beacon setup](/cloud/beacon)).
 
-## Endpoint and authentication
+## Connect a client
 
-Send requests to `POST https://api.fallow.cloud/mcp`. The server uses stateless Streamable HTTP returning plain JSON responses (no SSE streaming, no server-side sessions).
+### OAuth 2.1 browser sign-in
 
-Authenticate with a bearer token:
+Use OAuth 2.1 browser sign-in for interactive coding sessions.
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --transport http fallow https://api.fallow.cloud/mcp
+    claude mcp login fallow
+    ```
+  </Tab>
+  <Tab title="Codex">
+    ```bash
+    codex mcp add fallow --url https://api.fallow.cloud/mcp
+    codex mcp login fallow
+    ```
+  </Tab>
+</Tabs>
+
+The login command opens your browser for one GitHub sign-in and a consent screen. On the consent screen, you grant read-only (`mcp:read`) access scoped to one organization. You do not copy or paste an API key.
+
+Manage and revoke connected MCP clients in the dashboard under Settings, MCP (`/settings/mcp`). When an administrator removes a member from an organization, Fallow Cloud revokes their MCP OAuth grants automatically.
+
+### Static API key
+
+Use a static API key for CI, scripts, and headless environments where no browser is available.
+
+Create a read-only API key (`fallow_read_k1_`) in the dashboard under Settings, API keys with the "Read-only (coding agents)" scope. Send it in the `Authorization` header:
 
 ```http
-Authorization: Bearer fallow_read_k1_...
+Authorization: Bearer <read-key>
 ```
-
-Always give agents a read-only key. It can query production data and call MCP tools, while refusing writes (no uploads, settings changes, key management, license refreshes, or source text access). If an agent config leaks or a prompt injection tries to hit the REST API, a read-only key limits the blast radius. A live key (`fallow_live_k1_`) works too, though it permits REST API writes.
-
-Other credentials are rejected:
-
-- Dashboard session cookies are rejected.
-- Ingest-only keys (`fallow_pub_k1_`) are rejected.
-- Missing or invalid keys return `401` with `WWW-Authenticate: Bearer realm="fallow-cloud"`.
-
-Rejections arrive as JSON-RPC errors with `id: null` and a machine-readable `error.data.code`, letting clients distinguish auth failures from rate limits. Your organization's standard rate limit applies per request.
-
-Other HTTP status codes:
-
-| Status | Cause |
-|:-------|:------|
-| `405` | Request used `GET` or `DELETE` instead of `POST`. |
-| `406` | `Accept` header doesn't allow `application/json`. |
-| `413` | Request body exceeds 1 MiB. |
-| `415` | `Content-Type` isn't `application/json`. |
-
-Never commit keys to shared files; store them in environment variables or your client's secret store.
-
-## Connect a client
 
 <Tabs>
   <Tab title="Claude Code">
@@ -56,10 +58,10 @@ Never commit keys to shared files; store them in environment variables or your c
       --header "Authorization: Bearer $FALLOW_API_KEY"
     ```
 
-    Your shell expands `$FALLOW_API_KEY` when running this command, storing the token in Claude Code's MCP configuration.
+    Your shell expands `$FALLOW_API_KEY` and stores the token in the Claude Code MCP configuration.
   </Tab>
   <Tab title="Other clients">
-    Clients accepting an `mcpServers` block use this format. Substitute your key or use your client's environment-variable syntax:
+    Clients that accept an `mcpServers` block use this format. Replace the token with your read-only key or use your client environment-variable syntax:
 
     ```json
     {
@@ -76,6 +78,10 @@ Never commit keys to shared files; store them in environment variables or your c
     ```
   </Tab>
 </Tabs>
+
+Always give agents a read-only key (`fallow_read_k1_`). It queries production data and calls MCP tools, while refusing writes (no uploads, settings changes, key management, license refreshes, or source text access). If an agent config leaks or a prompt injection hits the REST API, a read-only key limits the blast radius. A live key (`fallow_live_k1_`) also works, though it permits REST API writes.
+
+Never commit keys to shared files. Store them in environment variables or a secret store.
 
 Verify the connection by asking your agent to call `list_repos`, which returns every repository in your organization with runtime coverage.
 
@@ -98,6 +104,39 @@ claude mcp add --transport http fallow-cloud https://api.fallow.cloud/mcp \
 ```
 
 For other clients, add the header to the `headers` object next to `Authorization`. In `list_repos`, the row of such a repository has `capture_policy: "positive_only"` and `actionable: false`.
+
+## Endpoint and authentication
+
+Send requests to `POST https://api.fallow.cloud/mcp`. The server uses stateless Streamable HTTP and returns plain JSON responses (no SSE streaming, no server-side sessions).
+
+The endpoint accepts two bearer credential types:
+
+- OAuth 2.1 access tokens with the `mcp:read` scope, issued through browser sign-in.
+- Static API keys (`fallow_read_k1_` recommended, or `fallow_live_k1_`).
+
+For automatic client discovery and public-client security, Fallow Cloud implements:
+
+- RFC 9728 Protected Resource Metadata at `/.well-known/oauth-protected-resource/mcp`.
+- RFC 8414 Authorization Server Metadata at `/.well-known/oauth-authorization-server`.
+- PKCE with `S256` code challenges on authorization requests.
+- Client ID Metadata Documents (CIMD) for client registration.
+
+Other credentials are rejected:
+
+- Dashboard session cookies are rejected.
+- Ingest-only keys (`fallow_pub_k1_`) are rejected.
+- Missing or invalid credentials return `401` with a `WWW-Authenticate` header pointing to `/.well-known/oauth-protected-resource/mcp`.
+
+Rejections arrive as JSON-RPC errors with `id: null` and a machine-readable `error.data.code`. Clients can distinguish auth failures from rate limits. Your organization's standard rate limit applies per request.
+
+Other HTTP status codes:
+
+| Status | Cause |
+|:-------|:------|
+| `405` | Request used `GET` or `DELETE` instead of `POST`. |
+| `406` | `Accept` header does not allow `application/json`. |
+| `413` | Request body exceeds 1 MiB. |
+| `415` | `Content-Type` is not `application/json`. |
 
 ## Tools
 
