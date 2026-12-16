@@ -899,3 +899,20 @@ test("version 2 groups the renamed duplication config and rejects unassigned key
   schema.properties.unknown = { type: "boolean" };
   assert.throws(() => renderConfigPages(schema, undefined, "2"), /unknown have no area/);
 });
+
+test("every registry and explain URL has a page in the rule navigation", () => {
+  const { explain, legacy } = readJson("contracts/explain-pages.json");
+  const registry = CONTRACT.rules.map(({ docs_url }) => new URL(docs_url).pathname.replace(/^\/docs\/|\/$/gu, ""));
+  const linked = [...registry, ...explain.map(({ id }) => `rules/${id}`)];
+  const pages = ruleNavigationGroups(CONTRACT, [...explain, ...legacy]).flatMap(({ pages }) => pages);
+  assert.equal(new Set(pages).size, pages.length);
+  for (const path of linked) {
+    assert.ok(INBOUND.links.includes(path), path);
+    assert.ok(pages.includes(path), path);
+    assert.match(readFileSync(resolve(ROOT, `${path}.mdx`), "utf8"), /^---/u, path);
+  }
+  assert.equal(INBOUND.moved["rules/weakened-tests"], "rules/weakened-test");
+  for (const { id } of legacy) {
+    assert.ok(pages.includes(`rules/${id}`));
+  }
+});

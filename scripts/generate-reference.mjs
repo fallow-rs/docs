@@ -969,9 +969,9 @@ export const ruleRows = (contract) => {
  * The navigation groups of the rule pages: the groups of {@link RULE_GROUPS}
  * that have a rule, each with its pages in the order of their titles.
  */
-export const ruleNavigationGroups = (contract) => {
+export const ruleNavigationGroups = (contract, additional = []) => {
   const pages = new Map(RULE_GROUPS.map((group) => [group.page, []]));
-  for (const issue of ruleRows(contract)) {
+  for (const issue of [...ruleRows(contract), ...additional]) {
     const teaching = teachingPage(issue);
     const list = pages.get(teaching.page);
     if (list === undefined) {
@@ -995,7 +995,7 @@ const isRuleGroup = (group) => Array.isArray(group.pages) && group.pages.length 
  * The text of `docs.json` with the rule groups of the contract in place of
  * the groups that hold only rule pages. The other groups stay as they are.
  */
-export const updateNavigation = (text, contract) => {
+export const updateNavigation = (text, contract, additional = []) => {
   const navigation = JSON.parse(text);
   const tab = (navigation.navigation?.tabs ?? []).find((entry) => (entry.groups ?? []).some(isRuleGroup));
   if (tab === undefined) {
@@ -1004,7 +1004,7 @@ export const updateNavigation = (text, contract) => {
   const first = tab.groups.findIndex(isRuleGroup);
   const others = tab.groups.filter((group) => !isRuleGroup(group));
   const before = tab.groups.slice(0, first).filter((group) => !isRuleGroup(group)).length;
-  tab.groups = [...others.slice(0, before), ...ruleNavigationGroups(contract), ...others.slice(before)];
+  tab.groups = [...others.slice(0, before), ...ruleNavigationGroups(contract, additional), ...others.slice(before)];
   return `${JSON.stringify(navigation, null, 2)}\n`;
 };
 
@@ -1934,7 +1934,7 @@ const CONFIG_KEYWORDS = ["fallow config", ".fallowrc.json", "fallow.toml", "conf
  * content. `existing` gives the current text of a rule page, so that the
  * hand-written part of the page stays.
  */
-export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () => undefined }) => {
+export const buildGeneratedFiles = ({ contract, schema, inbound, additional = [], existing = () => undefined }) => {
   const files = new Map();
   const config = renderConfigPages(schema, PAGE_CHARACTER_LIMIT, ruleVersion(contract));
   if (config.split) {
@@ -1959,7 +1959,13 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
           },
           "config",
           page.slug.replace(/^config-/u, ""),
-          `${CONFIG_INTRO}\n\n${page.body}`,
+          [
+            CONFIG_INTRO,
+            page.body,
+            ...(page.slug === "config-rules" && ruleVersion(contract) === "2"
+              ? ["## Feature flag inventory {#rules-feature-flags}", "Fallow lists [feature flags](/analysis/feature-flags) as inventory. The v3 key `feature-flags` has no v4 severity setting."]
+              : []),
+          ].join("\n\n"),
         ),
       );
     }
@@ -2001,7 +2007,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
   files.set(ANCHOR_FILE, `${JSON.stringify(buildRuleAnchors(contract, inbound), null, 2)}\n`);
   const navigation = existing(NAVIGATION_FILE);
   if (navigation !== undefined) {
-    files.set(NAVIGATION_FILE, updateNavigation(navigation, contract));
+    files.set(NAVIGATION_FILE, updateNavigation(navigation, contract, additional));
   }
   files.set(CONTRACT_README, renderContractReadme(contract, { mainBuild: isMainBuild(existing(CONTRACT_README)) }));
   return { files, config };
@@ -2025,6 +2031,8 @@ export const isMainBuild = (readme) => (readme ?? "").includes(NO_RELEASE);
 export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
   [
     "# Contracts",
+    "",
+    "The `explain-pages.json` file lists additional pages for report IDs and older links. When you refresh it, compare the `docs_path` values in `crates/output/src/explain/mod.rs` with the `docs_url` values in `npm/fallow/rule-registry.json`. Include the security catalogue macros. Keep paths outside the registry in `explain` and guides for split codes in `legacy`.",
     "",
     ruleVersion(contract) === "2"
       ? "The reference pages use these files. `fallow schema --cli-reference --pretty` writes `cli-reference.json` with the commands, options, exit codes, environment variables, rules, MCP tools and resources. `fallow schema config` writes the config schema to `config-schema.json`."
@@ -2074,12 +2082,20 @@ const plan = async () => {
   const inbound = await readJson(INBOUND_FILE);
   const rulePages = (await listDirectory("rules")).filter((name) => name.endsWith(".mdx")).map((name) => `rules/${name}`);
   const current = new Map(await Promise.all([...rulePages, CONTRACT_README, NAVIGATION_FILE].map(async (path) => [path, await readIfExists(path)])));
-  const { files, config } = buildGeneratedFiles({ contract, schema, inbound, existing: (path) => current.get(path) });
+  // RuleDef also publishes help links for reports outside the configurable rules.
+  // Keep their pages and the v3 split-code guides outside the rule block renderer.
+  const { explain, legacy } = await readJson("contracts/explain-pages.json");
+  const additional = [...explain, ...legacy];
+  const retained = new Set(additional.map(({ id }) => `rules/${id}.mdx`));
+  for (const path of retained) {
+    if (!current.has(path)) throw new Error(`Missing linked page: ${path}`);
+  }
+  const { files, config } = buildGeneratedFiles({ contract, schema, inbound, additional, existing: (path) => current.get(path) });
   const entries = [];
   for (const [path, expected] of files) {
     entries.push({ path, expected, actual: await readIfExists(path), whole: true });
   }
-  const orphans = rulePages.filter((path) => !files.has(path));
+  const orphans = rulePages.filter((path) => !files.has(path) && !retained.has(path));
   for (const name of await listDirectory("reference")) {
     const path = `reference/${name}`;
     if (/^config(?:-[\w-]+)?\.mdx$/u.test(name) && !files.has(path)) {
@@ -2087,7 +2103,7 @@ const plan = async () => {
     }
   }
   for (const path of listPagePaths(ROOT)) {
-    if (files.has(path)) {
+    if (files.has(path) || retained.has(path)) {
       continue;
     }
     const text = await readFile(resolve(ROOT, path), "utf8");
