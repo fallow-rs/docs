@@ -50,7 +50,7 @@ rule.
 | review verdict | The decision of a reviewer on a candidate of `fallow security` or `fallow similar-code`, or on a group of security candidates. | `concepts/findings` | reviewer verdict, review decision, agent verdict |
 | runtime coverage verdict | The state that runtime coverage gives one function or the whole report, for example `safe_to_delete` or `cold-code-detected`. | `analysis/runtime-coverage` | coverage status, runtime status |
 | audit gate | The findings that count for the verdict of a changed-code check, set with `--gate` or `audit.gate`: `new-only` (the default) or `all`. | `concepts/changed-code` | audit scope (the `Audit scope` line of the output names the changed files and the base), gate mode |
-| coding agent | A program that edits the code of a project on request, for example Claude Code, Codex or Cursor. | `start/first-agent` | AI agent, assistant, harness (in prose; `harness` stays as an output value) |
+| coding agent | A program that edits the code of a project on request, for example Claude Code, Codex or Grok Build (formerly Cursor). | `start/first-agent` | AI agent, assistant, harness (in prose; `harness` stays as an output value) |
 | commit gate | The hook that runs `fallow audit` before a coding agent commits or pushes, and blocks the command on the verdict `fail`. | `integrations/claude-hooks` | agent gate, pre-commit gate, commit hook |
 | health score | One number from 0 to 100 for the quality of the whole project. Higher is better. | `analysis/health` | quality score, grade, rating |
 | maintainability index | A number from 0 to 100 for one file, from its complexity density, its unused code and its imports. Higher is better. Short form: MI. | `analysis/health` | maintainability score, MI score, health index |
