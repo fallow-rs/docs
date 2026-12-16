@@ -384,7 +384,7 @@ A generated block is a part of a page between two marker lines. The markers
 are MDX comments, because an HTML comment breaks the site build:
 
 ```mdx
-{/* generated:start cli-options dupes */}
+{/* generated:start cli-options duplication */}
 {/* generated:end */}
 ```
 

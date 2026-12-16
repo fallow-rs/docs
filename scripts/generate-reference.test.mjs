@@ -98,7 +98,7 @@ test("writes a Title Case name in sentence case and keeps acronyms and proper na
   assert.equal(sentenceCase("JWT alg none"), "JWT alg none");
   assert.equal(ruleTitle({ id: "x", label: "CSS Token Drift" }), "CSS token drift");
   assert.equal(ruleTitle({ id: "x", summary_label: "Unused Files kept", label: "Unused Files" }), "Unused Files kept");
-  const summary = CONTRACT.issue_types.find((issue) => issue.id === "css-token-drift").explanation.summary;
+  const summary = CONTRACT.rules.find((issue) => issue.id === "css-token-drift").explanation.summary;
   assert.doesNotMatch(summary, /\.$/u);
   assert.ok(renderRule(CONTRACT, "css-token-drift").includes(`## What it reports\n\n${summary}.\n`));
 });
@@ -191,12 +191,12 @@ test("gives each rule page a plain description that names the issue type and its
   const unused = { id: "unused-file", command: "dead-code", explanation: { summary: "File is not reachable from any entry point" } };
   assert.equal(ruleDescription(unused), "What an unused-file finding from fallow dead-code means, why it matters, and how to fix it.");
   assert.equal(ruleDescription({ id: "high-crap-score" }), "What a high-crap-score finding means, why it matters, and how to fix it.");
-  const descriptions = CONTRACT.issue_types.map((issue) => ruleDescription(issue));
+  const descriptions = CONTRACT.rules.map((issue) => ruleDescription(issue));
   assert.equal(new Set(descriptions).size, descriptions.length);
   for (const [index, description] of descriptions.entries()) {
     assert.ok(description.length <= 160, description);
     assert.ok(!description.startsWith("Reference:"), description);
-    assert.notEqual(description, CONTRACT.issue_types[index].explanation?.summary);
+    assert.notEqual(description, CONTRACT.rules[index].explanation?.summary);
   }
 });
 
@@ -426,9 +426,9 @@ test("each generated page is safe MDX, has no em dash and stays under the charac
 
 test("generates one rule page for each issue type, within the line budget", () => {
   const rules = [...generated.files.keys()].filter((path) => path.startsWith("rules/"));
-  assert.equal(rules.length, CONTRACT.issue_types.length);
+  assert.equal(rules.length, CONTRACT.rules.length);
   assert.deepEqual(overBudgetRules(generated.files), []);
-  for (const issue of CONTRACT.issue_types) {
+  for (const issue of CONTRACT.rules) {
     const text = generated.files.get(`rules/${issue.id}.mdx`);
     const description = text.match(/^description: (.*)$/mu)[1];
     assert.ok(JSON.parse(description).length <= 160, issue.id);
@@ -437,14 +437,14 @@ test("generates one rule page for each issue type, within the line budget", () =
 });
 
 test("maps each issue type to a teaching page, and fails on an unknown category", () => {
-  for (const issue of CONTRACT.issue_types) {
+  for (const issue of CONTRACT.rules) {
     assert.ok(teachingPage(issue).page.startsWith("/"), issue.id);
   }
   assert.throws(() => teachingPage({ id: "new-thing", category: "Unknown" }), /has no teaching page/u);
 });
 
 test("a rerun keeps the hand-written part of a rule page and the frontmatter it does not own", () => {
-  const issue = CONTRACT.issue_types.find((entry) => entry.id === "unused-file");
+  const issue = CONTRACT.rules.find((entry) => entry.id === "unused-file");
   const page = generated.files.get("rules/unused-file.mdx");
   const edited = page
     .replace('icon: "skull-crossbones"', 'icon: "file"\nsidebarTitle: "Unused file"')
@@ -463,14 +463,14 @@ test("a rerun keeps the hand-written part of a rule page and the frontmatter it 
 
 test("the facts of a rule page link its config key to the config reference", () => {
   const page = generated.files.get("rules/unused-export.mdx");
-  assert.match(page, /\| Config key in `rules` \| \[`unused-exports`\]\(\/reference\/config-rules#rules-unused-exports\) \|/u);
-  assert.match(generated.files.get("reference/config-rules.mdx"), /\| <span id="rules-unused-exports"><\/span>`unused-exports` \|/u);
+  assert.match(page, /\| Config key in `rules` \| \[`unused-export`\]\(\/reference\/config-rules#rules-unused-export\) \|/u);
+  assert.match(generated.files.get("reference/config-rules.mdx"), /\| <span id="rules-unused-export"><\/span>`unused-export` \|/u);
   assert.match(page, /\| Suppression comment \| `\/\/ fallow-ignore-next-line unused-export` \|/u);
 });
 
 test("the issue index lists each issue type once, sorted inside each category", () => {
   const index = generated.files.get("reference/issue-types.mdx");
-  for (const issue of CONTRACT.issue_types) {
+  for (const issue of CONTRACT.rules) {
     assert.equal(index.split(`](/rules/${issue.id})`).length - 1, 1, issue.id);
   }
   const security = index.split("## Security")[1].split("\n## ")[0];
@@ -511,7 +511,7 @@ test("each top-level config key has exactly one heading, with its key as id", ()
 
 test("nested config keys get a heading id of the joined path", () => {
   const page = generated.files.get("reference/config-duplication.mdx");
-  assert.match(page, /^### `duplicates\.minTokens` \{#duplicates-mintokens\}$/mu);
+  assert.match(page, /^### `duplication\.minTokens` \{#duplication-mintokens\}$/mu);
 });
 
 test("splits the config reference only when one page passes the character limit", () => {
@@ -684,7 +684,7 @@ test("checks that the environment reference page holds each variable exactly onc
 test("uses the display label of an issue type as the title of its rule page", () => {
   assert.equal(ruleTitle({ id: "x", display_label: "High cyclomatic complexity", summary_label: "Old", label: "Old" }), "High cyclomatic complexity");
   assert.equal(ruleTitle({ id: "x", summary_label: "Unused files" }), "Unused files");
-  for (const issue of CONTRACT.issue_types) {
+  for (const issue of CONTRACT.rules) {
     assert.equal(generated.files.get(`rules/${issue.id}.mdx`).match(/^title: (.*)$/mu)[1], JSON.stringify(issue.display_label), issue.id);
   }
 });
@@ -705,13 +705,13 @@ test("renders an example as a code block only when the contract fences it or eac
   assert.equal(isCodeExample("import { a } from './a';\nexport const b = a();"), true);
   assert.equal(isCodeExample("The first line is prose.\nexport const b = a();"), false);
   assert.equal(isCodeExample("```ts\nconst a = 1\n```"), true);
-  const contract = { ...CONTRACT, issue_types: CONTRACT.issue_types.map((issue) => (issue.id === "unused-export" ? { ...issue, explanation: { ...issue.explanation, example: "import { a } from './a';\nexport const b = a();" } } : issue)) };
+  const contract = { ...CONTRACT, rules: CONTRACT.rules.map((issue) => (issue.id === "unused-export" ? { ...issue, explanation: { ...issue.explanation, example: "import { a } from './a';\nexport const b = a();" } } : issue)) };
   assert.match(renderRule(contract, "unused-export"), /## Example\n\n```ts\nimport \{ a \} from '.\/a';\nexport const b = a\(\);\n```\n/u);
   assert.match(generated.files.get("rules/unused-export.mdx"), /^`export const formatPrice = \.\.\.` is declared in `src\/money\.ts`/mu);
 });
 
 test("renders the files of the example project as code blocks with the file path as the title", () => {
-  const withExample = (explanation) => ({ ...CONTRACT, issue_types: CONTRACT.issue_types.map((issue) => (issue.id === "unused-export" ? { ...issue, explanation: { ...issue.explanation, ...explanation } } : issue)) });
+  const withExample = (explanation) => ({ ...CONTRACT, rules: CONTRACT.rules.map((issue) => (issue.id === "unused-export" ? { ...issue, explanation: { ...issue.explanation, ...explanation } } : issue)) });
   const files = [
     { path: "src/money.ts", code: "export const formatPrice = 1;\n" },
     { path: ".fallowrc.json", code: "{}\n" },
@@ -729,7 +729,7 @@ test("renders the files of the example project as code blocks with the file path
 test("writes the note of an issue type below the facts table, not in a cell", () => {
   const page = generated.files.get("rules/unused-dependency.mdx");
   assert.doesNotMatch(page, /\| Note \|/u);
-  assert.match(page, /\n\*\*Note\.\*\* `--unused-deps` controls /u);
+  assert.match(page, /\n\*\*Note\.\*\* `--only-rules` unused-deps selects /u);
 });
 
 const MCP = {
@@ -893,9 +893,6 @@ test("version 2 uses exact rule codes for selection and config links", () => {
 
 test("version 2 groups the renamed duplication config and rejects unassigned keys", () => {
   const schema = structuredClone(SCHEMA);
-  delete schema.properties.regression;
-  schema.properties.duplication = schema.properties.duplicates;
-  delete schema.properties.duplicates;
   const config = renderConfigPages(schema, undefined, "2");
   assert.equal(config.link("duplication.minTokens"), "/reference/config-duplication#duplication-mintokens");
   assert.equal(config.link("regression"), undefined);

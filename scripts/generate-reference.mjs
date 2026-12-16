@@ -508,7 +508,7 @@ export const indexCommands = (contract) => {
 const findCommand = (contract, path) => {
   const command = indexCommands(contract).get(path);
   if (command === undefined) {
-    throw new Error(`The contract has no command "${path}". Use the full path, for example "dupes" or "coverage upload-inventory".`);
+    throw new Error(`The contract has no command "${path}". Use the full path, for example "duplication" or "coverage upload-inventory".`);
   }
   return command;
 };
@@ -691,11 +691,16 @@ export const renderCliSynopsis = (contract, path) => {
   return ["```bash", command.usage, "```"].join("\n");
 };
 
-/**
- * The `cli-subcommands <command>` block. A subcommand of `fallow` links to
- * its page `/cli/<name>`. A deeper subcommand links to the heading of the
- * same page whose id is its name, for example `#upload-inventory`.
- */
+// The v3 config URL belongs to config show. The group has its own overview.
+const commandPage = (path) => {
+  const [group, child] = path.split(" ");
+  if (child && ["setup", "config", "project", "schema", "trace"].includes(group)) {
+    return `${group}-${child}`;
+  }
+  return group === "config" ? "config-overview" : group;
+};
+
+/** Link to a child page when it exists, else to the heading on this page. */
 export const renderCliSubcommands = (contract, path) => {
   const command = findCommand(contract, path);
   const subcommands = (command.subcommands ?? []).filter((sub) => !sub.hidden);
@@ -703,7 +708,8 @@ export const renderCliSubcommands = (contract, path) => {
     throw new Error(`The command "${path}" has no subcommands.`);
   }
   const rows = subcommands.map((sub) => {
-    const target = command.root ? `/cli/${sub.name}` : `#${anchorId(sub.name)}`;
+    const page = commandPage(sub.path);
+    const target = command.root || page !== commandPage(path) ? `/cli/${page}` : `#${anchorId(sub.name)}`;
     return [`[${code(sub.name)}](${target})`, escapeCell(firstSentences(replaceDashes(sub.about ?? ""), 1))];
   });
   return table(["Subcommand", "Description"], rows).join("\n");
@@ -1615,7 +1621,11 @@ const enumMapOf = (schema, object, refs) => {
   }
   const shapes = children.map((child) => describeSchema(schema, child, refs));
   const { ref, values } = shapes[0];
-  return ref !== undefined && values.length > 0 && shapes.every((shape) => shape.ref === ref) ? { ref, values } : null;
+  // Rule groups inline the same severity values that individual rules reference.
+  const names = new Set(values.map((value) => value.name));
+  const matches = (shape) => shape.ref === ref || (shape.ref === undefined &&
+    shape.values.length === names.size && shape.values.every((value) => names.has(value.name)));
+  return ref !== undefined && values.length > 0 && shapes.every(matches) ? { ref, values } : null;
 };
 
 /**
@@ -1737,13 +1747,13 @@ export const CONFIG_AREAS = [
   {
     slug: "dead-code",
     title: "Dead code and dependencies",
-    keys: ["ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
+    keys: ["testOnlyExports", "ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
   },
   { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "baselines", "regression", "audit", "showCascade"] },
   { slug: "duplication", title: "Duplication", keys: ["duplicates", "similarCode"] },
   { slug: "health", title: "Health, tests and type-aware analysis", keys: ["health", "mutation", "typeAware", "lowSignalTests"] },
   { slug: "architecture", title: "Boundaries and architecture", keys: ["boundaries", "circularDependencies", "bannedDependencies"] },
-  { slug: "workspaces", title: "Workspaces", keys: ["workspaces"] },
+  { slug: "workspaces", title: "Workspaces", keys: ["workspaces", "ignoreWorkspaces"] },
   { slug: "plugins", title: "Plugins and frameworks", keys: ["framework", "plugins", "rulePacks"] },
   { slug: "other", title: "Feature flags and security", keys: ["flags", "security"] },
 ];
@@ -1762,6 +1772,7 @@ const assignAreas = (keys, version) => {
   const assigned = new Map();
   for (const area of CONFIG_AREAS) {
     for (const name of area.keys) {
+      if (["testOnlyExports", "ignoreWorkspaces"].includes(name) && !keys.includes(name)) continue;
       if (version === "2" && name === "regression") {
         continue;
       }
@@ -1871,7 +1882,7 @@ export const generatedPage = (meta, type, argument, body) =>
 
 const requireArgument = (block) => {
   if (block.argument === "") {
-    throw new Error(`The block "${block.type}" needs an argument, for example ${startMarker(block.type, "dupes")}.`);
+    throw new Error(`The block "${block.type}" needs an argument, for example ${startMarker(block.type, "duplication")}.`);
   }
   return block.argument;
 };
@@ -2019,7 +2030,9 @@ export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
       ? "The reference pages use these files. `fallow schema --cli-reference --pretty` writes `cli-reference.json` with the commands, options, exit codes, environment variables, rules, MCP tools and resources. `fallow schema config` writes the config schema to `config-schema.json`."
       : "These files are the source of the generated reference pages. `fallow schema --cli-reference --pretty` writes `cli-reference.json`: each command, option, exit code, environment variable, issue type and MCP tool and resource. `fallow config-schema` writes `config-schema.json`: the JSON Schema of the config file.",
     "",
-    mainBuild
+    mainBuild && ruleVersion(contract) === "2"
+      ? `The v4 development build reports version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
+      : mainBuild
       ? `The files come from ${MAIN_BUILD} of fallow, with the version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
       : `The files come from fallow ${contract.version}. Do not edit them by hand.`,
     "",
@@ -2160,7 +2173,7 @@ export const coverageRows = (contract, pageText) => {
     if (command.hidden) {
       continue;
     }
-    const page = command.root ? "cli/index.mdx" : `cli/${command.path.split(" ")[0]}.mdx`;
+    const page = command.root ? "cli/index.mdx" : `cli/${commandPage(command.path)}.mdx`;
     const text = pageText(page);
     const has = (type) => text !== undefined && text.includes(startMarker(type, command.path));
     rows.push({
