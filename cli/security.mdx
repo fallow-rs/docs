@@ -19,7 +19,7 @@ fallow security [OPTIONS] [PATH] [COMMAND]
 
 {/* generated:end */}
 
-This command is opt-in. Bare `fallow` and the [changed-code check](/concepts/changed-code) (`fallow audit`) do not run it. It runs two [issue types](/concepts/findings): [`client-server-leak`](/rules/client-server-leak) and [`tainted-sink`](/rules/tainted-sink), filtered by [`security.categories`](/reference/config-other#security-categories).
+Run this command explicitly. Bare `fallow` and the [changed-code check](/concepts/changed-code) (`fallow audit`) omit security candidates. In v4, use [rule codes](#categories) to select checks and [evidence settings](#evidence) to control which matches appear.
 
 ## Subcommands
 
@@ -98,7 +98,30 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 
 ## Option details {#option-details}
 
+### Evidence for each rule {#evidence}
+
+By default, fallow reports matches that it can trace to an untrusted source. It also reports these rules without source evidence.
+
+- `client-server-leak`
+- `insecure-randomness`
+- `postmessage-wildcard-origin`
+- `weak-crypto`
+
+List security codes or [groups](/configuration/rules#rule-groups) in `security.candidates` to report every match for those enabled rules. For example, this configuration also reports `sql-injection` and both server leak rules without source evidence.
+
+```json
+{
+  "security": {
+    "candidates": ["sql-injection", "server-leaks"]
+  }
+}
+```
+
+For one run, use `fallow security --candidates` to include all matches for every enabled rule. Use `--only-rules` or `--skip-rules` to narrow the selection. Neither option enables an [opt-in rule](#opt-in-categories).
+
 ### Regression gate {#regression-gate}
+
+If the default evidence filter hides every match that would fail the run, fallow exits with code 2. This applies to `--gate`, `--fail-on-findings`, and rules set to `"error"`. Review the matches with `--candidates`.
 
 | `--gate` value | Exits with code 8 when | Requires |
 |:--|:--|:--|
@@ -114,7 +137,7 @@ If a gate run cannot compute the diff (for example when a ref is missing in a sh
 - any secret read on a `secret-source` hop (each entry in `secret_reads`);
 - for `client-server-leak`, any `intermediate` trace hop (whose line is the import of the next module on the trace).
 
-Adding a secret read to a module that already has one fails the gate, as does adding a `.server` import or importing a secret-reading module into a module imported by a route or `"use client"` file. Because `--gate new` builds no base graph, editing such an import line (for example adding a new imported name) also fails the gate, while editing unrelated lines on the trace does not. Candidates in files outside the project root count as new because fallow cannot prove they are pre-existing.
+A new secret read can fail the gate even if the module already reads another secret. To include new `.server` imports, add `server-only-import` to [`security.candidates`](#evidence). Because `--gate new` builds no base graph, editing such an import line (for example adding a new imported name) also fails the gate, while editing unrelated lines on the trace does not. Candidates in files outside the project root count as new because fallow cannot prove they are pre-existing.
 
 `--gate newly-reachable` ignores candidates that are unreachable in both trees. It requires `--changed-since` because it analyzes the base tree; passing only `--diff-file` or `--diff-stdin` exits with code 2.
 
@@ -130,26 +153,24 @@ Without `--gate`, diff options narrow the report without gating:
 
 ### Severity for each path {#per-path-severity}
 
-`fallow security` promotes `security-sink` and `security-client-server-leak` from `off` to `warn` so the command always reports candidates. An `overrides[].rules` entry sets a different severity for matching files: `off` drops candidates in those files, while `error` exits with code 1 if any candidate remains.
+Set the [severity](/concepts/findings) of a code or group in `rules` or `overrides[].rules`. Every command respects an explicit `"off"`. For unset rules, `fallow security` uses `"warn"` by default. The [opt-in rules](#opt-in-categories) stay off until you enable them.
 
-```jsonc
-// .fallowrc.json
+```json
 {
   "rules": {
-    "security-sink": "warn"
+    "security-sinks": "off",
+    "sql-injection": "warn"
   },
   "overrides": [
-    { "files": ["scripts/**"], "rules": { "security-sink": "off" } },
-    { "files": ["src/api/**"], "rules": { "security-client-server-leak": "error" } }
+    { "files": ["src/api/**"], "rules": { "sql-injection": "error" } },
+    { "files": ["scripts/**"], "rules": { "server-leaks": "off" } }
   ]
 }
 ```
 
-- Overrides match the candidate's file: the call site for `security-sink`, and the client file for `security-client-server-leak`.
-- Setting an override to `off` still drops candidates even when `fallow security` promotes the top-level `off` to `warn`.
-- A candidate fails the run only when its own rule is `error`; setting one security rule to `error` does not fail candidates from the other rule.
-- `config.rules` in JSON output shows top-level severities only; an override can still drop or fail a candidate even when `effective` is `warn`.
-- The editor and [`fallow viz`](/cli/viz) follow the same override rules. Bare `fallow` and `fallow audit` do not report security candidates, so security overrides do not affect them.
+An individual code takes precedence over a group in the same object. Here, fallow checks only `sql-injection` among the sinks. A match in `src/api/**` has severity `"error"`.
+
+For sinks, fallow matches the override against the file with the call. For server leaks, it uses the client file. Read `config.rules` for the top-level settings before path overrides.
 
 ### Client-server leak {#client-server-leak}
 
@@ -193,13 +214,13 @@ Names containing a build-metadata word (`BRANCH`, `ENVIRONMENT`, `MODE`, `REF`, 
 
 ### Server-only modules {#server-only-import}
 
-Fallow also checks whether client code reaches a server-only module, reporting candidates under category `server-only-import` (SARIF rule ID `security/server-only-import`). A module is server-only if it loads any of the following via static import, re-export (`export { x } from`, `export * from`, or `export * as ns from`), or `import()`:
+The `server-only-import` rule checks whether client code reaches a server-only module. SARIF uses `fallow/server-only-import`. Include `server-only-import` in [`security.candidates`](#evidence) to see matches without source evidence. A module is server-only if it loads any of the following via static import, re-export (`export { x } from`, `export * from`, or `export * as ns from`), or `import()`:
 
 - `server-only`, `next/server`, `fs`, `fs/promises`, `child_process`, or the `node:` forms of the last three;
 - `cookies`, `headers`, or `draftMode` from `next/headers`, a namespace import or star re-export of `next/headers`, or an `import("next/headers")` that does not destructure only other names;
 - in [React Router Framework Mode](#react-router-framework-mode): any `.server` module.
 
-A `"use server"` directive alone does not mark a module as server-only. This list stays narrow to keep false positives low. The secret check and server-only check run independently, so client code that reads a secret and also reaches a server-only module produces one candidate for each.
+A `"use server"` directive alone does not mark a module as server-only. This list stays narrow to keep false positives low. The two rules run independently. Use `--candidates` to see both findings when client code reads a secret and reaches a server-only module.
 
 ### React Router Framework Mode {#react-router-framework-mode}
 
@@ -208,7 +229,7 @@ React Router code does not use `"use client"`. When the React Router [plugin](/c
 - **Route modules are client roots.** Route modules include files listed in `app/routes.ts`, `app/root.tsx`, and route files in the routes directory. Helper files alongside `route.tsx` are not roots (they count as client code only if imported by client code). Test files are excluded.
 - **Only client exports count.** Like React Router's client build, fallow strips `loader`, `action`, `middleware`, and `headers`, ignoring any import, re-export, or env read (in all [three forms](#client-server-leak)) used exclusively by those exports, even when another module imports the route module.
 - **`.client` modules are client roots.** `*.client.*` files and files under `.client/` run only in the browser.
-- **`.server` modules are server-only.** Client code reaching a `*.server.*` file or a file under `.server/` triggers a `server-only-import` candidate, surfacing the build failure earlier in the editor and under `--gate new` with the full import trace.
+- **`.server` modules are server-only.** Use `--candidates` to see the `server-only-import` trace when client code reaches a `*.server.*` file or a file under `.server/`.
 
 The `.client` and `.server` rules apply only inside packages where the React Router plugin is active. If fallow fails to parse a route module, it retains all imports and env reads in that module.
 
@@ -315,17 +336,18 @@ Fallow runs this check for same-file functions and direct named, aliased, or def
 - calls through a re-export chain, namespace import (`utils.merge()`), or `require()`;
 - calls through an untyped or non-scalar parameter, or through a local binding shadowing the import.
 
-### Opt-in categories {#opt-in-categories}
+### Opt-in rules {#opt-in-categories}
 
-`hardcoded-secret` and `secret-to-network` run only when listed in `security.categories.include`. When both `include` and `exclude` are empty, all other categories run. When `include` is non-empty, only the listed categories run.
+To enable `hardcoded-secret` or `secret-to-network`, name the code in `rules` or `overrides[].rules` with `"warn"` or `"error"`. A group cannot enable either rule. The `security.candidates` list controls evidence only.
 
 ```json
 {
+  "rules": {
+    "hardcoded-secret": "warn",
+    "secret-to-network": "error"
+  },
   "security": {
-    "categories": {
-      "include": ["dangerous-html", "command-injection", "hardcoded-secret"],
-      "exclude": []
-    }
+    "candidates": ["hardcoded-secret", "secret-to-network"]
   }
 }
 ```
@@ -333,11 +355,13 @@ Fallow runs this check for same-file functions and direct named, aliased, or def
 - `hardcoded-secret` flags string literals matching known provider credential patterns, or high-entropy literals assigned to secret-like names.
 - `secret-to-network` flags non-public `process.env` or `import.meta.env` values passed into the body or options of a network call (`fetch`, `got`, `axios.post`, and similar). It is opt-in because normal authentication also sends secrets (such as a bearer token to its own provider). `candidate.network.destination` records the URL when literal, and is omitted for dynamic URLs (a stronger leak indicator).
 
-### Categories {#categories}
+### Security rule codes {#categories}
 
-Valid IDs for `security.categories.include` and `security.categories.exclude`. Categories marked "Opt-in: yes" run only when listed in `include`. `fallow schema` emits the same list under `security_categories`.
+The `server-leaks` group covers [`client-server-leak`](#client-server-leak) and [`server-only-import`](#server-only-import). The `security-sinks` group covers every code in the table. Use the same code in `findings[].rule`, configuration, suppressions, and `fallow explain`. SARIF adds the prefix `fallow/`.
 
-| Category | Title | CWE | Opt-in | What fallow matches |
+See `security_categories.categories` in [`fallow schema`](/cli/schema) for the sink metadata.
+
+| Rule code | Title | CWE | Opt-in | What fallow matches |
 |:--|:--|:--|:--|:--|
 | `angular-trusted-html` | Angular bypassSecurityTrust sink | 79 | no | Angular `bypassSecurityTrustHtml`, `Script`, `Style`, `Url`, and `ResourceUrl` with `@angular/platform-browser` |
 | `cleartext-transport` | Cleartext transport URL | 319 | no | `http://` URLs in `fetch`-like calls, or `ws://` URLs in `new WebSocket()` |
@@ -349,7 +373,7 @@ Valid IDs for `security.categories.include` and `security.categories.exclude`. C
 | `dynamic-module-load` | Dynamic module load sink | 95 | no | `require()` with a non-literal argument |
 | `dynamic-regex` | Dynamic regular expression sink | 1333 | no | `RegExp()` and `new RegExp()` with a non-literal pattern |
 | `electron-unsafe-webpreferences` | Unsafe Electron BrowserWindow preferences | 1188 | no | Electron `BrowserWindow` with `nodeIntegration` enabled, or `webSecurity` or `contextIsolation` disabled |
-| `hardcoded-secret` | Hardcoded secret candidate | 798 | yes | Provider credentials, or high-entropy literals assigned to secret-like names (see [Opt-in categories](#opt-in-categories)) |
+| `hardcoded-secret` | Hardcoded secret candidate | 798 | yes | Provider credentials, or high-entropy literals assigned to secret-like names (see [Opt-in rules](#opt-in-categories)) |
 | `header-injection` | HTTP response header injection sink | 113 | no | `setHeader` and `writeHead` on a response (a `writeHead` object with only literal keys and values is skipped) |
 | `insecure-cookie` | Insecure cookie options | 614 | no | Express cookie options missing or disabling `httpOnly` or `secure` |
 | `insecure-randomness` | Insecure randomness sink | 338 | no | `crypto.pseudoRandomBytes()`, and `Math.random()` flowing into names such as `token`, `secret`, `session`, or `password` |
@@ -373,7 +397,7 @@ Valid IDs for `security.categories.include` and `security.categories.exclude`. C
 | `resource-amplification` | Resource amplification sink | 400 | no | Untrusted size passed to `Array()`, `new Array()`, `Buffer.alloc*`, `repeat`, `padStart`, or `padEnd` (clamped with `Math.min()` is excluded) |
 | `route-send-file` | Route file-send path traversal sink | 22 | no | `sendFile` in Express, Fastify, or Hono routes, and Express `res.download` |
 | `secret-pii-log` | Secret or PII logged | 532 | no | Secrets or personal data from requests passed to `console` or logger calls |
-| `secret-to-network` | Secret reaches a network request | 201 | yes | Non-public env secrets in the body or options of a network call (see [Opt-in categories](#opt-in-categories)) |
+| `secret-to-network` | Secret reaches a network request | 201 | yes | Non-public env secrets in the body or options of a network call (see [Opt-in rules](#opt-in-categories)) |
 | `sql-injection` | SQL injection sink | 89 | no | `query` and `execute` with string concatenation or template literals, plus raw helpers: `sql.raw`, Prisma `$queryRawUnsafe`/`$executeRawUnsafe`, Knex `raw`/`whereRaw`/`havingRaw`/`orderByRaw`, and `sequelize.literal` |
 | `ssrf` | Server-side request forgery sink | 918 | no | `fetch`, `got`, `ky`, `needle`, `request`, `axios` and its methods, `superagent`, `undici`, and Node `http.request`, `http.get`, `https.get`. Bare `axios()` calls report only when given a template, concatenation, or call result as URL |
 | `ssti` | Server-side template injection sink | 1336 | no | Template compile and render calls such as `Handlebars.compile`, `pug.render`, `ejs.render`, `nunjucks.renderString`, and `_.template` |
@@ -390,7 +414,7 @@ Valid IDs for `security.categories.include` and `security.categories.exclude`. C
 
 ### Suppression {#suppression}
 
-`// fallow-ignore-file security-client-server-leak` and `// fallow-ignore-file security-sink` suppress candidates for a file. The `security-sink` token covers every `tainted-sink` category.
+Use `// fallow-ignore-file server-leaks` to suppress both server leak rules in one file. Use `// fallow-ignore-next-line sql-injection` to suppress only that code on the next line. See [Suppression tokens](/configuration/suppression#tokens).
 
 ## Output
 
@@ -425,8 +449,8 @@ With `--format json`, the output includes these top-level fields:
 |:--|:--|
 | `kind` | `"security"`, or `"security-survivors"` (`survivors`), `"security-blind-spots"` (`blind-spots`). |
 | `schema_version`, `version`, `elapsed_ms` | Output schema version, fallow version, and run time. |
-| `config` | Configured and effective severities for both rules, plus selected categories. |
-| `security_findings` | Array of candidate objects. See [Candidate fields](#agent-actionable-candidate-record). |
+| `config` | `rules` gives `configured`, `effective`, and `opt_in` for each code. `candidates` lists the configured evidence exceptions. |
+| `findings` | Array of candidate objects. See [Candidate fields](#agent-actionable-candidate-record). |
 | `unresolved_edge_files`, `unresolved_callee_sites`, `unresolved_callee_diagnostics` | Blind-spot counts and a bounded sample of unresolved calls. |
 | `attack_surface` | Entry points, untrusted inputs, and defensive checks along each trace. Present only with `--surface`. |
 | `gate`, `gate_outcomes` | `--gate` result and all other gates evaluated in the run. |
@@ -508,18 +532,20 @@ To count as fixed, the static prefix must complete the origin: absolute URLs req
 
 ### Candidate fields {#agent-actionable-candidate-record}
 
+Read `rule`, `finding_id`, `location`, `severity`, and `actions` on each [finding](/concepts/findings). Read the candidate evidence and review priority under `details`.
+
 | Field | Content |
 |:--|:--|
 | `finding_id` | Hash of rule, path, line, and column (matches SARIF `partialFingerprints["fallowSecurity/v2"]`). Changes if lines shift. |
-| `stable_finding_id` | `sec1:<16 hex digits>` hash without line numbers, so it survives line shifts. Omitted if fallow cannot read the exact call text (for example in template markup). |
-| `kind`, `category`, `cwe` | `client-server-leak` or `tainted-sink`, category (for example `command-injection`), and CWE number for `tainted-sink`. `client-server-leak` uses category `client-server-leak` (secret read) or `server-only-import`, with no `cwe`. |
-| `path`, `line`, `col` | Candidate location. |
-| `severity` | Review priority (`high`, `medium`, or `low`). Informational only; does not affect the exit code. |
-| `evidence`, `trace` | Human-readable reason (do not parse `evidence`) and module path from input to sink. See [Client-server leak location and trace](#client-server-leak-trace). |
-| `reachability` | Whether an entry point or untrusted input reaches the call. `taint_confidence` is `arg-level` (argument traces to input in the same module) or `module-level` (only the module is reachable from input). |
-| `candidate` | `source_kind` (such as `http-request-input` or `process-argv`; open set), `sink` (`path`, `line`, `col`, `category`, `cwe`, `callee`, and `url_shape` for URL sinks; see [Sink callee and URL shape](#sink-callee)), and `boundary` (`client_server`, `cross_module`, and `architecture_zone` with `from` and `to` when crossing an architecture boundary). `secret-to-network` also adds `network.destination`. Treat unknown `source_kind` values as untrusted input of an unknown kind. |
-| `taint_flow` | `source`, `sink`, and `path` (`intra_module`, `cross_module_hops`) when untrusted input reaches the call. |
-| `source_backed` | `true` when the call's argument traces to a known untrusted input in the same module (such as `req.query` or `process.argv`). Boosts ranking without hiding other candidates when `false`. Omitted when `false`. |
+| `details.stable_finding_id` | `sec1:<16 hex digits>` hash without line numbers, so it survives line shifts. Omitted if fallow cannot read the exact call text (for example in template markup). |
+| `details.kind`, `details.category`, `details.cwe` | `client-server-leak` or `tainted-sink`, category (for example `command-injection`), and CWE number for `tainted-sink`. `client-server-leak` uses category `client-server-leak` (secret read) or `server-only-import`, with no `cwe`. |
+| `location` | Candidate path, line, and column. |
+| `details.severity` | Review priority (`high`, `medium`, or `low`). The priority does not affect the exit code. |
+| `details.evidence`, `details.trace` | Human-readable reason (do not parse `evidence`) and module path from input to sink. See [Client-server leak location and trace](#client-server-leak-trace). |
+| `details.reachability` | Whether an entry point or untrusted input reaches the call. `taint_confidence` is `arg-level` (argument traces to input in the same module) or `module-level` (only the module is reachable from input). |
+| `details.candidate` | Read `source_kind`, [`sink`](#sink-callee), and `boundary` for the source, call, and boundaries. Treat unknown source kinds as untrusted input. For `secret-to-network`, also read `network.destination`. |
+| `details.taint_flow` | `source`, `sink`, and `path` (`intra_module`, `cross_module_hops`) when untrusted input reaches the call. |
+| `details.source_backed` | `true` if fallow traces the argument to untrusted input in the same module. Fallow omits this field when false. See [Evidence for each rule](#evidence). |
 | `actions` | Available suppression actions. |
 
 See [Security agent verification](/cli/security-agent-verification#finding-identity-migration) for how `stable_finding_id` is computed.
@@ -529,8 +555,8 @@ See [Security agent verification](/cli/security-agent-verification#finding-ident
 | Code | Meaning |
 |:--|:--|
 | `0` | Run completed. Candidates at `warn` do not fail the exit code. |
-| `1` | A candidate's rule is set to `error`, or `--fail-on-issues` is set and candidates were found. |
-| `2` | Invalid input, such as an unsupported format or a gate run that cannot compute the diff. |
+| `1` | A candidate's rule is set to `error`, or `--fail-on-findings` is set and fallow reports a candidate. |
+| `2` | Invalid input, an unavailable diff for a gate, or [evidence defaults](#regression-gate) that hide all failing matches. |
 | `3` to `6` | With `--runtime-coverage`: license check or [runtime coverage](/analysis/runtime-coverage) step failed. |
 | `8` | `--gate` found a new candidate. Pipelines can allow this code specifically, such as GitLab `allow_failure: exit_codes: [8]`. |
 
@@ -562,4 +588,4 @@ fallow security blind-spots --format json --quiet
 
 - [Security](/analysis/security): what fallow detects and how to review candidates.
 - [Security agent verification](/cli/security-agent-verification): verdict format for reviewers.
-- [Config: security](/reference/config-other#security): selecting security categories.
+- [Rule groups](/configuration/rules#rule-groups) for security and other analyses.

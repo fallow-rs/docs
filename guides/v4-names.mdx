@@ -10,6 +10,8 @@ Use the same rule code to select, configure, explain, and suppress a [finding](/
 
 Run `fallow --version` in your project and in CI. Keep a copy of the configuration and [baseline files](/concepts/changed-code) from the same commit. Check the version that writes each report. A v3 writer still produces v3 fields.
 
+Preview the changes with [`fallow migrate v4`](/cli/migrate#v4). Review the diff before you add `--write`.
+
 ## Steps
 
 ### 1. Separate analysis filters from rule filters
@@ -31,23 +33,39 @@ fallow dead-code --only-rules unused-export --format json --quiet
 
 ### 2. Use the report code for each rule
 
-Read the code from `findings[].rule`. Use that code in the `rules` configuration, in suppression comments, and with `fallow explain`. If you read [`fallow schema`](/cli/schema) output, choose the rule list by document version.
+Use the code from `findings[].rule` in `rules`, `overrides[].rules`, suppression comments, and `fallow explain`. SARIF uses `fallow/<code>`, for example `fallow/sql-injection`. For [`fallow schema`](/cli/schema), choose the rule list by document version.
 
 | Document | Read `issue_types` in v3 | Read `rules` in v4 |
 |:--|:--|:--|
 | Capability manifest | `"manifest_version": "1"` | `"manifest_version": "2"` |
 | CLI reference | `"schema_version": 1` | `"schema_version": 2` |
 
-| v3 name | v4 code |
+| v3 name | v4 code or group |
 |:--|:--|
 | `unused-exports` | `unused-export` |
 | `require-suppression-reason` | `missing-suppression-reason` |
-| `coverage-gaps` | `coverage-gap` |
+| `complexity-cyclomatic` | `high-cyclomatic-complexity` |
+| `complexity-cognitive` | `high-cognitive-complexity` |
+| `complexity-crap` | `high-crap-score` |
+| `complexity-file-lines` | `long-file` |
+| `coverage-gap` or `coverage-gaps` | `coverage-gaps` groups `untested-file` and `untested-export`. |
+| `security-sink` | `security-sinks` groups the [sink codes](/cli/security#categories). |
+| `security-client-server-leak` | `server-leaks` groups `client-server-leak` and `server-only-import`. |
 | `weakened-tests` | `weakened-test` |
 
-To keep the effect of the v3 `boundary-violation` setting, apply its value to all three codes in v4. They are `boundary-violation`, `boundary-coverage`, and `boundary-call-violation`. Use groups such as `cycles` and `unused-deps` only in rule filters. Each configuration key sets one rule.
+Use [rule groups](/configuration/rules#rule-groups) in filters, suppressions, `rules`, and `overrides[].rules`. An individual code takes precedence over a group in the same object. Use `boundaries` to keep the scope of the v3 `boundary-violation` setting.
 
-### 3. Update duplication checks
+Count findings by rule. A function above both the cyclomatic and cognitive limits produces two findings, one for each threshold.
+
+### 3. Check security settings
+
+Replace `security.categories.include` and `security.categories.exclude` with [rule severities](/cli/security#per-path-severity). Use `security.candidates` to include matches without source evidence for selected rules. Enable `hardcoded-secret` and `secret-to-network` individually in `rules`.
+
+By default, v4 can report fewer security findings. It reports matches with source evidence and [specific rules without that evidence](/cli/security#evidence). If this filter hides every match that would fail a gate, fallow exits with code 2. To keep the v3 scope and rule defaults, preview with `fallow migrate v4 --preserve-v3-defaults`. After review, run `fallow migrate v4 --preserve-v3-defaults --write`.
+
+Check the migration diff for top-level `"off"` entries that v3 ignored. The migration removes those entries to preserve the v3 command behavior. Set the new codes to `"off"` to disable those checks.
+
+### 4. Update duplication checks
 
 Replace `fallow dupes` with `fallow duplication`. Use `duplication` in analysis lists and as the CI command. Rename the top-level `duplicates` configuration section to `duplication`.
 
@@ -61,13 +79,13 @@ Replace `fallow dupes` with `fallow duplication`. Use `duplication` in analysis 
 | `FALLOW_PRODUCTION_DUPES` | `FALLOW_PRODUCTION_DUPLICATION` |
 | `fallow audit --dupes-baseline FILE` | `fallow audit --duplication-baseline FILE` |
 
-### 4. Update CI and report readers
+### 5. Update CI and report readers
 
 Use `--fail-on-findings` in place of `--fail-on-issues`. In the [GitHub Action](/integrations/ci-github), replace `fail-on-issues` with `fail-on-findings` and change expressions that read `outputs.issues` to read `outputs.findings`. In [GitLab](/integrations/ci-gitlab), replace `FALLOW_FAIL_ON_ISSUES` with `FALLOW_FAIL_ON_FINDINGS`.
 
-Read `total_findings` in place of `total_issues`, including in regression counts. The two names refer to the same count. Read `kind: "duplication"` in standalone reports and the `duplication` section in combined reports, audit reports, and v4 baseline files. The [duplication](/analysis/duplication) rule remains `code-duplication`.
+Read `total_findings` in place of `total_issues`, including in regression counts. Read `kind: "duplication"` in standalone reports and the `duplication` section in combined reports, audit reports, and v4 baseline files. The [duplication](/analysis/duplication) rule remains `code-duplication`.
 
-### 5. Replace `fallow fix --yes` with an approved plan
+### 6. Replace `fallow fix --yes` with an approved plan
 
 In v4, [`fallow fix`](/cli/fix#approval) requires an approved plan for unattended writes. Without a plan, `fallow fix --yes` and `fallow fix --force` exit with code 2, even at a terminal.
 
