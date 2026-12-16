@@ -508,7 +508,7 @@ export const indexCommands = (contract) => {
 const findCommand = (contract, path) => {
   const command = indexCommands(contract).get(path);
   if (command === undefined) {
-    throw new Error(`The contract has no command "${path}". Use the full path, for example "dupes" or "coverage upload-inventory".`);
+    throw new Error(`The contract has no command "${path}". Use the full path, for example "duplication" or "coverage upload-inventory".`);
   }
   return command;
 };
@@ -691,11 +691,16 @@ export const renderCliSynopsis = (contract, path) => {
   return ["```bash", command.usage, "```"].join("\n");
 };
 
-/**
- * The `cli-subcommands <command>` block. A subcommand of `fallow` links to
- * its page `/cli/<name>`. A deeper subcommand links to the heading of the
- * same page whose id is its name, for example `#upload-inventory`.
- */
+// The v3 config URL belongs to config show. The group has its own overview.
+const commandPage = (path) => {
+  const [group, child] = path.split(" ");
+  if (child && ["setup", "config", "project", "schema", "trace"].includes(group)) {
+    return `${group}-${child}`;
+  }
+  return group === "config" ? "config-overview" : group;
+};
+
+/** Link to a child page when it exists, else to the heading on this page. */
 export const renderCliSubcommands = (contract, path) => {
   const command = findCommand(contract, path);
   const subcommands = (command.subcommands ?? []).filter((sub) => !sub.hidden);
@@ -703,7 +708,8 @@ export const renderCliSubcommands = (contract, path) => {
     throw new Error(`The command "${path}" has no subcommands.`);
   }
   const rows = subcommands.map((sub) => {
-    const target = command.root ? `/cli/${sub.name}` : `#${anchorId(sub.name)}`;
+    const page = commandPage(sub.path);
+    const target = command.root || page !== commandPage(path) ? `/cli/${page}` : `#${anchorId(sub.name)}`;
     return [`[${code(sub.name)}](${target})`, escapeCell(firstSentences(replaceDashes(sub.about ?? ""), 1))];
   });
   return table(["Subcommand", "Description"], rows).join("\n");
@@ -963,9 +969,9 @@ export const ruleRows = (contract) => {
  * The navigation groups of the rule pages: the groups of {@link RULE_GROUPS}
  * that have a rule, each with its pages in the order of their titles.
  */
-export const ruleNavigationGroups = (contract) => {
+export const ruleNavigationGroups = (contract, additional = []) => {
   const pages = new Map(RULE_GROUPS.map((group) => [group.page, []]));
-  for (const issue of ruleRows(contract)) {
+  for (const issue of [...ruleRows(contract), ...additional]) {
     const teaching = teachingPage(issue);
     const list = pages.get(teaching.page);
     if (list === undefined) {
@@ -989,7 +995,7 @@ const isRuleGroup = (group) => Array.isArray(group.pages) && group.pages.length 
  * The text of `docs.json` with the rule groups of the contract in place of
  * the groups that hold only rule pages. The other groups stay as they are.
  */
-export const updateNavigation = (text, contract) => {
+export const updateNavigation = (text, contract, additional = []) => {
   const navigation = JSON.parse(text);
   const tab = (navigation.navigation?.tabs ?? []).find((entry) => (entry.groups ?? []).some(isRuleGroup));
   if (tab === undefined) {
@@ -998,7 +1004,7 @@ export const updateNavigation = (text, contract) => {
   const first = tab.groups.findIndex(isRuleGroup);
   const others = tab.groups.filter((group) => !isRuleGroup(group));
   const before = tab.groups.slice(0, first).filter((group) => !isRuleGroup(group)).length;
-  tab.groups = [...others.slice(0, before), ...ruleNavigationGroups(contract), ...others.slice(before)];
+  tab.groups = [...others.slice(0, before), ...ruleNavigationGroups(contract, additional), ...others.slice(before)];
   return `${JSON.stringify(navigation, null, 2)}\n`;
 };
 
@@ -1615,7 +1621,11 @@ const enumMapOf = (schema, object, refs) => {
   }
   const shapes = children.map((child) => describeSchema(schema, child, refs));
   const { ref, values } = shapes[0];
-  return ref !== undefined && values.length > 0 && shapes.every((shape) => shape.ref === ref) ? { ref, values } : null;
+  // Rule groups inline the same severity values that individual rules reference.
+  const names = new Set(values.map((value) => value.name));
+  const matches = (shape) => shape.ref === ref || (shape.ref === undefined &&
+    shape.values.length === names.size && shape.values.every((value) => names.has(value.name)));
+  return ref !== undefined && values.length > 0 && shapes.every(matches) ? { ref, values } : null;
 };
 
 /**
@@ -1737,13 +1747,13 @@ export const CONFIG_AREAS = [
   {
     slug: "dead-code",
     title: "Dead code and dependencies",
-    keys: ["ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
+    keys: ["testOnlyExports", "ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
   },
   { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "baselines", "regression", "audit", "showCascade"] },
   { slug: "duplication", title: "Duplication", keys: ["duplicates", "similarCode"] },
   { slug: "health", title: "Health, tests and type-aware analysis", keys: ["health", "mutation", "typeAware", "lowSignalTests"] },
   { slug: "architecture", title: "Boundaries and architecture", keys: ["boundaries", "circularDependencies", "bannedDependencies"] },
-  { slug: "workspaces", title: "Workspaces", keys: ["workspaces"] },
+  { slug: "workspaces", title: "Workspaces", keys: ["workspaces", "ignoreWorkspaces"] },
   { slug: "plugins", title: "Plugins and frameworks", keys: ["framework", "plugins", "rulePacks"] },
   { slug: "other", title: "Feature flags and security", keys: ["flags", "security"] },
 ];
@@ -1762,6 +1772,7 @@ const assignAreas = (keys, version) => {
   const assigned = new Map();
   for (const area of CONFIG_AREAS) {
     for (const name of area.keys) {
+      if (["testOnlyExports", "ignoreWorkspaces"].includes(name) && !keys.includes(name)) continue;
       if (version === "2" && name === "regression") {
         continue;
       }
@@ -1871,7 +1882,7 @@ export const generatedPage = (meta, type, argument, body) =>
 
 const requireArgument = (block) => {
   if (block.argument === "") {
-    throw new Error(`The block "${block.type}" needs an argument, for example ${startMarker(block.type, "dupes")}.`);
+    throw new Error(`The block "${block.type}" needs an argument, for example ${startMarker(block.type, "duplication")}.`);
   }
   return block.argument;
 };
@@ -1923,7 +1934,7 @@ const CONFIG_KEYWORDS = ["fallow config", ".fallowrc.json", "fallow.toml", "conf
  * content. `existing` gives the current text of a rule page, so that the
  * hand-written part of the page stays.
  */
-export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () => undefined }) => {
+export const buildGeneratedFiles = ({ contract, schema, inbound, additional = [], existing = () => undefined }) => {
   const files = new Map();
   const config = renderConfigPages(schema, PAGE_CHARACTER_LIMIT, ruleVersion(contract));
   if (config.split) {
@@ -1948,7 +1959,13 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
           },
           "config",
           page.slug.replace(/^config-/u, ""),
-          `${CONFIG_INTRO}\n\n${page.body}`,
+          [
+            CONFIG_INTRO,
+            page.body,
+            ...(page.slug === "config-rules" && ruleVersion(contract) === "2"
+              ? ["## Feature flag inventory {#rules-feature-flags}", "Fallow lists [feature flags](/analysis/feature-flags) as inventory. The v3 key `feature-flags` has no v4 severity setting."]
+              : []),
+          ].join("\n\n"),
         ),
       );
     }
@@ -1990,7 +2007,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
   files.set(ANCHOR_FILE, `${JSON.stringify(buildRuleAnchors(contract, inbound), null, 2)}\n`);
   const navigation = existing(NAVIGATION_FILE);
   if (navigation !== undefined) {
-    files.set(NAVIGATION_FILE, updateNavigation(navigation, contract));
+    files.set(NAVIGATION_FILE, updateNavigation(navigation, contract, additional));
   }
   files.set(CONTRACT_README, renderContractReadme(contract, { mainBuild: isMainBuild(existing(CONTRACT_README)) }));
   return { files, config };
@@ -2015,11 +2032,15 @@ export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
   [
     "# Contracts",
     "",
+    "The `explain-pages.json` file lists additional pages for report IDs and older links. When you refresh it, compare the `docs_path` values in `crates/output/src/explain/mod.rs` with the `docs_url` values in `npm/fallow/rule-registry.json`. Include the security catalogue macros. Keep paths outside the registry in `explain` and guides for split codes in `legacy`.",
+    "",
     ruleVersion(contract) === "2"
       ? "The reference pages use these files. `fallow schema --cli-reference --pretty` writes `cli-reference.json` with the commands, options, exit codes, environment variables, rules, MCP tools and resources. `fallow schema config` writes the config schema to `config-schema.json`."
       : "These files are the source of the generated reference pages. `fallow schema --cli-reference --pretty` writes `cli-reference.json`: each command, option, exit code, environment variable, issue type and MCP tool and resource. `fallow config-schema` writes `config-schema.json`: the JSON Schema of the config file.",
     "",
-    mainBuild
+    mainBuild && ruleVersion(contract) === "2"
+      ? `The v4 development build reports version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
+      : mainBuild
       ? `The files come from ${MAIN_BUILD} of fallow, with the version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
       : `The files come from fallow ${contract.version}. Do not edit them by hand.`,
     "",
@@ -2061,12 +2082,20 @@ const plan = async () => {
   const inbound = await readJson(INBOUND_FILE);
   const rulePages = (await listDirectory("rules")).filter((name) => name.endsWith(".mdx")).map((name) => `rules/${name}`);
   const current = new Map(await Promise.all([...rulePages, CONTRACT_README, NAVIGATION_FILE].map(async (path) => [path, await readIfExists(path)])));
-  const { files, config } = buildGeneratedFiles({ contract, schema, inbound, existing: (path) => current.get(path) });
+  // RuleDef also publishes help links for reports outside the configurable rules.
+  // Keep their pages and the v3 split-code guides outside the rule block renderer.
+  const { explain, legacy } = await readJson("contracts/explain-pages.json");
+  const additional = [...explain, ...legacy];
+  const retained = new Set(additional.map(({ id }) => `rules/${id}.mdx`));
+  for (const path of retained) {
+    if (!current.has(path)) throw new Error(`Missing linked page: ${path}`);
+  }
+  const { files, config } = buildGeneratedFiles({ contract, schema, inbound, additional, existing: (path) => current.get(path) });
   const entries = [];
   for (const [path, expected] of files) {
     entries.push({ path, expected, actual: await readIfExists(path), whole: true });
   }
-  const orphans = rulePages.filter((path) => !files.has(path));
+  const orphans = rulePages.filter((path) => !files.has(path) && !retained.has(path));
   for (const name of await listDirectory("reference")) {
     const path = `reference/${name}`;
     if (/^config(?:-[\w-]+)?\.mdx$/u.test(name) && !files.has(path)) {
@@ -2074,7 +2103,7 @@ const plan = async () => {
     }
   }
   for (const path of listPagePaths(ROOT)) {
-    if (files.has(path)) {
+    if (files.has(path) || retained.has(path)) {
       continue;
     }
     const text = await readFile(resolve(ROOT, path), "utf8");
@@ -2160,7 +2189,7 @@ export const coverageRows = (contract, pageText) => {
     if (command.hidden) {
       continue;
     }
-    const page = command.root ? "cli/index.mdx" : `cli/${command.path.split(" ")[0]}.mdx`;
+    const page = command.root ? "cli/index.mdx" : `cli/${commandPage(command.path)}.mdx`;
     const text = pageText(page);
     const has = (type) => text !== undefined && text.includes(startMarker(type, command.path));
     rows.push({

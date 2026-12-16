@@ -1,0 +1,167 @@
+---
+title: "Update commands and report readers for fallow v4"
+sidebarTitle: "Migrate to v4"
+description: "Update v3 commands, rule codes, CI jobs, and report readers for v4. Replace unattended writes with approved fix plans."
+---
+
+Use the same rule code to select, configure, explain, and suppress a [finding](/concepts/findings) in v4. Keep the v3 names in jobs that still run v3.
+
+## Before you start
+
+Run `fallow --version` in your project and in CI. Keep a copy of the configuration and [baseline files](/concepts/changed-code) from the same commit. Check the version that writes each report. A v3 writer still produces v3 fields.
+
+Upgrade to v3.59 first. It accepts the new paths. Run [`fallow migrate v4`](/cli/migrate#v4). Review the diff and the manual steps. Run `fallow migrate v4 --write`, then upgrade to v4.
+
+### Command paths {#command-paths}
+
+In v4, an old path exits with code 2 and prints the new command line with your arguments. A group name alone lists its subcommands and exits with code 2. Run `fallow config show` to print the resolved configuration.
+
+The table omits the initial `fallow`. `Removed` marks a command that v4 removes. `Path` marks a new command path. `FlagToPath` replaces a flag with a subcommand. `PathToFlag` replaces a command with a flag. The migration rewrites commands in `package.json` scripts, GitHub workflows, `.gitlab-ci.yml`, and script files. It lists files it cannot rewrite.
+
+| v3 | v4 | Change | Migration |
+|:--|:--|:--|:--|
+| `dupes` | `duplication` | `Removed` | rewrite |
+| `check` | `dead-code` | `Removed` | rewrite |
+| `review` | `audit --brief` | `Removed` | rewrite |
+| `setup-hooks` | `setup hooks install --target agent` | `Removed` | manual |
+| `config-schema` | `schema config` | `Removed` | rewrite |
+| `plugin-schema` | `schema plugin` | `Removed` | rewrite |
+| `rule-pack-schema` | `schema rule-pack` | `Removed` | rewrite |
+| `trace-error` | `trace error` | `Removed` | rewrite |
+| `audit-cache` | `config cache` | `Removed` | rewrite |
+| `hooks` | `setup hooks` | `Path` | rewrite |
+| `agent` | `setup agent` | `Path` | rewrite |
+| `ci-template` | `setup ci-template` | `Path` | rewrite |
+| `recommend` | `setup recommend` | `Path` | rewrite |
+| `type-aware` | `setup type-aware` | `Path` | rewrite |
+| `plugin-check` | `config plugins` | `Path` | rewrite |
+| `rule-pack` | `config rule-pack` | `Path` | rewrite |
+| `baselines` | `config baselines` | `Path` | rewrite |
+| `config` | `config show` | `Path` | rewrite |
+| `list --boundaries` | `project boundaries` | `FlagToPath` | rewrite |
+| `list --workspaces` | `project workspaces` | `FlagToPath` | rewrite |
+| `list` | `project info` | `Path` | rewrite |
+| `workspaces` | `project workspaces` | `Path` | rewrite |
+| `suppressions` | `project suppressions` | `Path` | rewrite |
+| `impact` | `project impact` | `Path` | rewrite |
+| `decision-surface` | `audit --decisions` | `PathToFlag` | rewrite |
+| `audit-cache prune` | `config cache prune` | `Removed` | rewrite |
+| `audit-cache remove` | `config cache clear` | `Removed` | rewrite |
+
+Split a command that requests several views into one command per view. Check unsupported option combinations manually. For the agent [commit gate](/integrations/claude-hooks), choose `fallow setup hooks install --target agent` or `fallow setup agent install`. To remove the gate, use `fallow setup hooks uninstall --target agent`. Only v4 supports `fallow config cache status`.
+
+Run [`fallow doctor`](/cli/doctor) to find old commands in managed agent blocks, hook scripts, and the Claude status line. Run the install command that it reports. For the status line, set the command to `fallow project impact statusline` yourself.
+
+## Steps
+
+### 1. Separate analysis filters from rule filters
+
+Replace `--only` and `--skip` with `--only-analyses` and `--skip-analyses`. Replace a rule flag such as `--unused-exports` with `--only-rules unused-export`. Use `--skip-rules` to exclude a rule or group.
+
+If the configuration sets a rule to `off`, `--only-rules` leaves it off. Fallow adds a note to human output and to `workspace_diagnostics` in JSON.
+
+| CLI | MCP | Node | GitHub Action | GitLab |
+|:--|:--|:--|:--|:--|
+| `--only-analyses` | `only_analyses` | `onlyAnalyses` | `only-analyses` | `FALLOW_ONLY_ANALYSES` |
+| `--skip-analyses` | `skip_analyses` | `skipAnalyses` | `skip-analyses` | `FALLOW_SKIP_ANALYSES` |
+| `--only-rules` | `only_rules` | `onlyRules` | `only-rules` | `FALLOW_ONLY_RULES` |
+| `--skip-rules` | `skip_rules` | `skipRules` | `skip-rules` | `FALLOW_SKIP_RULES` |
+
+For example, to check only [unused exports](/rules/unused-export), run the following command with v4.
+
+```bash
+fallow dead-code --only-rules unused-export --format json --quiet
+```
+
+### 2. Use the report code for each rule
+
+Use the code from `findings[].rule` in `rules`, `overrides[].rules`, suppression comments, and `fallow explain`. SARIF uses `fallow/<code>`, for example `fallow/sql-injection`. For [`fallow schema`](/cli/schema), choose the rule list by document version.
+
+| Document | Read `issue_types` in v3 | Read `rules` in v4 |
+|:--|:--|:--|
+| Capability manifest | `"manifest_version": "1"` | `"manifest_version": "2"` |
+| CLI reference | `"schema_version": 1` | `"schema_version": 2` |
+
+| v3 name | v4 code or group |
+|:--|:--|
+| `unused-exports` | `unused-export` |
+| `require-suppression-reason` | `missing-suppression-reason` |
+| `complexity-cyclomatic` | `high-cyclomatic-complexity` |
+| `complexity-cognitive` | `high-cognitive-complexity` |
+| `complexity-crap` | `high-crap-score` |
+| `complexity-file-lines` | `long-file` |
+| `coverage-gap` or `coverage-gaps` | `coverage-gaps` groups `untested-file` and `untested-export`. |
+| `security-sink` | `security-sinks` groups the [sink codes](/cli/security#categories). |
+| `security-client-server-leak` | `server-leaks` groups `client-server-leak` and `server-only-import`. |
+| `weakened-tests` | `weakened-test` |
+
+Use [rule groups](/configuration/rules#rule-groups) in filters, suppressions, `rules`, and `overrides[].rules`. An individual code takes precedence over a group in the same object. Use `boundaries` to keep the scope of the v3 `boundary-violation` setting.
+
+Count findings by rule. A function above both the cyclomatic and cognitive limits produces two findings, one for each threshold.
+
+### 3. Check security settings
+
+Replace `security.categories.include` and `security.categories.exclude` with [rule severities](/cli/security#per-path-severity). Use `security.candidates` to include matches without source evidence for selected rules. Enable `hardcoded-secret` and `secret-to-network` individually in `rules`.
+
+By default, v4 can report fewer security findings. It reports matches with source evidence and [specific rules without that evidence](/cli/security#evidence). If this filter hides every match that would fail a gate, fallow exits with code 2. To keep the v3 scope and rule defaults, preview with `fallow migrate v4 --preserve-v3-defaults`. After review, run `fallow migrate v4 --preserve-v3-defaults --write`.
+
+Check the migration diff for top-level `"off"` entries that v3 ignored. The migration removes those entries to preserve the v3 command behavior. Set the new codes to `"off"` to disable those checks.
+
+### 4. Update duplication checks
+
+Use `duplication` in analysis lists and as the CI command. Rename the top-level `duplicates` configuration section to `duplication`.
+
+| v3 | v4 |
+|:--|:--|
+| `audit.dupes` | `audit.duplication` |
+| `production.dupes` | `production.duplication` |
+| `baselines.dupes` or `audit.dupesBaseline` | `baselines.duplication` |
+| `--include-dupes` | `--include-duplication` |
+| `--production-dupes` | `--production-duplication` |
+| `FALLOW_PRODUCTION_DUPES` | `FALLOW_PRODUCTION_DUPLICATION` |
+| `fallow audit --dupes-baseline FILE` | `fallow audit --duplication-baseline FILE` |
+
+### 5. Update CI and report readers
+
+Use `--fail-on-findings` in place of `--fail-on-issues`. In the [GitHub Action](/integrations/ci-github), replace `fail-on-issues` with `fail-on-findings` and change expressions that read `outputs.issues` to read `outputs.findings`. In [GitLab](/integrations/ci-gitlab), replace `FALLOW_FAIL_ON_ISSUES` with `FALLOW_FAIL_ON_FINDINGS`.
+
+Read `total_findings` in place of `total_issues`, including in regression counts. Read `kind: "duplication"` in standalone reports and the `duplication` section in combined reports, audit reports, and v4 baseline files. The [duplication](/analysis/duplication) rule remains `code-duplication`.
+
+### 6. Replace `fallow fix --yes` with an approved plan
+
+In v4, [`fallow fix`](/cli/fix#approval) requires an approved plan for unattended writes. Without a plan, `fallow fix --yes` and `fallow fix --force` exit with code 2, even at a terminal.
+
+At a terminal, run `fallow fix` without either flag. Review the proposed edits and enter `y` to approve them.
+
+For a script, save the JSON preview.
+
+```bash
+fallow fix --dry-run --format json > plan.json
+```
+
+Review the changes in `fixes` and the exact edits in `plan.files`. To approve and apply those edits, pass the saved preview to the CLI. Repeat the same path, scope, and policy options.
+
+```bash
+fallow fix --plan plan.json
+```
+
+To read the same preview from standard input instead, use `fallow fix --plan - < plan.json`.
+
+- The [GitHub Action](/integrations/ci-github#prepare-for-v4) and [GitLab template](/integrations/ci-gitlab#prepare-for-v4) only preview fixes. Keep `dry-run: true` or `FALLOW_DRY_RUN=true`. Apply the reviewed plan separately on the same revision.
+- In [VS Code](/integrations/vscode#commands), **Auto-Fix** and **Preview Fixes** let you review the JSON. After you confirm, the extension sends that exact preview to `fallow fix --plan -`.
+
+## Check the result
+
+Run the v4 command in the project root.
+
+```bash
+fallow duplication --format json --quiet
+```
+
+Check for `"kind": "duplication"`. Compare the clone fingerprints and instance counts with the saved keys. A section rename preserves both.
+
+## If it fails
+
+If the plan is stale, fallow exits with code 2 before it writes any files. Save a new preview and review it again.
+
+If the CLI rejects a flag, compare the local and CI versions. If a reader shows no clone groups, check that it reads the v4 `duplication.findings` list or the v3 `dupes.clone_groups` list for the version that wrote the combined report.

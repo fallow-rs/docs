@@ -41,7 +41,7 @@ Fallow enables colored output only when writing to a terminal. Set `NO_COLOR` to
 | `FALLOW_PRODUCTION` |  | Set to true or false to override production mode for all analyses. |
 | `FALLOW_PRODUCTION_DEAD_CODE` |  | Set to true or false to override production mode for dead-code analysis. |
 | `FALLOW_PRODUCTION_HEALTH` |  | Set to true or false to override production mode for health analysis. |
-| `FALLOW_PRODUCTION_DUPES` |  | Set to true or false to override production mode for duplication analysis. |
+| `FALLOW_PRODUCTION_DUPLICATION` |  | Set to true or false to override production mode for duplication analysis. |
 | `FALLOW_PACKAGE_BASELINES` |  | Set to false, 0, no, or off to ignore workspaces.changedSince for every run in this process, equivalent to `--no-package-baselines`. |
 | `FALLOW_EXTENDS_TIMEOUT_SECS` | `5` | Timeout in seconds for fetching https:// config files referenced in extends (default 5). |
 | `FALLOW_MAX_FILE_SIZE` | `5` | Maximum file size in megabytes for source discovery (default 5; 0 disables the limit). Overridden by `--max-file-size`. |
@@ -67,7 +67,7 @@ FALLOW_PRODUCTION=false FALLOW_PRODUCTION_HEALTH=true fallow --format json --qui
 `fallow audit` picks its base ref from `--base`, then `FALLOW_AUDIT_BASE`, then Git. Without either setting, it uses the merge base with the upstream branch, or with `origin/HEAD`, `origin/main`, or `origin/master`. Set `FALLOW_AUDIT_BASE` when:
 
 - You are working on a fork where `origin` lags behind the main repository (`FALLOW_AUDIT_BASE=upstream/main`).
-- You use the [commit gate](/integrations/claude-hooks) that `fallow hooks install --target agent` installs. It runs `fallow audit` without extra flags. Setting the variable configures its base ref across reinstalls.
+- You use the [commit gate](/integrations/claude-hooks) that `fallow setup hooks install --target agent` installs. It runs `fallow audit` without extra flags. Setting the variable configures its base ref across reinstalls.
 
 If Git cannot resolve the ref, the audit exits with code 2.
 
@@ -87,7 +87,7 @@ If Git cannot resolve the ref, the audit exits with code 2.
 
 - Once the cache file passes 80 percent of `FALLOW_CACHE_MAX_SIZE`, fallow evicts entries for files that were not read on the previous run until the file drops back to 60 percent.
 - `fallow audit` keeps at most 32 base-snapshot files in the cache directory, even when `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` is `0`.
-- `FALLOW_IMPACT_STORE_MAX_AGE_DAYS` counts days since a store file was last modified. Active projects never expire because every recorded run rewrites the store. When a store expires, fallow clears its history while keeping any explicit `fallow impact enable`, `disable`, or declined opt-in choice. Impact data is recorded only outside CI.
+- `FALLOW_IMPACT_STORE_MAX_AGE_DAYS` counts days since a store file was last modified. Active projects never expire because every recorded run rewrites the store. When a store expires, fallow clears its history while keeping any explicit `fallow project impact enable`, `disable`, or declined opt-in choice. Impact data is recorded only outside CI.
 
 ### Sharing a cache directory across projects {#fallow_cache_dir}
 
@@ -102,8 +102,8 @@ If you point `FALLOW_CACHE_DIR` to an absolute path outside your project, behavi
 
 | Variable | Description |
 |:--|:--|
-| `FALLOW_COVERAGE` | Path to Istanbul coverage data (`coverage-final.json`) or raw V8 coverage (a `NODE_V8_COVERAGE` directory or a V8 JSON file) for per-function CRAP scores. Overridden by `--coverage`; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage parameter overrides it). viz has no coverage flags of its own. |
-| `FALLOW_COVERAGE_ROOT` | Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by `--coverage-root`; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own. |
+| `FALLOW_COVERAGE` | Path to Istanbul coverage data (`coverage-final.json`) or raw V8 coverage (a `NODE_V8_COVERAGE` directory or a V8 JSON file) for per-function CRAP scores. Overridden by `--coverage`; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage parameter overrides it). viz has no coverage flags of its own. |
+| `FALLOW_COVERAGE_ROOT` | Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by `--coverage-root`; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own. |
 | `FALLOW_COV_BIN` | Path to the runtime coverage binary (fallow-cov). Checked before all other search locations. |
 | `FALLOW_COV_BINARY_PATH` | Fallback path to the runtime coverage binary (fallow-cov), checked after `FALLOW_COV_BIN` (useful for air-gapped installs, distro packages, or shared Docker images). |
 | `FALLOW_RUNTIME_COVERAGE_SOURCE` | Set to cloud to select cloud runtime coverage in fallow coverage analyze without passing `--cloud`. |
@@ -177,6 +177,7 @@ See [Telemetry](/explanations/telemetry) for what these variables control.
 | `FALLOW_AGENT_SOURCE` |  | Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, cursor). Read only if telemetry is enabled. |
 | `DO_NOT_TRACK` |  | Highest-precedence telemetry kill switch (consoledonottrack.com convention). Any value except empty, 0, false, no, or off disables telemetry. |
 | `FALLOW_INTEGRATION_SURFACE` |  | Telemetry integration_surface override for non-CLI integrations: mcp, lsp, vscode, napi, or programmatic. Set automatically by fallow-mcp on spawned CLI processes. |
+| `FALLOW_MCP_OPERATION` |  | The MCP server sets this telemetry label to a known kind, action or view for `FALLOW_MCP_TOOL`. |
 | `FALLOW_MCP_TOOL` |  | Telemetry mcp_tool label, validated against the MCP tool-name allowlist. Set automatically by fallow-mcp alongside `FALLOW_INTEGRATION_SURFACE`=mcp. |
 
 {/* generated:end */}
@@ -200,14 +201,13 @@ Set these variables in the `env` block of your client's [MCP server](/integratio
 
 | Variable | Default | Description |
 |:--|:--|:--|
-| `FALLOW_BIN` |  | Path to the fallow binary that fallow-mcp runs. If unset, fallow-mcp runs the fallow binary next to its own executable, or falls back to fallow on PATH. |
-| `FALLOW_TIMEOUT_SECS` | `120` | MCP server: per-tool-call CLI subprocess timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps. |
+| `FALLOW_TIMEOUT_SECS` | `120` | MCP server tool timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps. |
 | `FALLOW_MCP_MAX_OUTPUT_BYTES` | `1000000` | MCP server: maximum response size in bytes per tool call (default 1000000, maximum 16777216). Larger responses fail with `FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT` and suggest parameters to narrow the output. A tool's max_output_bytes parameter can only lower this limit. |
 | `FALLOW_MCP_ALLOW_ANY_ROOT` |  | MCP server: set to 1 or true to accept a tool-call root outside the roots that the MCP client declares (or outside the server working directory when the client declares no roots). Use it only to analyze a sibling directory on purpose. |
 | `FALLOW_DIFF_FILE` |  | MCP server: path to a unified diff file that scopes all findings to changed lines. |
 | `FALLOW_CHANGED_SINCE` |  | MCP server: git ref that scopes file discovery for analysis tools. |
 | `FALLOW_MCP_WARM_SESSION` | `on` | MCP server: set to 0, false, off, or no to disable keeping parsed modules in memory between in-process tool calls (default on). |
-| `FALLOW_MCP_SKILLS` | `on` | MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow agent install sets this to off when it installs the skills on disk. |
+| `FALLOW_MCP_SKILLS` | `on` | MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow setup agent install sets this to off when it installs the skills on disk. |
 
 {/* generated:end */}
 
@@ -223,17 +223,17 @@ Set these variables in the `env` block of your client's [MCP server](/integratio
 
 ## Commit gate script {#agent-gate-script}
 
-`fallow agent install` writes a commit gate script for coding agents. See [Claude Code hooks](/integrations/claude-hooks) for how the gate works.
+`fallow setup agent install` writes a commit gate script for coding agents. See [Claude Code hooks](/integrations/claude-hooks) for how the gate works.
 
 {/* generated:start environment-variables group:commit-gate */}
 
 | Variable | Default | Description |
 |:--|:--|:--|
-| `FALLOW_GATE_REPORT` | `.fallow/gate-report.json` | Commit gate (installed by fallow agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary. |
-| `FALLOW_GATE_OUTPUT` |  | Commit gate (installed by fallow agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary. |
-| `FALLOW_GATE_MIN_VERSION` | `2.85.0` | Commit gate (installed by fallow agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary. |
-| `FALLOW_GATE_DEBUG` |  | Commit gate (installed by fallow agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary. |
-| `FALLOW_GATE_STRICT` |  | Commit gate (installed by fallow agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow agent install `--strict`. Not read by the fallow binary. |
+| `FALLOW_GATE_REPORT` | `.fallow/gate-report.json` | Commit gate (installed by fallow setup agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary. |
+| `FALLOW_GATE_OUTPUT` |  | Commit gate (installed by fallow setup agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary. |
+| `FALLOW_GATE_MIN_VERSION` | `2.85.0` | Commit gate (installed by fallow setup agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary. |
+| `FALLOW_GATE_DEBUG` |  | Commit gate (installed by fallow setup agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary. |
+| `FALLOW_GATE_STRICT` |  | Commit gate (installed by fallow setup agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow setup agent install `--strict`. Not read by the fallow binary. |
 
 {/* generated:end */}
 
