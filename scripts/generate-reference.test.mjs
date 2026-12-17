@@ -764,7 +764,7 @@ test("renders the MCP tools and resources tables", () => {
 
 test("the contracts README says when the files come from a build of the main branch", () => {
   const main = renderContractReadme({ version: "9.9.9" }, { mainBuild: true });
-  assert.match(main, /a build of the main branch of fallow, with the version 9\.9\.9\. No release has this version yet\./u);
+  assert.match(main, /a build of the main branch of fallow, with the version 9\.9\.9\. This build can include unreleased changes\./u);
   assert.ok(isMainBuild(main));
   assert.match(renderContractReadme({ version: "9.9.9" }), /The files come from fallow 9\.9\.9\./u);
   const files = buildGeneratedFiles({ contract: CONTRACT, schema: SCHEMA, inbound: INBOUND, existing: (path) => (path === "contracts/README.md" ? main : undefined) }).files;
@@ -776,7 +776,7 @@ test("the contracts README of a release stays a release README when the pages ar
   assert.equal(isMainBuild(release), false);
   const { files } = buildGeneratedFiles({ contract: CONTRACT, schema: SCHEMA, inbound: INBOUND, existing: (path) => (path === "contracts/README.md" ? release : undefined) });
   assert.equal(isMainBuild(files.get("contracts/README.md")), false);
-  assert.doesNotMatch(files.get("contracts/README.md"), /No release has this version yet/u);
+  assert.doesNotMatch(files.get("contracts/README.md"), /This build can include unreleased changes/u);
 });
 
 test("a short text stays one paragraph", () => {

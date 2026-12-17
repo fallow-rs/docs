@@ -1737,7 +1737,7 @@ export const CONFIG_AREAS = [
   {
     slug: "dead-code",
     title: "Dead code and dependencies",
-    keys: ["ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
+    keys: ["ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "testOnlyExports", "effect", "sharedStateAllowlist", "fix"],
   },
   { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "baselines", "regression", "audit", "showCascade"] },
   { slug: "duplication", title: "Duplication", keys: ["duplicates", "similarCode"] },
@@ -1997,19 +1997,14 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, existing = () =
 };
 
 const MAIN_BUILD = "a build of the main branch";
-const NO_RELEASE = "No release has this version yet.";
 
-/**
- * Whether a contracts README says that the files come from a build of the
- * main branch. The sentence about `--main-build` is in each README, so only
- * the sentence about the missing release decides.
- */
-export const isMainBuild = (readme) => (readme ?? "").includes(NO_RELEASE);
+/** Match the source sentence, since every README mentions the main branch in its refresh instructions. */
+export const isMainBuild = (readme) => (readme ?? "").includes(`The files come from ${MAIN_BUILD}`);
 
 /**
  * The README of the contracts directory, with the fallow version of the
  * contract. `mainBuild` says that the files come from a build of the main
- * branch, which a release has not published yet.
+ * branch, which can still carry the last release version.
  */
 export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
   [
@@ -2020,7 +2015,7 @@ export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
       : "These files are the source of the generated reference pages. `fallow schema --cli-reference --pretty` writes `cli-reference.json`: each command, option, exit code, environment variable, issue type and MCP tool and resource. `fallow config-schema` writes `config-schema.json`: the JSON Schema of the config file.",
     "",
     mainBuild
-      ? `The files come from ${MAIN_BUILD} of fallow, with the version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
+      ? `The files come from ${MAIN_BUILD} of fallow, with the version ${contract.version}. This build can include unreleased changes. Do not edit the files by hand.`
       : `The files come from fallow ${contract.version}. Do not edit them by hand.`,
     "",
     "To refresh them, run `node scripts/generate-reference.mjs --update-contracts <path>`. The path is a `fallow` binary or a fallow checkout. Add `--main-build` when the binary is a build of the main branch and not a release. Then run `npm run docs:reference:write`.",
