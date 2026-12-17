@@ -1739,8 +1739,9 @@ export const CONFIG_AREAS = [
     title: "Dead code and dependencies",
     keys: ["ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "testOnlyExports", "effect", "sharedStateAllowlist", "fix"],
   },
-  { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "baselines", "regression", "audit", "showCascade"] },
-  { slug: "duplication", title: "Duplication", keys: ["duplicates", "similarCode"] },
+  { slug: "rules", title: "Rules and overrides", keys: ["rules", "overrides", "showCascade"] },
+  { slug: "gates", title: "Baselines, regression and audit", keys: ["baselines", "regression", "audit"] },
+  { slug: "duplication", title: "Duplication", keys: ["duplicates", "duplication", "similarCode"] },
   { slug: "health", title: "Health, tests and type-aware analysis", keys: ["health", "mutation", "typeAware", "lowSignalTests"] },
   { slug: "architecture", title: "Boundaries and architecture", keys: ["boundaries", "circularDependencies", "bannedDependencies"] },
   { slug: "workspaces", title: "Workspaces", keys: ["workspaces", "ignoreWorkspaces"] },
@@ -1762,17 +1763,16 @@ const assignAreas = (keys, version) => {
   const assigned = new Map();
   for (const area of CONFIG_AREAS) {
     for (const name of area.keys) {
-      if (version === "2" && name === "regression") {
+      if (version === "2" && (name === "regression" || name === "duplicates")) {
         continue;
       }
-      const key = version === "2" && name === "duplicates" && keys.includes("duplication") ? "duplication" : name;
-      if (!keys.includes(key)) {
-        throw new Error(`CONFIG_AREAS names "${key}", which the config schema does not have.`);
+      if (!keys.includes(name)) {
+        throw new Error(`CONFIG_AREAS names "${name}", which the config schema does not have.`);
       }
-      if (assigned.has(key)) {
-        throw new Error(`CONFIG_AREAS names "${key}" twice.`);
+      if (assigned.has(name)) {
+        throw new Error(`CONFIG_AREAS names "${name}" twice.`);
       }
-      assigned.set(key, area.slug);
+      assigned.set(name, area.slug);
     }
   }
   const missing = keys.filter((key) => !assigned.has(key));
