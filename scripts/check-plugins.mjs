@@ -21,6 +21,7 @@ const PLUGIN_ROW = /^\s*\| \*\*([^*]+)\*\* \|/gm;
 // The page name of a plugin whose page name does not match its plugin name.
 const PAGE_NAMES = new Map([
   ["adonis", "AdonisJS"],
+  ["analog", "AnalogJS"],
   ["egg", "Egg.js / tegg"],
   ["vscode", "VS Code extension"],
 ]);
