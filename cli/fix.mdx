@@ -44,7 +44,7 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 
 Write runs bypass the parse and graph cache (equivalent to `--no-cache`) so stale cache files never influence code deletion; this makes write runs slower on large projects. `--dry-run` still uses the cache.
 
-`fallow fix` handles [`unused-export`](/rules/unused-export), [`unused-dependency`](/rules/unused-dependency), [`unused-enum-member`](/rules/unused-enum-member), [`unused-catalog-entry`](/rules/unused-catalog-entry), and [`duplicate-export`](/rules/duplicate-export). It fixes [`unused-class-member`](/rules/unused-class-member) only when [type-aware analysis](/analysis/type-aware) confirms no references exist.
+`fallow fix` handles [`unused-export`](/rules/unused-export), [`unused-type`](/rules/unused-type), [`unused-dependency`](/rules/unused-dependency), [`unused-enum-member`](/rules/unused-enum-member), [`unused-catalog-entry`](/rules/unused-catalog-entry), and [`duplicate-export`](/rules/duplicate-export). It fixes [`unused-class-member`](/rules/unused-class-member) only when [type-aware analysis](/analysis/type-aware) confirms no references exist.
 
 Because a semicolon-free class field such as `value = 1` continues into a following member starting with `[` or `*`, removing an intervening method inserts a leading `;` before the next retained member (for example `;[key]() {}`) to keep the class valid.
 
@@ -70,7 +70,7 @@ The `workspace` parameter on the MCP `fix_preview` and `fix_apply` tools, as wel
 
 ### Export lists {#export-lists}
 
-In single-line or multi-line `export { ... }` lists, `fallow fix` removes only unused specifiers while preserving formatting, comments, and trailing commas on kept entries. When no specifiers remain, it deletes the statement. For re-exports with a `from` clause, fallow replaces the deleted statement with `import './module';` so module side effects still execute, unless another static import or re-export already loads that module, the re-export is type-only, or it targets a declaration file such as `types.d.ts`. Aliased exports (`export { a as b }`) match by exported name (`b`).
+In single-line or multi-line `export { ... }` lists, `fallow fix` removes only unused specifiers while preserving formatting, comments, and trailing commas on kept entries. When no specifiers remain, it deletes the statement. For re-exports with a `from` clause, fallow replaces the deleted statement with `import './module';` so module side effects still execute, unless another static import or re-export already loads that module, the re-export is type-only, or it targets a declaration file such as `types.d.ts`. Aliased exports (`export { a as b }`) match by exported name (`b`). When the edits in a JavaScript or TypeScript file remove its last `import` or `export` statement, fallow appends `export {};` so the file stays an ES module, and sets `adds_module_marker: true` on each `remove_export` entry for that file.
 
 ```ts
 // Before: b is unused
@@ -117,7 +117,7 @@ Fallow can also delete comment blocks directly above a removed entry according t
 | `always` | Always removes the comment block. |
 | `never` | Always keeps the comment block. |
 
-A `# fallow-keep` marker anywhere in the block preserves it under every policy. When comment lines are deleted, the summary notes them (for example `Fixed 1 issue(s) (+1 catalog comment line).`). Fallow skips any catalog entry still pinned by a workspace package (`hardcoded_consumers`) to avoid breaking installs.
+A `# fallow-keep` marker anywhere in the block preserves it under every policy. When comment lines are deleted, the summary notes them (for example `Fixed 1 finding(s) (+1 catalog comment line).`). Fallow skips any catalog entry still pinned by a workspace package (`hardcoded_consumers`) to avoid breaking installs.
 
 Before writing, fallow re-parses the modified YAML and diffs it against the original, writing only if the removed entries are the sole change. Otherwise it skips the edit and sets `skip_reason`:
 
@@ -133,7 +133,7 @@ The editor quick fix runs the same validation against the unsaved buffer and off
 
 ### Config file for duplicate exports {#missing-config-file}
 
-For duplicate exports, `fallow fix` adds `ignoreExports` rules to your [config file](/configuration/overview). If no config file exists, it creates `.fallowrc.json` using the same template as [`fallow init`](/cli/init). `--dry-run` previews the change as a unified diff (lines between `$schema` and `ignoreExports` omitted below):
+For duplicate exports, `fallow fix` adds `ignoreExports` rules to your [config file](/configuration/overview), escaping glob metacharacters in file paths (for example `app/[[]id[]]/page.tsx`). If no config file exists, it creates `.fallowrc.json` using the same template as [`fallow init`](/cli/init). When the config file lives above the analysis root (for example under `--root`), fallow skips the config edit with `skip_reason: "config_above_root"` and records the config directory in `config_root`. `--dry-run` previews the change as a unified diff (lines between `$schema` and `ignoreExports` omitted below):
 
 ```diff
 Would create .fallowrc.json with 2 ignoreExports rule(s):
@@ -172,25 +172,26 @@ fallow fix --dry-run
 ```
 
 ```text
-Would remove export from src/services/orders.ts:18 `cancelOrder`
-Would remove export from src/lib/index.ts:1 `formatPercent`
-Would remove export from src/lib/format.ts:3 `formatPercent`
 Would remove `left-pad` from dependencies in package.json
+Would remove export from src/lib/format.ts:3 `formatPercent`
+Would remove export from src/lib/index.ts:1 `formatPercent`
+Would remove export from src/services/customers.ts:1 `Customer`
+Would remove export from src/services/orders.ts:18 `cancelOrder`
 Dry run complete. No files were modified.
 ```
 
-Each line previews one change with its file and line number. Without `--dry-run`, fallow applies the edits and prints a summary such as `Fixed 4 issue(s).`
+Each line previews one change with its file and line number. Without `--dry-run`, fallow applies the edits and prints a summary such as `Fixed 5 finding(s).`
 
 With `--format json`, the output includes these top-level fields:
 
 | Field | Content |
 |:--|:--|
 | `dry_run` | `true` when running with `--dry-run`. |
-| `plan` | The v4 JSON preview includes the settings fingerprint, policy hash, finding IDs, and exact file edits. |
+| `plan` | The preview includes the settings fingerprint, policy hash, finding IDs, and exact file edits. |
 | `recheck` | After a write, fallow groups the original IDs by status. Fallow still reports `remaining` IDs. It reports `hidden` IDs only under the original policy. It no longer reports `absent` IDs under either policy. |
 | `fixes` | Array of change objects (`type`, `path`, `line`, `name`). Skipped edits add `applied: false`, `skipped: true`, and `skip_reason`. |
 | `total_fixed` | Total edits written. |
-| `skipped` | Catalog and YAML edits not written. |
+| `skipped` | Catalog, YAML, `no_safe_edit`, `post_edit_check`, and `config_above_root` edits not written. |
 | `skipped_content_changed` | Files modified on disk after analysis. |
 | `skipped_mixed_line_endings` | Files mixing CRLF and LF line endings or containing bare CR endings. |
 | `skipped_low_confidence_exports` | Exports skipped because their file is in a fixture, mock, or e2e directory, has unresolved imports, or has incomplete analysis evidence. |
@@ -221,6 +222,9 @@ Skipped edits set `skipped: true` and `skip_reason`, and human output logs one l
 | `shared_declaration_in_use` | The same `export` keyword exports another binding still in use (see [Declarations that export more than one name](#shared-declarations)). | 0 |
 | `generated_source` | Generated file: path contains `generated`, `__generated__`, `.generated.`, or `.gen.`, or its leading comment has `@generated` or names a generator with "do not edit" (such as `// Generated by <tool>. Do not edit.`). Because regeneration overwrites edits, fallow keeps its exports, enum members, and class members. Update the generator input or add the file to [`ignoreExports`](/reference/config-dead-code#ignoreexports). | 0 |
 | `test_importers` | Imported by a test, story, fixture, or other file excluded by `--production` (see [Exports that test files import](#test-importers)). | 0 |
+| `no_safe_edit` | An auto-fixable finding has no safe source edit (for example an enum member whose removal would drop an initializer with side effects). | 0 |
+| `post_edit_check` | The post-edit verification rejected the planned edit (for example it would drop a referenced binding or split a merged declaration). Check `help` for the reason. | 0 |
+| `config_above_root` | The config file lives above the analysis root, so `fallow fix` will not write `ignoreExports` rules outside the root. `config_root` names the config directory. | 0 |
 
 ### Changes that an incomplete analysis holds back {#incomplete-analysis}
 

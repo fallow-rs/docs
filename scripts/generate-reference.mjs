@@ -1749,8 +1749,9 @@ export const CONFIG_AREAS = [
     title: "Dead code and dependencies",
     keys: ["testOnlyExports", "ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
   },
-  { slug: "rules", title: "Rules and gates", keys: ["rules", "overrides", "baselines", "regression", "audit", "showCascade"] },
-  { slug: "duplication", title: "Duplication", keys: ["duplicates", "similarCode"] },
+  { slug: "rules", title: "Rules and overrides", keys: ["rules", "overrides", "showCascade"] },
+  { slug: "gates", title: "Baselines, regression and audit", keys: ["baselines", "regression", "audit"] },
+  { slug: "duplication", title: "Duplication", keys: ["duplicates", "duplication", "similarCode"] },
   { slug: "health", title: "Health, tests and type-aware analysis", keys: ["health", "mutation", "typeAware", "lowSignalTests"] },
   { slug: "architecture", title: "Boundaries and architecture", keys: ["boundaries", "circularDependencies", "bannedDependencies"] },
   { slug: "workspaces", title: "Workspaces", keys: ["workspaces", "ignoreWorkspaces"] },
@@ -1772,18 +1773,16 @@ const assignAreas = (keys, version) => {
   const assigned = new Map();
   for (const area of CONFIG_AREAS) {
     for (const name of area.keys) {
-      if (["testOnlyExports", "ignoreWorkspaces"].includes(name) && !keys.includes(name)) continue;
-      if (version === "2" && name === "regression") {
+      if (version === "2" && (name === "regression" || name === "duplicates")) {
         continue;
       }
-      const key = version === "2" && name === "duplicates" && keys.includes("duplication") ? "duplication" : name;
-      if (!keys.includes(key)) {
-        throw new Error(`CONFIG_AREAS names "${key}", which the config schema does not have.`);
+      if (!keys.includes(name)) {
+        throw new Error(`CONFIG_AREAS names "${name}", which the config schema does not have.`);
       }
-      if (assigned.has(key)) {
-        throw new Error(`CONFIG_AREAS names "${key}" twice.`);
+      if (assigned.has(name)) {
+        throw new Error(`CONFIG_AREAS names "${name}" twice.`);
       }
-      assigned.set(key, area.slug);
+      assigned.set(name, area.slug);
     }
   }
   const missing = keys.filter((key) => !assigned.has(key));
@@ -1963,7 +1962,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, additional = []
             CONFIG_INTRO,
             page.body,
             ...(page.slug === "config-rules" && ruleVersion(contract) === "2"
-              ? ["## Feature flag inventory {#rules-feature-flags}", "Fallow lists [feature flags](/analysis/feature-flags) as inventory. The v3 key `feature-flags` has no v4 severity setting."]
+              ? ["## Feature flags {#rules-feature-flags}", "The rule [`feature-flag`](/rules/feature-flag) reports [feature flags](/analysis/feature-flags). Its default severity is `off`. It replaces the v3 key `feature-flags`."]
               : []),
           ].join("\n\n"),
         ),
@@ -2014,19 +2013,15 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, additional = []
 };
 
 const MAIN_BUILD = "a build of the main branch";
-const NO_RELEASE = "No release has this version yet.";
+const V4_BUILD = "a build of the v4 branch";
 
-/**
- * Whether a contracts README says that the files come from a build of the
- * main branch. The sentence about `--main-build` is in each README, so only
- * the sentence about the missing release decides.
- */
-export const isMainBuild = (readme) => (readme ?? "").includes(NO_RELEASE);
+/** Match the source sentence, since every README mentions the main branch in its refresh instructions. */
+export const isMainBuild = (readme) => [MAIN_BUILD, V4_BUILD].some((build) => (readme ?? "").includes(`The files come from ${build}`));
 
 /**
  * The README of the contracts directory, with the fallow version of the
- * contract. `mainBuild` says that the files come from a build of the main
- * branch, which a release has not published yet.
+ * contract. `mainBuild` says that the files come from a build of the main or
+ * v4 branch, which can still carry the last release version.
  */
 export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
   [
@@ -2038,13 +2033,11 @@ export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
       ? "The reference pages use these files. `fallow schema --cli-reference --pretty` writes `cli-reference.json` with the commands, options, exit codes, environment variables, rules, MCP tools and resources. `fallow schema config` writes the config schema to `config-schema.json`."
       : "These files are the source of the generated reference pages. `fallow schema --cli-reference --pretty` writes `cli-reference.json`: each command, option, exit code, environment variable, issue type and MCP tool and resource. `fallow config-schema` writes `config-schema.json`: the JSON Schema of the config file.",
     "",
-    mainBuild && ruleVersion(contract) === "2"
-      ? `The v4 development build reports version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
-      : mainBuild
-      ? `The files come from ${MAIN_BUILD} of fallow, with the version ${contract.version}. ${NO_RELEASE} Do not edit the files by hand.`
+    mainBuild
+      ? `The files come from ${ruleVersion(contract) === "2" ? V4_BUILD : MAIN_BUILD} of fallow, with the version ${contract.version}. This build can include unreleased changes. Do not edit the files by hand.`
       : `The files come from fallow ${contract.version}. Do not edit them by hand.`,
     "",
-    "To refresh them, run `node scripts/generate-reference.mjs --update-contracts <path>`. The path is a `fallow` binary or a fallow checkout. Add `--main-build` when the binary is a build of the main branch and not a release. Then run `npm run docs:reference:write`.",
+    "To refresh them, run `node scripts/generate-reference.mjs --update-contracts <path>`. The path is a `fallow` binary or a fallow checkout. Add `--main-build` when the binary is a build of a branch and not a release. Then run `npm run docs:reference:write`.",
     "",
   ].join("\n");
 
@@ -2276,7 +2269,7 @@ Writes the reference that comes from the files in contracts/.
   --update-contracts <path>  Refresh contracts/ from a fallow binary or a
                              fallow checkout.
   --main-build               With --update-contracts: the binary or checkout
-                             is a build of the main branch, not a release.`;
+                             is a build of the main or v4 branch, not a release.`;
 
 /** Parses the command-line arguments. Throws on an unknown flag. */
 export const parseArguments = (args) => {

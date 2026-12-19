@@ -1,16 +1,16 @@
 ---
-title: "Commit gate for Claude Code and Codex"
+title: "Commit gate for Claude Code, Codex and Grok Build"
 sidebarTitle: "Commit gate"
-description: "Install fallow's commit gate for Claude Code and Codex to run fallow audit before every commit or push and block on fail verdicts."
-keywords: ["Claude Code", "Codex", "hooks", "PreToolUse", "commit gate", "agent gate", "fallow audit", "git commit", "git push", "fallow setup hooks"]
+description: "Install the fallow commit gate for Claude Code, Codex and Grok Build. It runs fallow audit before each commit or push and blocks a fail verdict."
+keywords: ["Claude Code", "Codex", "Grok Build", "Cursor", "hooks", "PreToolUse", "commit gate", "agent gate", "fallow audit", "git commit", "git push", "fallow setup hooks"]
 icon: "shield-check"
 ---
 
-`AGENTS.md` tells your [coding agent](/start/first-agent) to run `fallow audit` before it commits. In a long session, an agent can still skip that instruction. In the demo project, an agent adds `describeOrder` to `src/services/orders.ts`. No code calls it, and the agent runs `git commit`. The **commit gate** stops that commit: it is a hook that runs `fallow audit` before Claude Code or Codex commits or pushes, and blocks the command when the audit returns `fail`. The agent gets the [findings](/concepts/findings), cleans up the code, and commits again.
+`AGENTS.md` tells your [coding agent](/start/first-agent) to run `fallow audit` before it commits. In a long session, an agent can still skip that instruction. In the demo project, an agent adds `describeOrder` to `src/services/orders.ts`. No code calls it, and the agent runs `git commit`. The **commit gate** stops that commit: it is a hook that runs `fallow audit` before Claude Code, Codex or Grok Build (formerly Cursor) commits or pushes, and blocks the command when the audit returns `fail`. The agent gets the [findings](/concepts/findings), cleans up the code, and commits again.
 
 ## How the commit gate works
 
-The commit gate is a `PreToolUse` hook on the shell tool of the agent. It runs before each shell command of the agent. The hook is on the agent and not on Git, so a `git` command in your own terminal does not go through it. Follow an agent commit from left to right:
+The commit gate is a `PreToolUse` hook on the shell tool of Claude Code and Codex. In Grok Build, it is a `beforeShellExecution` hook. It runs before each shell command of the agent. The hook is on the agent and not on Git, so a `git` command in your own terminal does not go through it. Follow an agent commit from left to right:
 
 ```mermaid
 sequenceDiagram
@@ -35,12 +35,12 @@ fallow audit --format json --quiet --explain --gate-marker agent
 ```
 
 - On `pass` or `warn`, the command runs normally.
-- On `fail`, the hook blocks the command and gives the agent a short list of the blocking findings.
+- On `fail`, the hook blocks the command, whatever the exit code of the audit, and gives the agent a short list of the blocking findings.
 - When the audit cannot run (for example on an invalid ref, a directory without Git, or an invalid [config file](/configuration/overview)), the hook logs a notice and lets the command continue. Thus a new repository can still make its first commit.
 
 The hook stops the shell call of the agent before Git runs, so `git push --no-verify` cannot skip it. When local [Impact tracking](/cli/project-impact) is on, `--gate-marker agent` records each block that a later audit resolves.
 
-The audit uses the default [`audit.gate`](/reference/config-rules#audit-gate) setting (`new-only`). Thus only the findings that the current change introduces block the commit. Pre-existing findings in the same file (like `cancelOrder`) do not stop the agent. [Changed code](/concepts/changed-code) tells how fallow calculates the verdict. Also run `fallow audit` in CI, because the commit gate checks only the commands of your coding agent.
+The audit uses the default [`audit.gate`](/reference/config-gates#audit-gate) setting (`new-only`). Thus only the findings that the current change introduces block the commit. Pre-existing findings in the same file (like `cancelOrder`) do not stop the agent. [Changed code](/concepts/changed-code) tells how fallow calculates the verdict. Also run `fallow audit` in CI, because the commit gate checks only the commands of your coding agent.
 
 ## Before you start
 
@@ -72,7 +72,7 @@ The audit uses the default [`audit.gate`](/reference/config-rules#audit-gate) se
 3. Commit the new files, so that everyone on the team uses the same gate.
 4. If you use Codex, approve the hook in `/hooks`. Codex does not run project hooks until you trust them.
 
-The installer selects the agents from your project folders. `.claude/` installs the Claude Code hook, and `.codex/` installs the Codex hook. With both folders, it installs both hooks. With neither folder, it installs the Claude Code hook. To select the agent yourself, pass `--agent claude` or `--agent codex`.
+The installer selects the agents from your project folders. `.claude/` installs the Claude Code hook, `.codex/` installs the Codex hook, and `.cursor/` or `.grok/` installs the Grok Build hook. With more than one folder, it installs each matching hook. With none of these folders, it installs the Claude Code hook. To select the agent yourself, pass `--agent claude`, `--agent codex` or `--agent grok`.
 
 Pass `--user` to install the commit gate in your home directory across all repositories. See [`fallow setup hooks`](/cli/setup-hooks) for every option.
 
@@ -84,10 +84,13 @@ For each agent, the installer writes a settings handler and the shell script tha
 |:--|:--|:--|
 | Claude Code | A `PreToolUse` handler with the matcher `Bash` in `.claude/settings.json` | `.claude/hooks/fallow-gate.sh` |
 | Codex | A `PreToolUse` handler with the matcher `^Bash$` in `.codex/hooks.json` | `.codex/hooks/fallow-gate.sh` |
+| Grok Build | A `beforeShellExecution` handler in `.cursor/hooks.json` | `.cursor/hooks/fallow-gate.sh` |
 
 For Codex, the installer also adds a routing block to `AGENTS.md`. The block tells agents without hooks to run the audit themselves.
 
-The handler goes up from the working directory of the session to the nearest gate script. It runs the audit from that root, so the audit covers the full project also when the agent works in a package subfolder. The search stops at the first `.git` entry, so a nested worktree does not use the script of an outer checkout. When the handler finds no gate script, Claude Code uses `$CLAUDE_PROJECT_DIR`, and Codex exits with code 0 and no output. The installer does not change other handlers in your agent settings file.
+For Claude Code and Codex, the handler goes up from the working directory of the session to the nearest gate script. It runs the audit from that root, so the audit covers the full project also when the agent works in a package subfolder. The search stops at the first `.git` entry, so a nested worktree does not use the script of an outer checkout. When the handler finds no gate script, Claude Code uses `$CLAUDE_PROJECT_DIR`, and Codex exits with code 0 and no output. The installer does not change other handlers in your agent settings file.
+
+For Grok Build, the hook runs `.cursor/hooks/fallow-gate.sh` from the project folder and reads `command` and `cwd` from the event. It returns `allow` for each command that is not a Git commit or push.
 
 The installer overwrites the gate script on each run, so local edits do not stay. Configure the behavior in your fallow [config file](/configuration/overview) and with the environment variables below. The script header has the line `# Installer version: X.Y.Z`. When the gate does something unexpected, compare that version with `fallow --version`.
 
@@ -112,7 +115,7 @@ For Codex, the installer manages a block between `<!-- fallow:setup-hooks:start 
 ```md
 ## Fallow checks
 
-Use fallow for code-quality, cleanup, and setup tasks in this repository. Fallow checks the changed code before each `git commit` and `git push`. In Claude Code and Codex, a PreToolUse hook from `fallow setup agent install` runs this check and blocks the command when the verdict is `fail`. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push. If the verdict is `fail`, fix the reported findings before you try again. A JSON runtime error such as `{ "error": true, ... }` does not block.
+Use fallow for code-quality, cleanup, and setup tasks in this repository. Fallow checks the changed code before each `git commit` and `git push`. `fallow setup agent install` adds a `PreToolUse` hook for Claude Code and Codex and a `beforeShellExecution` hook for Grok Build (formerly Cursor). Each hook blocks the command when the verdict is `fail`. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push. If the verdict is `fail`, fix the reported findings before you try again. A JSON runtime error such as `{ "error": true, ... }` does not block.
 ```
 
 The rest of the block gives the default [audit gate](/concepts/changed-code) and points to the `fallow` skill, which has the task map. An agent without skills reads the task map from [`fallow schema`](/cli/schema) (`task_matrix`). Each later install updates the block in place.
@@ -161,13 +164,13 @@ fallow-gate: verdict fail, 1 finding(s) caused the block:
   unused-export src/services/orders.ts:22 describeOrder
 ```
 
-The first line gives the fallow version and the binary path that ran. Then each blocking finding follows as `<kind> <path>:<line> <name>`. Under the default `new-only` gate, only the findings that the change introduces appear here. Pre-existing findings stay in the full report. Under `gate = "all"`, each finding that is not a warning appears. The message shows at most 50 findings and gives the count of the others. It ends with the path to the full JSON report, `.fallow/gate-report.json` in the audited tree. `.fallow/` has its own `.gitignore`, so the report does not appear in `git status`.
+The first line gives the fallow version and the binary path that ran. Then each blocking finding follows as `<kind> <path>:<line> <name>`. Under the default `new-only` gate, only the findings that the change introduces appear here. Pre-existing findings stay in the full report. Under `gate = "all"`, each finding that is not a warning appears. The message shows at most 50 findings and gives the count of the others. It ends with the path to the full JSON report, `.fallow/gate-report.json` in the audited tree. `.fallow/` has its own `.gitignore`, so the report does not appear in `git status`. Grok Build receives `deny` with the same short message in `agent_message`, also with `FALLOW_GATE_OUTPUT=json`.
 
 ## Set the policy
 
 By default, the commit gate blocks only on the findings that your change introduces. Two settings change what the gate checks:
 
-- **Block on all findings in changed files.** Set `"audit": { "gate": "all" }` in your config file (see [`audit.gate`](/reference/config-rules#audit-gate)).
+- **Block on all findings in changed files.** Set `"audit": { "gate": "all" }` in your config file (see [`audit.gate`](/reference/config-gates#audit-gate)).
 - **Compare against a different base branch.** The hook does not pass `--base`, so fallow compares against the merge base with your upstream branch or `origin/main`. On a fork, or for a team that merges into `develop`, set [`FALLOW_AUDIT_BASE`](/configuration/environment#fallow_audit_base) (for example `FALLOW_AUDIT_BASE=upstream/main`).
 
 ## Version floor {#version-floor}
@@ -237,6 +240,7 @@ Run `npx fallow setup hooks status` to see the installed hooks. The command chan
 ```text
 Git hook: not installed
 Claude hook: installed (.claude/hooks/fallow-gate.sh)
+Grok Build hook: not installed
 Codex hook: not installed
 Codex block: not installed
 ```

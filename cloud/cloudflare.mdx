@@ -1,0 +1,127 @@
+---
+title: "Cloudflare Workers OIDC authentication"
+sidebarTitle: "Cloudflare Workers"
+description: "Authenticate Cloudflare Workers to Fallow Cloud with native oidc_tokens bindings instead of static API keys."
+keywords: ["Cloudflare Workers", "OIDC", "oidc_tokens", "runtime coverage", "beacon", "FallowCoverageRelay", "keyless authentication"]
+icon: "cloud"
+---
+
+Authenticate Cloudflare Workers to Fallow Cloud `POST /v1/ingest` with Cloudflare Workers native `oidc_tokens` bindings. You do not need to store or rotate a static `fallow_pub_k1_` API key.
+
+## How it works
+
+Cloudflare issues short-lived, 5-minute `ES256` or `RS256` OIDC JWTs from `https://oidc.cloudflare.com/accounts/<ACCOUNT_ID>`. Fallow Cloud verifies each token against your linked Worker record before it accepts coverage payloads.
+
+- **Organization-bound audience.** Fallow Cloud requires the audience `https://api.fallow.cloud/orgs/<ORG_ID>`. Copy this value from **Settings > Cloudflare** in the Fallow dashboard. The audience binds every token cryptographically to your organization.
+- **Production deployments only.** Fallow Cloud accepts only tokens with `sub` equal to `worker:<WORKER_ID>` and `execution` equal to `"deployed"`. Fallow Cloud rejects Worker Previews (`worker:<WORKER_ID>:preview:<PREVIEW_ID>`) and `/federated` tokens so preview traffic does not pollute production coverage.
+- **Strict ingest scope.** Each token authorizes `POST /v1/ingest` only, and only for the single repository linked to that Worker.
+
+## Setup
+
+Setup takes four steps: find your Worker identifiers, add the OIDC binding, link the Worker in Fallow Cloud, and configure the beacon.
+
+1. Find your Cloudflare Account ID (32 lowercase hex characters) and your Worker ID. Run `cf workers get <WORKER_NAME>`, or copy the Worker ID from the deploy output after you add the `oidc_tokens` binding.
+
+2. Add the `oidc_tokens` binding to `wrangler.jsonc` (or the equivalent `[[oidc_tokens]]` block in `wrangler.toml`):
+
+   ```jsonc
+   {
+     "oidc_tokens": [
+       {
+         "binding": "FALLOW_OIDC",
+         "audience": "https://api.fallow.cloud/orgs/<ORG_ID>"
+       }
+     ]
+   }
+   ```
+
+   Replace `<ORG_ID>` with the organization ID from **Settings > Cloudflare** in the Fallow dashboard.
+
+3. Open **Settings > Cloudflare** in the Fallow dashboard and link your Worker. Provide the `accountId`, `workerId`, and target `repo` (this calls `POST /v1/integrations/cloudflare/worker-links`).
+
+4. Configure `@fallow-cli/beacon/cloudflare` with `oidcToken: env.FALLOW_OIDC`. Pass either `oidcToken` or `apiKey`, never both.
+
+### Direct mode
+
+In direct mode, each Worker isolate obtains a token from `env.FALLOW_OIDC` and posts coverage batches directly to Fallow Cloud:
+
+```ts
+import { createCloudflareBeacon } from "@fallow-cli/beacon/cloudflare";
+
+interface Env {
+  FALLOW_OIDC?: { getToken(): Promise<string> };
+  GIT_SHA: string;
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const beacon = createCloudflareBeacon({
+      oidcToken: env.FALLOW_OIDC,
+      endpoint: "https://api.fallow.cloud",
+      projectId: "your-org/your-repo",
+      commitSha: env.GIT_SHA,
+      coverageOrigin: "production",
+    });
+
+    const response = await handleRequest(request);
+    beacon.recordRequest(ctx);
+    return response;
+  },
+};
+```
+
+### Relay mode with FallowCoverageRelay
+
+For high-traffic Workers, use `FallowCoverageRelay` so isolates push deltas to one Durable Object instead of posting directly to ingest.
+
+- Isolate pushes carry no JWT.
+- Durable Object SQLite storage stores no JWT.
+- `FallowCoverageRelay` obtains a fresh token from `env.FALLOW_OIDC` on each alarm flush.
+- On a `401` or `403` response, `FallowCoverageRelay` pauses the OIDC target for 30 minutes instead of stopping permanently. Fixing a missing or mismatched link in the Fallow dashboard recovers automatically without redeploying the Worker.
+
+Export `FallowCoverageRelay` from your Worker entry and pass both `oidcToken` and `relay` to `createCloudflareBeacon`:
+
+```ts
+import { createCloudflareBeacon } from "@fallow-cli/beacon/cloudflare";
+export { FallowCoverageRelay } from "@fallow-cli/beacon/cloudflare-relay";
+
+interface Env {
+  FALLOW_OIDC?: { getToken(): Promise<string> };
+  FALLOW_RELAY: DurableObjectNamespace;
+  GIT_SHA: string;
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const beacon = createCloudflareBeacon({
+      oidcToken: env.FALLOW_OIDC,
+      relay: env.FALLOW_RELAY,
+      endpoint: "https://api.fallow.cloud",
+      projectId: "your-org/your-repo",
+      commitSha: env.GIT_SHA,
+      coverageOrigin: "production",
+    });
+
+    const response = await handleRequest(request);
+    beacon.recordRequest(ctx);
+    return response;
+  },
+};
+```
+
+`FallowCoverageRelay` reads `env.FALLOW_OIDC` by default. If you choose a different binding name, subclass `FallowCoverageRelay` and pass `{ oidcToken: env.YOUR_BINDING }` to `super(state, env, options)`.
+
+## Local development
+
+Cloudflare `oidc_tokens` bindings do not have a local signer, and `wrangler dev --remote` rejects them. Keep coverage disabled in local development (`enabled: Boolean(env.FALLOW_OIDC)`), or omit `oidcToken` when running locally.
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="Cloud beacon setup" icon="tower-broadcast" href="/cloud/beacon">
+    Set up production coverage for browser, Node.js, and Cloudflare Workers runtimes.
+  </Card>
+  <Card title="Runtime coverage" icon="chart-network" href="/analysis/runtime-coverage">
+    Bring runtime data into `fallow health` for hot paths, cold paths, and deletion confidence.
+  </Card>
+</CardGroup>

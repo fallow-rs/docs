@@ -27,7 +27,7 @@ fallow setup hooks [OPTIONS] <COMMAND>
 
 | Subcommand | Description |
 |:--|:--|
-| [`status`](#status) | Show installed hook status for Git, Claude Code, and Codex |
+| [`status`](#status) | Show installed hook status for Git, Claude Code, Codex, and Grok Build (formerly Cursor) |
 | [`install`](#install) | Install a fallow-managed hook |
 | [`uninstall`](#uninstall) | Remove a fallow-managed hook |
 
@@ -70,7 +70,7 @@ fallow setup hooks install [OPTIONS] --target <TARGET>
 | Option | Description |
 |:--|:--|
 | `--target <TARGET>` | Hook target to install. Values: `git`, `agent`. |
-| `--agent <AGENT>` | With `--target agent`, install hooks only for the named coding agent. Values: `claude`, `codex`. |
+| `--agent <AGENT>` | With `--target agent`, install hooks only for the named coding agent. Values: `claude`, `codex`, `grok`. |
 | `--user` | With `--target agent`, write hooks under `$HOME` instead of the project root |
 | `--gitignore-claude` | With `--target agent`, append `.claude/` to the project's `.gitignore` for Claude Code hooks |
 | `--prune-baselines` | With `--target git`, run `fallow config baselines prune` before the audit and stage any updated baseline files. A failed prune never blocks the commit, though pruning runs a full-project analysis on each commit. |
@@ -90,13 +90,13 @@ fallow setup hooks install [OPTIONS] --target <TARGET>
 
 {/* generated:end */}
 
-`--target` accepts `git` or `agent`. `--agent` accepts `claude` or `codex`.
+`--target` accepts `git` or `agent`. `--agent` accepts `claude`, `codex` or `grok` (Grok Build, formerly Cursor).
 
 With `--target git`, fallow writes `.husky/pre-commit` if a `.husky/` directory exists. If the project uses Lefthook (`.lefthook/`, `lefthook.yml`, or `lefthook.json`), fallow writes nothing and prints the command to add to `lefthook.yml`. Otherwise, it writes `pre-commit` into Git's hooks directory (`core.hooksPath` if configured, or `.git/hooks`; linked worktrees use the main checkout's hooks directory). If `core.hooksPath` points outside the repository, fallow writes nothing and exits with code 2 because other repositories may share that directory. `fallow setup hooks uninstall --target git` still removes a fallow-managed hook from `.git/hooks/pre-commit`. If a hook file already exists (including one fallow installed earlier), fallow prints the snippet to add manually and exits with code 2 unless you pass `--force`.
 
 The Git hook runs `fallow audit --staged --quiet --gate-marker pre-commit`. It compares staged changes against `HEAD`, so unstaged edits do not affect the [verdict](/concepts/changed-code). A `fail` verdict blocks the commit. The hook checks `./node_modules/.bin/fallow`, `PATH`, `yarn exec`, and `npx --no-install` in order. If the resolved fallow version is older than 3.43.0, the hook blocks the commit; if no fallow binary is found, the commit proceeds. Before a repository's initial commit, the hook skips auditing. See [Git hook behavior](#git-hook-behavior) for full details.
 
-With `--target agent`, fallow writes the Claude Code commit gate to `.claude/settings.json` and `.claude/hooks/fallow-gate.sh`. If `.codex/` exists, it also writes the Codex commit gate and a routing block in `AGENTS.md`.
+With `--target agent`, fallow writes the Claude Code commit gate to `.claude/settings.json` and `.claude/hooks/fallow-gate.sh`. If `.codex/` exists, it also writes the Codex commit gate and a routing block in `AGENTS.md`. If `.cursor/` or `.grok/` exists, it writes the Grok Build commit gate to `.cursor/hooks.json` and `.cursor/hooks/fallow-gate.sh`.
 
 ### uninstall {#uninstall}
 
@@ -115,7 +115,7 @@ fallow setup hooks uninstall [OPTIONS] --target <TARGET>
 | Option | Description |
 |:--|:--|
 | `--target <TARGET>` | Hook target to remove. Values: `git`, `agent`. |
-| `--agent <AGENT>` | With `--target agent`, remove hooks only for the named coding agent. Values: `claude`, `codex`. |
+| `--agent <AGENT>` | With `--target agent`, remove hooks only for the named coding agent. Values: `claude`, `codex`, `grok`. |
 | `--dry-run` | Print what would be removed without deleting files |
 | `--force` | Remove user-edited hook scripts and Git hooks instead of keeping them |
 | `--user` | With `--target agent`, remove hooks from `$HOME` instead of the project root |
@@ -132,7 +132,7 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 
 ### `--agent` {#agent}
 
-Without `--agent`, `install --target agent` detects which coding agents to configure from project directories: `.claude/` installs the Claude Code commit gate, `.codex/` installs the Codex commit gate, both install both, and neither defaults to Claude Code. An `AGENTS.md` file alone does not select Codex because Cursor and fallow also create that file. Passing `--agent claude` or `--agent codex` installs only that agent's files, even if its directory does not exist yet.
+Without `--agent`, `install --target agent` detects which coding agents to configure from project directories: `.claude/` installs the Claude Code commit gate, `.codex/` installs the Codex commit gate, and `.cursor/` or `.grok/` installs the Grok Build commit gate. With more than one directory, fallow installs each matching gate. With none, it installs the Claude Code gate. An `AGENTS.md` file alone does not select Codex because other coding agents and fallow also create that file. Passing `--agent claude`, `--agent codex` or `--agent grok` installs only that agent's files, even if its directory does not exist yet.
 
 Without `--agent`, `uninstall` removes every commit gate it finds, including a fallow-managed `AGENTS.md` routing block when no `.codex/` directory is present.
 
@@ -144,6 +144,7 @@ With `--user`, fallow installs the commit gate under your home directory:
 |:--|:--|:--|:--|
 | Claude Code | `~/.claude/settings.json` | `~/.claude/hooks/fallow-gate.sh` | Invokes `"$HOME"/.claude/hooks/fallow-gate.sh` so it works across all repositories. |
 | Codex | `~/.codex/hooks.json` | `~/.codex/hooks/fallow-gate.sh` | Navigates to the session's Git root before running the script. |
+| Grok Build | `~/.cursor/hooks.json` | `~/.cursor/hooks/fallow-gate.sh` | Runs `./hooks/fallow-gate.sh` from `~/.cursor`. |
 
 `--user` skips writing the `AGENTS.md` block. `uninstall --user` removes only user-scoped files in your home directory, leaving project files untouched.
 
@@ -169,7 +170,7 @@ The pre-commit hook installed by `install --target git`:
 - Blocks the commit if a runner exists but fails to execute and no later runner succeeds, printing the runner path and its first error line.
 - Blocks the commit if the resolved fallow is older than 3.43.0 (which lacks `audit --staged`), naming the runner and advising an upgrade.
 - Reads staged files directly from the Git index, so unstaged edits and untracked files do not affect the verdict.
-- Uses the default [`audit.gate`](/reference/config-rules#audit-gate) setting (`new-only`), so pre-existing [findings](/concepts/findings) in a modified file do not block the commit.
+- Uses the default [`audit.gate`](/reference/config-gates#audit-gate) setting (`new-only`), so pre-existing [findings](/concepts/findings) in a modified file do not block the commit.
 - Relies on `fallow audit` exiting with code 1 on a `fail` verdict, so `--fail-on-findings` is unnecessary.
 
 To bypass the hook for a single commit, run `git commit --no-verify`.
@@ -188,7 +189,7 @@ An update of fallow does not rewrite installed hooks. Hooks from older versions 
 
 `uninstall --target agent`:
 
-- Removes the fallow handler from `.claude/settings.json` and `.codex/hooks.json`, deleting `.codex/hooks.json` if nothing else remains in it.
+- Removes the fallow handler from `.claude/settings.json`, `.codex/hooks.json` and `.cursor/hooks.json`. It deletes `.codex/hooks.json` or `.cursor/hooks.json` if nothing else remains in the file.
 - Deletes every gate script that still contains the fallow marker (add `--force` to delete user-edited scripts too).
 - Removes the managed block from `AGENTS.md`.
 
@@ -218,14 +219,15 @@ fallow setup hooks status
 ```text
 Git hook: installed (.git/hooks/pre-commit)
 Claude hook: installed (.claude/hooks/fallow-gate.sh)
+Grok Build hook: not installed
 Codex hook: not installed
 Codex block: installed (AGENTS.md)
 ```
 
-With `--format json`, `fallow setup hooks status` outputs a `hooks` object with entries for `git` (the Git pre-commit hook), `claude` (the Claude Code commit gate), `codex` (the routing block in `AGENTS.md`), and `codex_gate` (the Codex commit gate). Here is the output in the demo project after running `fallow setup hooks install --target agent`:
+With `--format json`, `fallow setup hooks status` outputs a `hooks` object with entries for `git` (the Git pre-commit hook), `claude` (the Claude Code commit gate), `codex` (the routing block in `AGENTS.md`), `codex_gate` (the Codex commit gate), and `grok` (the Grok Build commit gate). Here is the output in the demo project after running `fallow setup hooks install --target agent`:
 
 ```json
-{"hooks":{"git":{"installed":false,"managed_block_present":false,"user_edited":false,"path":".git/hooks/pre-commit","script_version":null,"min_version_floor":null},"claude":{"installed":true,"managed_block_present":true,"user_edited":false,"path":".claude/hooks/fallow-gate.sh","script_version":"3.51.0","min_version_floor":"2.85.0"},"codex":{"installed":false,"managed_block_present":false,"user_edited":false,"path":"AGENTS.md","script_version":null,"min_version_floor":null},"codex_gate":{"installed":false,"managed_block_present":false,"user_edited":false,"path":".codex/hooks/fallow-gate.sh","script_version":null,"min_version_floor":null}}}
+{"hooks":{"git":{"installed":false,"managed_block_present":false,"user_edited":false,"path":".git/hooks/pre-commit","script_version":null,"min_version_floor":null},"claude":{"installed":true,"managed_block_present":true,"user_edited":false,"path":".claude/hooks/fallow-gate.sh","script_version":"3.59.1","min_version_floor":"2.85.0"},"codex":{"installed":false,"managed_block_present":false,"user_edited":false,"path":"AGENTS.md","script_version":null,"min_version_floor":null},"codex_gate":{"installed":false,"managed_block_present":false,"user_edited":false,"path":".codex/hooks/fallow-gate.sh","script_version":null,"min_version_floor":null},"grok":{"installed":false,"managed_block_present":false,"user_edited":false,"path":".cursor/hooks/fallow-gate.sh","script_version":null,"min_version_floor":null}}}
 ```
 
 | Field | Content |

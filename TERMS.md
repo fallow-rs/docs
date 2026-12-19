@@ -33,10 +33,10 @@ rule.
 | barrel file | A file that exports names from other files again. | `concepts/entry-points` | index file (for the concept), re-export hub, facade |
 | plugin | The part of fallow that knows one framework or tool. Fallow turns it on when the project depends on that package. | `concepts/plugins` | preset, integration, adapter, framework support |
 | finding | One problem that fallow reports at one place: a file, a line, a name or a package. | `concepts/findings` | issue (for one problem), result, error, warning, violation |
-| issue type | The kind of a finding, for example `unused-files` or `unused-exports`. Each finding has one issue type. | `concepts/findings` | check, category, finding type, rule (for the kind) |
+| issue type | The kind of a finding, for example `unused-file` or `unused-export`. Each finding has one issue type. | `concepts/findings` | check, category, finding type, rule (for the kind) |
 | rule | The entry in the `rules` config that sets the severity of one issue type. | `concepts/findings` | lint rule, policy, check |
 | severity | The level that a rule gives an issue type: `error`, `warn` or `off`. | `concepts/findings` | level, priority, importance |
-| gate | A condition that makes a command exit with code 1, for example a threshold or `--fail-on-issues`. | `concepts/findings` | blocker, guard, CI check, quality gate |
+| gate | A condition that makes a command exit with code 1, for example a threshold or `--fail-on-findings`. | `concepts/findings` | blocker, guard, CI check, quality gate |
 | baseline | A saved file of the current findings. With it, fallow reports only the findings that the file does not hold. | `concepts/changed-code` | snapshot, allowlist, ignore file |
 | clone group | One block of code that exists in two or more places. | `analysis/duplication` | clone, duplicate, copy, code clone |
 | instance | One place that holds the code of a clone group. | `analysis/duplication` | copy, occurrence, duplicate, clone |
@@ -50,7 +50,7 @@ rule.
 | review verdict | The decision of a reviewer on a candidate of `fallow security` or `fallow similar-code`, or on a group of security candidates. | `concepts/findings` | reviewer verdict, review decision, agent verdict |
 | runtime coverage verdict | The state that runtime coverage gives one function or the whole report, for example `safe_to_delete` or `cold-code-detected`. | `analysis/runtime-coverage` | coverage status, runtime status |
 | audit gate | The findings that count for the verdict of a changed-code check, set with `--gate` or `audit.gate`: `new-only` (the default) or `all`. | `concepts/changed-code` | audit scope (the `Audit scope` line of the output names the changed files and the base), gate mode |
-| coding agent | A program that edits the code of a project on request, for example Claude Code, Codex or Cursor. | `start/first-agent` | AI agent, assistant, harness (in prose; `harness` stays as an output value) |
+| coding agent | A program that edits the code of a project on request, for example Claude Code, Codex or Grok Build (formerly Cursor). | `start/first-agent` | AI agent, assistant, harness (in prose; `harness` stays as an output value) |
 | commit gate | The hook that runs `fallow audit` before a coding agent commits or pushes, and blocks the command on the verdict `fail`. | `integrations/claude-hooks` | agent gate, pre-commit gate, commit hook |
 | health score | One number from 0 to 100 for the quality of the whole project. Higher is better. | `analysis/health` | quality score, grade, rating |
 | maintainability index | A number from 0 to 100 for one file, from its complexity density, its unused code and its imports. Higher is better. Short form: MI. | `analysis/health` | maintainability score, MI score, health index |

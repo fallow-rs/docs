@@ -70,7 +70,7 @@ fallow health [OPTIONS] [PATH]
 | Option | Default | Description |
 |:--|:--|:--|
 | `--complexity-breakdown` |  | Include per-decision-point complexity weights (`contributions[]`) on each complexity finding in `--format json` output. Lists each construct (`if`, `else if`, loop, boolean operator) and its cyclomatic and cognitive weight. |
-| `--top <TOP>` |  | Show only the N most complex functions. Also limits file scores, hotspots and refactoring targets to N entries |
+| `--top <TOP>` |  | List only the N most complex functions, file scores, hotspots and refactoring targets. Never changes the exit code |
 | `--sort <SORT>` | `cyclomatic` | Sort complexity findings by `cyclomatic` (default), `cognitive`, `lines`, or `severity` |
 | `--save-snapshot <PATH>` |  | Save a health snapshot for trend tracking. Defaults to `.fallow/snapshots/{timestamp}.json` (adding `-2`, `-3` on collisions), or writes to a given path inside the project root, its Git work tree, the CI workspace, or a temp directory. |
 
@@ -78,7 +78,7 @@ fallow health [OPTIONS] [PATH]
 
 | Option | Description |
 |:--|:--|
-| `--min-score <N>` | Fail if the health score is below this threshold (0 to 100). Implies `--score` and makes complexity findings informational so the exit code depends only on the score (and `--min-severity` if also set). |
+| `--min-score <N>` | Fail if the health score is below this threshold (0 to 100). Implies `--score` and adds the score gate alongside the findings gate (or `--min-severity` if also set). |
 | `--min-severity <LEVEL>` | Fail only on findings at or above this severity (for example `--min-severity critical` to ignore moderate and high findings). Combines with `--min-score` (fails if either gate trips). |
 | `--fail-on-stale-threshold-override <LEVEL>` | Fail when a `health.thresholdOverrides` entry is out of date. `no-match` (the default value) fails on an entry that matches no analyzed file or function. Values: `no-match`, `stale`. |
 | `--no-fail-on-stale-threshold-override` | Turn the stale-threshold-override gate off for this run, also when the config sets `health.failOnStaleThresholdOverride` |
@@ -238,10 +238,10 @@ With `--format json`, fallow prints the timings as a single JSON object on stder
 This example sets `rules.complexity` to `"error"`.
 
 ```text
-● Health score: 61 C
-  Deductions: unused deps -25.0 · duplication -10.0 · dead exports -2.9 · dead files -1.3
+● Health score: 60 C
+  Deductions: unused deps -25.0 · duplication -10.0 · dead exports -3.8 · dead files -1.3
 
-■ Metrics: 214 LOC · dead files 6.3% · dead exports 14.3% · avg cyclomatic 2.1 · p90 cyclomatic 2 · maintainability 92.8 (good) · 0 churn hotspots (since 6 months) · 1 unused dep · duplication 20.0%
+■ Metrics: 214 LOC · dead files 6.3% · dead exports 19.0% · avg cyclomatic 2.1 · p90 cyclomatic 2 · maintainability 92.8 (good) · 0 churn hotspots (since 12 months) · 1 unused dep · duplication 19.0%
   Cyclomatic units: functions 24, module scopes 1, templates 0
   Module scope: max cyclomatic 2; included in metrics, not function findings
 
@@ -249,7 +249,13 @@ This example sets `rules.complexity` to `"error"`.
   No coverage file found, so CRAP scores are a static estimate. Pass `--coverage <coverage-final.json>` for measured scores, or raise `health.maxCrap`.
   src/services/customers.ts
     :9 classifyCustomer CRITICAL
-          23 ! cyclomatic   32 ! cognitive   39 lines
+          23 ! cyclomatic   32   cognitive   39 lines
+         552.0   CRAP  (estimated coverage)
+    :9 classifyCustomer CRITICAL
+          23   cyclomatic   32 ! cognitive   39 lines
+         552.0   CRAP  (estimated coverage)
+    :9 classifyCustomer CRITICAL
+          23   cyclomatic   32   cognitive   39 lines
          552.0 ! CRAP  (estimated coverage)
   Functions exceeding cyclomatic, cognitive, or CRAP thresholds; ! marks the
   dimension that breached
@@ -260,9 +266,12 @@ This example sets `rules.complexity` to `"error"`.
    86.2    src/services/customers.ts                       risk
              48 LOC    1 fan-in    0 fan-out    0% dead  0.48 density  552.0 risk
 
-● Refactoring targets (1)
-  1 low effort
+● Refactoring targets (2)
+  2 low effort
     score = quick-win ROI (higher = better) · pri = absolute priority
+
+   35.0  pri:35.0    src/utils/legacy-currency.ts
+         dead code · effort:low · confidence:high  Delete this unused file, no entry point reaches it
 
    17.4  pri:17.4    src/services/customers.ts
          complexity · effort:low · confidence:high  Refactor classifyCustomer (cognitive: 32) in 48-LOC file to make it easier to read
@@ -317,7 +326,7 @@ With `--format json`, top-level fields appear as follows (section fields are inc
 | `mutation` | Output from `--mutation-report`. |
 | `health_trend` | Comparison against a saved snapshot. Present with `--trend`. |
 | `threshold_overrides` | Status of each `health.thresholdOverrides` entry: `active`, `stale`, `insufficient`, or `no_match`. |
-| `inline_threshold_overrides`, `inline_threshold_override_problems` | Inline threshold override comments and any issues with them. |
+| `inline_threshold_overrides` | Inline threshold override comments. An invalid comment is an [`invalid-threshold-override`](/rules/invalid-threshold-override) finding in `findings`. |
 | `css_analytics`, `styling_findings`, `styling_health` | CSS analytics output. Present with `--css`. |
 | `grouped_by`, `groups`, `group_filter` | Group breakdown for `--group-by` runs. |
 | `gate_outcomes` | One entry per gate evaluated in the run. Always present. |
@@ -450,7 +459,7 @@ The `[test]` tag and `is_test_path` follow the [test path rules](/explanations/h
 
 `change_coupling` lists [hidden pairs](/explanations/health#change-coupling): files that change together without any import or re-export chain between them. It appears whenever hotspots run against git history (adding `change-coupling` to `sections`), is strictly advisory (no health score weight and never fails a run), and stays at the root under `--group-by`.
 
-Without `--since`, change coupling and change dispersion scan 12 months of history while hotspots scan 6 months; with `--since`, all three share the same window. Commits touching more analyzed files than `health.changeCoupling.maxFilesPerCommit` are skipped.
+Change coupling, change dispersion, and hotspots scan the same window: 12 months by default, or the value of `--since`. Commits touching more analyzed files than `health.changeCoupling.maxFilesPerCommit` are skipped.
 
 | Field | Content |
 |:--|:--|
@@ -476,14 +485,15 @@ See [Health files](/cli/health-files) for the snapshot format written by `--save
 
 | Run | Exit code `0` when | Exit code `1` when |
 |:--|:--|:--|
-| `fallow health` | No finding has rule severity `error`. | A finding has rule severity `error`. |
-| `--fail-on-findings` | no blocking findings are reported | any complexity finding is reported (including `warn`), or a `css-*` rule is `error` |
-| `--min-score N` | score is `N` or higher | score is below `N` |
-| `--min-severity LEVEL` | no finding is at `LEVEL` or higher | any finding is at `LEVEL` or higher |
+| `fallow health` | No finding has rule severity `error`. | A finding has rule severity `error`, regardless of selected sections or `--format` |
+| `--fail-on-findings` or `--ci` | no complexity, `invalid-threshold-override`, `css-*` (`error`), or `coverage-gaps` finding fails | any such finding is reported at `error` or `warn`, regardless of selected sections or `--format`. A `css-*` rule counts only at `error` |
+| `--no-findings-gate` | no explicit gate fails | an explicit gate such as `--min-score` fails |
+| `--min-score N` | score is `N` or higher and no finding has rule severity `error` | score is below `N`, or a finding has rule severity `error` |
+| `--min-severity LEVEL` | no blocking finding is at `LEVEL` or higher | any blocking finding is at `LEVEL` or higher, regardless of selected sections or `--format` |
 | `--fail-on-stale-threshold-override` | every `thresholdOverrides` entry is in use | an entry is out of date (see [Threshold overrides](#threshold-overrides)) |
 | `--report-only` | always | never |
 
-When `--min-score` and `--min-severity` are combined, either failure exits with code 1. With `--min-score` alone, individual findings do not affect the exit code. Combining `--report-only` with `--min-score` or `--min-severity` exits with code 2.
+`--top N` limits the listed rows in every output format and never narrows an armed gate: `gate_outcomes[...].observed` counts every blocking finding, so it can exceed `findings.length`. When `--min-score` and `--min-severity` are combined, either failure exits with code 1. To gate on the score only, add `--no-findings-gate`. `--report-only` makes every gate advisory, also `--min-score` and `--min-severity`.
 
 | Code | Meaning |
 |:--|:--|

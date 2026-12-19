@@ -37,7 +37,7 @@ jobs:
         with:
           fetch-depth: 0
       - run: npm ci
-      - uses: fallow-rs/fallow@v3
+      - uses: fallow-rs/fallow@v4
         with:
           command: audit
           comment: true
@@ -50,7 +50,7 @@ The workflow has these parts:
 - `command: audit` runs the changed-code check against the base commit of the PR.
 - `comment: true` posts the sticky PR comment and publishes the **Fallow** Check Run.
 
-`fallow-rs/fallow@v3` pins the action version. It does not pin the fallow CLI binary that the action installs. An upgrade of fallow does not need an edit of this line.
+`fallow-rs/fallow@v4` pins the major version of the action. The action installs the newest fallow 4 release. To pin the CLI version, set the [`version`](#inputs) input.
 
 ## Check the result
 
@@ -62,7 +62,7 @@ The base workflow fits most repositories. Change it with the patterns below for 
 
 ### Report only
 
-When your codebase has a large backlog, start with a job that does not block merges. Add `fail-on-issues: false`. Fallow still posts the comment and the annotations, and the job stays green. Remove that line when your team is ready to enforce the [gate](/concepts/findings#gates).
+When your codebase has a large backlog, start with a job that does not block merges. Add `report-only: true`. Fallow still posts the comment and the annotations, and the job stays green. Remove that line when your team is ready to enforce the [gate](/concepts/findings#gates).
 
 ### Full analysis on the default branch
 
@@ -82,9 +82,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: npm ci
-      - uses: fallow-rs/fallow@v3
+      - uses: fallow-rs/fallow@v4
         with:
-          fail-on-issues: false
+          report-only: true
 ```
 
 ### Upload SARIF to code scanning {#sarif}
@@ -110,7 +110,7 @@ One job at the repository root checks all [workspaces](/concepts/workspaces) at 
         with:
           fetch-depth: 0
       - run: npm ci
-      - uses: fallow-rs/fallow@v3
+      - uses: fallow-rs/fallow@v4
         with:
           command: audit
           comment: true
@@ -129,7 +129,7 @@ With Vitest, the mutation step can use the dry-run data of your normal test run.
 
 ```yaml
 - run: npm ci
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     mutation: true
     mutation-test-command: npx vitest run
@@ -139,27 +139,23 @@ The test command runs in `root`, with the same event limits as mutation testing 
 
 ### How the action reads the gates {#gate-outcomes}
 
-The action reads `gate_outcomes` in the JSON output of fallow. It does not use the CLI exit code. A [gate](/concepts/findings#gates) fails the job only when all three conditions are true:
+The action uses the root `exit_code` of the JSON report. A [gate](/concepts/findings#gates) fails the job when `gate_outcomes` gives it the status `fail` and `enforced: true`.
 
-- The corresponding action input requested that gate.
-- Fallow evaluated the gate as `fail`.
-- Fallow marked the gate as `enforced`.
-
-The inputs that turn on each gate:
+The default findings gates are on. `findings-gate: false` turns off only these gates. `report-only: true` turns off all analysis gates. These inputs and settings turn on the other gates:
 
 | Gate | Input |
 |:--|:--|
 | Regression | `fail-on-regression` |
-| Duplication | `threshold` |
+| Duplication percentage | None. Set `duplication.threshold` in the [config file](/configuration/overview). |
 | Health | `min-score` and `min-severity` |
 | Security | `security-gate` |
 | Baseline | `fail-on-stale-baseline` |
-| Semantic completeness | `type-aware-require` |
+| Semantic completeness | None. Set `typeAware.require` to `complete` in the config file. |
 | Parse error | None. Enable `failOnParseError` in config or pass `--fail-on-parse-error` in `args`. Once enabled, a failure always fails the job. |
 
-When a gate fails and its input is off, the action prints a warning and the job does not fail. Thus flags in `args` cannot override `fail-on-issues: false`. The gates in the table do not depend on `fail-on-issues`. `fail-on-issues` fails the job on the count of findings. `command: audit` enforces its [verdict](/concepts/changed-code) through `fail-on-issues`. With `fail-on-issues: false`, an audit job only reports.
+By default, only findings with a rule at `error` fail the job. Set `fail-on-findings: true` to fail it on `warn` findings also. `command: audit` enforces its [verdict](/concepts/changed-code) through the findings gate. With `findings-gate: false`, an audit job only reports.
 
-The `gates-*` outputs always include the command's default gate (`error-severity-findings`, `health-findings`, or `audit-verdict`). That gate is in `gates-failed` when findings exist, also when `fail-on-issues: false` keeps the job green. Check the name of the gate that you need. Do not treat each non-empty `gates-failed` value as a job failure.
+The `gates-*` outputs always include the default gates of the command (`error-severity-findings`, `duplication-findings`, `health-findings`, or `audit-verdict`). A gate can be in `gates-failed` when it does not fail the job, for example with `report-only: true`. Check the name of the gate that you need. Do not treat each non-empty `gates-failed` value as a job failure.
 
 The action always writes its outputs and artifacts before it exits. Thus it posts the comments, annotations and job summary also when a gate fails. The GitLab template exports the same values to `fallow-gates.env` (see [GitLab CI](/integrations/ci-gitlab)).
 
@@ -177,6 +173,8 @@ GitHub limits the token of a job to the scopes in its `permissions` block. Add t
 | Post as the Fallow app | `branded-token` (default `auto`) | `id-token: write` |
 
 Without `id-token: write`, comments appear under `github-actions[bot]`. With it, the action requests a short-lived token from the Fallow GitHub App, and posts the comments as Fallow. When the request fails, the action uses `github-token`. Without `checks: write`, the action still posts the sticky comment, and the `Post check run` step warns without failing the job. Set `check-run: false` to skip the Check Run when you only want the sticky comment.
+
+Linking the Fallow GitHub App to public repositories is also required for the free [Open Source plan](/cloud/open-source) on Fallow Cloud.
 
 A pull request from a fork gets a read-only token, so the action cannot post PR comments, Check Runs, or inline reviews there. On public repositories with fork pull requests, require the workflow job itself in branch protection rather than the API-posted Check Run. Annotations and the job summary need no write permission and continue to work.
 
@@ -196,7 +194,7 @@ When a step fails, the action logs a warning. Find your message below:
 
 The v4 action requires fallow major version 4. It checks the installed version and stops with an error on v3.
 
-The steps on this page use v3. Apply these changes when you upgrade to v4.
+The steps on this page use v4. Apply these changes to a workflow that uses v3.
 
 Use `fallow-rs/fallow@v4` with fallow 4. The `version` input defaults to `^4`.
 A project dependency does not select the CLI version. To keep fallow 3, use
@@ -221,13 +219,19 @@ Remove `--yes`, `--force` and `--plan` from `args`.
 Review the JSON preview. Run `fallow fix --plan <FILE>` separately
 on the same revision with the same scope and policy options.
 
+Replace `fail-on-issues` with `findings-gate`. Both inputs default to `true`.
+Set `fail-on-findings: true` only to fail the job on warnings also.
 Set `report-only: true` to publish findings without enforcing analysis gates.
+
+In v4, `rules.code-duplication` defaults to `warn`, so a [clone group](/analysis/duplication) does not
+fail the job. Set it to `error` to keep the v3 result.
+
 Replace `steps.fallow.outputs.issues` with `steps.fallow.outputs.findings`
 if the step ID is `fallow`. The output reads `summary.total_findings`,
 which replaces `summary.total_issues`. It includes warnings. A fix plan
 lists edits in `fixes` and reports zero findings.
 
-Fallow 3.59 accepts `only-rules`, `skip-rules`, `only-analyses`, `skip-analyses`, and `fail-on-findings`, so you can switch these inputs before you upgrade. `fallow migrate v4` rewrites them in your workflows.
+Fallow 3.59 accepts `only-rules`, `skip-rules`, `only-analyses`, `skip-analyses`, `findings-gate`, and `fail-on-findings`, so you can switch these inputs before you upgrade. `fallow migrate v4` rewrites them in your workflows.
 
 A removed input with a value, including `false` or `0`, stops the job with
 exit code 2. Delete each old input after you set its replacement.
@@ -240,7 +244,7 @@ can post a new comment for a finding with a v3 marker. Close old threads manuall
 | `issue-types` | `only-rules`. Use `boundaries` for boundary checks and `policy-violation` for policy. |
 | `only` | `only-analyses` |
 | `skip` | `skip-analyses` |
-| `fail-on-issues` | `fail-on-findings` |
+| `fail-on-issues` | `findings-gate` |
 | `dupes-mode` | `duplication.mode` in `.fallowrc` |
 | `min-tokens` | `duplication.minTokens` in `.fallowrc` |
 | `min-lines` | `duplication.minLines` in `.fallowrc` |
@@ -278,29 +282,27 @@ can post a new comment for a finding with a v3 marker. Close old threads manuall
 
 Every input is optional. This table gives the description of each input in `action.yml`. To pass a [global option](/cli/global-flags) that has no input, use `args`.
 
-Some boolean inputs match a CLI flag and default to `false`, for example `production`, `include-entry-exports` and `ignore-imports`. The action passes the flag only when you set the input to `true`. With `false`, the action passes nothing, and your [config file](/configuration/overview) or the CLI default applies.
+Some boolean inputs match a CLI flag and default to `false`, for example `production` and `no-cache`. The action passes the flag only when you set the input to `true`. With `false`, the action passes nothing, and your [config file](/configuration/overview) or the CLI default applies.
 
-The descriptions use these terms: [production mode](/concepts/production-mode), [cyclomatic complexity, cognitive complexity, CRAP, maintainability index and health score](/analysis/health), [severity and issue type](/concepts/findings), [runtime coverage](/analysis/runtime-coverage), [type-aware analysis](/analysis/type-aware), [entry point and reachable](/concepts/entry-points), and [clone group](/analysis/duplication).
+The descriptions use these terms: [production mode](/concepts/production-mode), [cyclomatic complexity, cognitive complexity, CRAP, maintainability index and health score](/analysis/health), [severity](/concepts/findings), [runtime coverage](/analysis/runtime-coverage), [type-aware analysis](/analysis/type-aware), [entry point](/concepts/entry-points), and [clone group](/analysis/duplication).
 
 | Input | Default | Description |
 |:--|:--|:--|
-| `command` | none | Command to run: dead-code (unused code), architecture (import cycles, boundaries and policy rules), dupes (code duplication), health (complexity), audit (changed-code check), security (security candidates), fix (auto-remove unused code). |
+| `command` | none | Command to run: dead-code (unused code), architecture (import cycles, boundaries and policy rules), duplication (code duplication), health (complexity), audit (changed-code check), security (security candidates), fix (preview fixes for unused code). An empty value runs the combined analysis. |
 | `root` | `.` | Project root directory. |
 | `config` | none | Path to config file (.fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml). |
-| `format` | `sarif` | Output format (human, json, sarif, compact, markdown, codeclimate, pr-comment-github, pr-comment-gitlab, review-github, review-gitlab, badge). |
+| `format` | `sarif` | Set `sarif` to write a SARIF file. The action always saves the JSON report. |
 | `sarif` | `false` | Upload SARIF to GitHub Code Scanning. |
-| `production` | `false` | Production mode: exclude test/dev files, only analyze start/build scripts. |
-| `production-dead-code` | `false` | Combined mode only: run dead-code analysis in production mode. |
-| `production-health` | `false` | Combined mode only: run health analysis in production mode. |
-| `production-dupes` | `false` | Combined mode only: run duplication analysis in production mode. |
-| `fail-on-issues` | `true` | Exit with code 1 if fallow reports findings that fail the run. Only findings whose rule is `error` count. Audit gates on its verdict. |
-| `fail-on-findings` | none | Version 4 name of `fail-on-issues`. When set, it replaces `fail-on-issues`. |
+| `production` | `false` | Production mode: exclude test/dev files, only analyze start/build scripts. `command: security` rejects `true`. |
+| `report-only` | `false` | Pass `--report-only`. Fallow publishes the findings and the gate results, and no gate fails the job. Input errors and execution errors still fail the job. |
+| `findings-gate` | `true` | Enforce the default findings gates. Set `false` to turn off only these gates. Explicit gates such as `min-score` stay active. |
+| `fail-on-findings` | `false` | Pass `--fail-on-findings`. `warn` findings, clone groups and security candidates then fail the job. For `command: audit`, counted warnings fail the verdict. |
 | `changed-since` | none | Only report findings in files changed since this git ref (requires fetch-depth: 0). |
 | `auto-changed-since` | `true` | Automatically scope analysis to changed files on `pull_request`, `pull_request_target`, and `merge_group` events using the event base SHA (requires fetch-depth: 0). |
-| `baseline` | none | Path to baseline file for comparison. |
-| `save-baseline` | none | Save the current findings as a baseline file. |
-| `fail-on-stale-baseline` | `false` | Fail the job when the loaded baseline has entries that match nothing this run. A baseline from the [`baselines`](/guides/baselines) section of the config file counts when the `baseline` input is empty. |
-| `version` | none | Select the CLI version. If you omit this input, the action uses the fallow dependency in `package.json`. If it cannot find a usable version, the v3.59.0 action uses `^3`. Set `version: latest` to follow the npm `latest` tag across major versions. |
+| `baseline` | none | Path to a v4 baseline file. Each selected analysis reads its section. `command: security` rejects this input. |
+| `save-baseline` | none | Save the current findings as a baseline file. The `fix`, `audit` and `security` commands reject it. |
+| `fail-on-stale-baseline` | `false` | Fail the job when a loaded baseline has entries that match nothing in this run. A baseline from the [`baselines`](/guides/baselines) section of the config file also counts. `command: security` rejects `true`. |
+| `version` | none | CLI version or npm range. The default is `^4`. The installed major version must be 4. The action does not read the fallow dependency in `package.json`. |
 | `args` | none | Additional arguments to pass to fallow (space-separated). |
 | `artifacts-dir` | `.` | Directory for generated action artifacts such as fallow-results.json, fallow-results.sarif, fallow-stderr.log, and fallow-analysis-args.sh. |
 | `comment` | `false` | Post results as a sticky PR comment (requires `pull-requests: write`). With default `check-run: auto`, also posts the **Fallow** Check Run on pull requests. Set `check-run: false` to post only the comment. |
@@ -321,63 +323,32 @@ The descriptions use these terms: [production mode](/concepts/production-mode), 
 | `diff-file` | none | Path to a unified-diff file. |
 | `api-retries` | `3` | Maximum HTTP retry attempts for fallow ci reconcile-review and the bash gh-api wrappers. |
 | `api-retry-delay` | `2` | Floor delay in seconds between rate-limited retries. |
-| `dupes-mode` | `mild` | Detection mode for dupes command (strict, mild, weak, semantic). |
-| `min-tokens` | none | Minimum token count for a clone group (dupes command). |
-| `min-lines` | none | Minimum line count for a clone group (dupes command). |
-| `threshold` | none | Fail if duplication exceeds this percentage (dupes command, 0 = no limit). |
-| `skip-local` | `false` | Only report clone groups with instances in different directories (dupes command). |
-| `cross-language` | `false` | Strip TypeScript type annotations to find clone groups across TypeScript and JavaScript files (dupes command). |
-| `ignore-imports` | `false` | Exclude import declarations from duplication detection (dupes command). With `false`, [`duplicates.ignoreImports`](/reference/config-duplication#duplication-ignoreimports) applies (its default `true` also excludes imports). |
 | `workspace` | none | Scope output to one or more workspaces. |
 | `changed-workspaces` | none | Git-derived monorepo scoping: scope output to workspaces containing any file changed since REF (e.g., 'origin/main'). |
-| `max-cyclomatic` | none | Maximum cyclomatic complexity threshold (health command, default: 20). |
-| `max-cognitive` | none | Maximum cognitive complexity threshold (health command, default: 15). |
-| `max-crap` | none | Maximum CRAP score threshold (health and audit commands, default: 30.0). |
-| `max-file-lines` | none | Maximum physical lines per file (health command, default: 0, off). |
 | `coverage` | none | Test coverage for measured CRAP scores in health, audit, and the bare run: an Istanbul `coverage-final.json`, a V8 coverage directory, or a V8 JSON file (passed to `--coverage`). |
 | `runtime-coverage` | none | Path to paid runtime coverage input for the health command: a V8 coverage directory, V8 JSON file, or Istanbul coverage-final.json. |
 | `coverage-root` | none | Rebase Istanbul file paths before matching coverage or runtime coverage input (health and audit commands). |
-| `min-invocations-hot` | none | Hot-path threshold for runtime coverage findings (health command, default: 100). |
-| `min-observation-volume` | none | Minimum observation volume required for high-confidence runtime coverage verdicts (health command). |
-| `low-traffic-threshold` | none | Fraction of total trace volume below which an invoked function is classified as low_traffic instead of active (health command). |
-| `top` | none | Show only the N worst offenders (health and dupes commands). |
-| `sort` | none | Sort order for health results: cyclomatic (default), cognitive, lines, or severity (health command). |
-| `file-scores` | `false` | Compute per-file maintainability index (health command). |
-| `hotspots` | `false` | Identify files that are both complex and frequently changing (health command). |
-| `targets` | `false` | Show ranked refactoring recommendations (health command). |
-| `complexity` | `false` | Show only complexity findings section (health command). |
-| `since` | none | Git history window for hotspot analysis: durations (6m, 90d, 1y) or ISO dates (health command). |
-| `min-commits` | none | Minimum commits for a file to appear in hotspot ranking (health command, default: 3). |
 | `score` | `false` | Compute health score (0-100 with letter grade). |
-| `min-severity` | none | health command only: fail when a complexity finding reaches this severity (moderate, high, critical). |
-| `min-score` | none | health command only: fail when the health score drops below this threshold (0-100). |
+| `min-severity` | none | `command: health` only. Fail when a complexity finding with a rule at `error` has this severity or higher (moderate, high, critical). Other commands exit with code 2. |
+| `min-score` | none | `command: health` only. Fail when the health score is below this value (0 to 100). This gate runs in addition to the findings gate. Other commands exit with code 2. |
 | `fail-on-empty-analysis` | `false` | Fail the job when the run analyzed no source files at all, preventing a false green run when nothing was measured. |
 | `save-snapshot` | none | Save vital signs snapshot to .fallow/snapshots/ for trend tracking. |
 | `trend` | none | Compare current metrics against the most recent saved snapshot and show per-metric deltas. |
-| `issue-types` | none | Comma-separated issue types to report (dead-code and architecture commands). Version 4 removes it: use `only-rules`. |
-| `only-rules` | none | Report only these rules (dead-code and architecture commands, comma-separated report codes or groups). Needs fallow 3.59 or newer. Cannot be combined with `issue-types` or `skip-rules`. |
-| `skip-rules` | none | Report every rule of the command except these. Same names as `only-rules`. Needs fallow 3.59 or newer. |
-| `include-entry-exports` | `false` | Report unused exports in entry files instead of auto-marking them as used. |
-| `type-aware` | `auto` | Enable optional project-wide TypeScript semantic evidence. |
-| `type-aware-projects` | none | Comma-separated tsconfig paths for type-aware analysis. |
-| `type-aware-require` | none | Semantic completeness policy: best-effort or complete. complete fails the action when semantic analysis is partial or unavailable, including valid zero-finding JSON runs. |
+| `only-rules` | none | Report only these rules (comma-separated report codes or groups). Cannot be combined with `skip-rules`. |
+| `skip-rules` | none | Report every rule of the command except these. Same names as `only-rules`. |
+| `type-aware` | `auto` | TypeScript semantic evidence for the combined run, dead-code, architecture, health, audit and fix: `true`, `false` or `auto`. `auto` follows `typeAware` in the config file. |
 | `gate` | none | Audit verdict gate: new-only (default) fails only introduced findings, all fails on every finding in changed files. |
 | `worsened` | none | Audit effect of an inherited complexity finding that got worse under gate new-only: warn (default) gives at least a warn verdict, error counts it like an introduced finding, off reports only the growth of an exceeded metric as worsened. |
 | `security-gate` | none | Security regression gate: new fails on candidates introduced on changed lines, newly-reachable fails on existing candidates that became reachable from entry points. |
-| `dead-code-baseline` | none | Path to a dead-code baseline for the audit command. |
-| `health-baseline` | none | Path to a health baseline for the audit command and the combined run (empty command). |
-| `dupes-baseline` | none | Path to a duplication baseline for the audit command and the combined run (empty command). |
 | `fail-on-regression` | `false` | Exit with code 1 if the total finding count is higher than the regression baseline by more than the tolerance (dead-code and architecture commands, and the combined run). |
 | `tolerance` | `0` | Allowed regression tolerance before failing (e.g. "2%" or "5") (dead-code and architecture commands, and the combined run). |
 | `regression-baseline` | none | Path to regression baseline file for comparison (dead-code and architecture commands, and the combined run). |
 | `save-regression-baseline` | none | Save the current finding counts as a regression baseline file (dead-code and architecture commands, and the combined run). |
-| `dry-run` | `true` | Preview changes without modifying files (fix command, default: true for CI safety). Run scoping options such as `workspace`, `changed-since`, or PR changed files also limit the fixes. |
+| `dry-run` | `true` | `command: fix` only previews edits. `false` stops the job with exit code 2. |
 | `no-cache` | `false` | Disable incremental parse cache (force full re-parse of all files). |
 | `threads` | none | Number of parser threads (default: available CPU cores). |
-| `only` | none | Run only these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,dupes,health). |
-| `skip` | none | Skip these analyses when no command is specified or the command is audit (comma-separated: dead-code,architecture,dupes,health). |
-| `only-analyses` | none | Version 4 name of `only`. `duplication` is the version 4 name of `dupes`. |
-| `skip-analyses` | none | Version 4 name of `skip`. `duplication` is the version 4 name of `dupes`. |
+| `only-analyses` | none | Run only these analyses when `command` is empty or `audit` (comma-separated: dead-code,architecture,duplication,health). |
+| `skip-analyses` | none | Skip these analyses when `command` is empty or `audit`. Same names as `only-analyses`. |
 | `mutation` | `false` | Run `fallow mutation` before the analysis. |
 | `mutation-scope` | `changed` | Mutation scope: changed (lines added by the PR diff), all (every source file), or a space- or comma-separated list of files and directories relative to root. |
 | `mutation-time-budget` | `10m` | Time budget for the mutation run, for example 90s, 10m, or 1h. |
@@ -391,20 +362,19 @@ The descriptions use these terms: [production mode](/concepts/production-mode), 
 |:--|:--|
 | `results` | Path to JSON results file. |
 | `sarif` | Path to SARIF results file. |
-| `issues` | Number of findings (dead-code and architecture), clone groups (dupes), security candidates (security), findings that the audit gate counts (audit), or fixes proposed/applied (fix). |
-| `verdict` | Audit verdict (pass/warn/fail). |
+| `findings` | Number of findings in `summary.total_findings`, including warnings. A fix preview reports zero. |
+| `verdict` | Audit verdict (pass/warn/fail). Empty for other commands. |
 | `gate` | Audit gate (new-only/all) or security gate (new/newly-reachable) that was applied. |
 | `changed-files-unavailable` | true when the analyze step could not enumerate PR-changed files (transient GitHub API failure, expired token, missing permissions); false on the happy path. |
-| `baseline-entries` | Entries in the loaded baseline. |
+| `baseline-entries` | Entries in the loaded baseline. A combined run or an audit reports its dead-code section. |
 | `baseline-matched` | Baseline entries that matched a current finding. |
 | `baseline-stale-entries` | Baseline entries that matched nothing this run. |
+| `baseline-tightenable-entries` | Number of health baseline entries that can use a lower severity. |
 | `baseline-advisory` | Staleness advisory for the loaded baseline: none, partial, or zero-overlap. |
 | `baseline-change-scoped` | true when the run analyzed only part of the project, so the baseline could not be judged. |
 | `baseline-scope-reasons` | Comma-and-space-separated list of filters that narrowed the run, in the order fallow reports them (for example "changed-since, production"). |
-| `baseline-unrecognised` | true when the loaded file has no key written by the current command's baselines, indicating it was saved by another command or has no matching entries. |
-| `baseline-saved-by` | Command that saved the loaded baseline (dead-code, dupes, or health) when baseline-unrecognised is true and fallow recognizes the writer. |
-| `baseline-gate-trips` | true when the baseline has unmatched entries in a full-project run, or when the loaded file does not match the current command's baseline format. |
-| `baseline-path` | Baseline file path compared against, exactly as passed to the baseline input. Without the input, the path from the `baselines` config section, relative to the workspace. |
+| `baseline-gate-trips` | The `gate_trips` value of the baseline report. Empty when the run loaded no baseline. |
+| `baseline-path` | The baseline path that you passed to the action. |
 | `gates-failed` | Comma-separated names of gates whose status is fail. |
 | `gates-warned` | Comma-separated names of gates whose status is warn. |
 | `gates-skipped` | Comma-separated names of gates that were skipped without judging the run. |
@@ -416,7 +386,7 @@ The descriptions use these terms: [production mode](/concepts/production-mode), 
 | `mutation-completion` | Completion status of the mutation run: complete or partial. |
 | `mutation-score` | Mutation score in percent, for example 87.5. |
 | `mutation-results` | Path to the mutation report (fallow-mutation.json). |
-| `mutation-report-rendered` | true when the installed fallow supports rendering mutation results (`fallow report --mutation-report`) in the PR comment, review, annotations, and job summary; false for older versions. |
+| `mutation-report-rendered` | true when the mutation step ran. Empty when `mutation` is `false`. |
 | `dedup-lookup-failed` | true when fallow could not fetch existing comments during the Post PR comment or Post review comments step, causing that step to skip posting. |
 
 ## Related

@@ -34,8 +34,8 @@ fallow audit [OPTIONS] [PATH]
 | `--production-dead-code` | Run dead-code analysis in production mode for this audit |
 | `--production-health` | Run health analysis in production mode for this audit |
 | `--production-duplication` | Run duplication analysis in production mode for this audit |
-| `--only-analyses <ONLY>` | Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) always run every analysis |
-| `--skip-analyses <SKIP>` | Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings |
+| `--only-analyses <ONLY>` | Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option |
+| `--skip-analyses <SKIP>` | Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. Review briefs (`--brief`) and walkthroughs reject this option |
 | `--no-css` | Disable styling analytics in `audit` |
 | `--css-deep`, `--no-css-deep` | Enable project-wide styling reachability narrowed to changed files (on by default). Overrides `audit.cssDeep = false` in the config file |
 | `--staged` | Audit staged changes in the git index instead of the working tree. Compares staged files against `HEAD` (`git diff --cached`) and reads file contents from the index, so unstaged edits and untracked files do not affect the verdict. |
@@ -45,7 +45,7 @@ fallow audit [OPTIONS] [PATH]
 | Option | Description |
 |:--|:--|
 | `--dead-code-baseline <DEAD_CODE_BASELINE>` | Compare dead-code findings against a saved baseline (created by `fallow dead-code --save-baseline`). Dead-code findings in the baseline do not count toward the verdict. |
-| `--health-baseline <HEALTH_BASELINE>` | Compare health findings against a saved baseline (created by `fallow health --save-baseline`). Health findings in the baseline do not count toward the verdict. |
+| `--health-baseline <HEALTH_BASELINE>` | Compare health findings against a saved baseline (created by `fallow health --save-baseline`). Under `new-only`, use the saved function values and file lengths with `audit.worsenedTolerance` to check growth. |
 | `--duplication-baseline <DUPLICATION_BASELINE>` | Compare clone groups against a saved baseline (created by `fallow duplication --save-baseline`). Clone groups in the baseline do not count toward the verdict. |
 
 ### Coverage {#options-coverage}
@@ -57,7 +57,7 @@ fallow audit [OPTIONS] [PATH]
 | `--coverage-root <PATH>` |  | Absolute path prefix to strip from coverage file paths before matching. Use this if coverage was generated under a different checkout root in CI or Docker; also configurable via `FALLOW_COVERAGE_ROOT` or `health.coverageRoot` |
 | `--runtime-coverage <PATH>` |  | Path to runtime coverage input (a V8 directory, a single V8 JSON file, or an Istanbul `coverage-final.json`). Adds an informational `hot-path-touched` signal alongside audit findings without changing the exit code. |
 | `--min-invocations-hot <MIN_INVOCATIONS_HOT>` | `100` | Minimum invocation count to classify a function as a hot path when `--runtime-coverage` is set |
-| `--mutation-report <FILE>` |  | Path to a saved `fallow mutation --format json` report (such as `.fallow/mutation/last-report.json`). Used only by the review brief to count surviving mutants on added lines in the `mutation` focus score. |
+| `--mutation-report <FILE>` |  | Path to a saved `fallow mutation --format json` report (such as `.fallow/mutation/last-report.json`). The review brief counts surviving mutants on added lines in the `mutation` focus score. |
 
 ### Gates {#options-gates}
 
@@ -65,9 +65,9 @@ fallow audit [OPTIONS] [PATH]
 |:--|:--|
 | `--gate <GATE>` | Which findings affect the audit verdict: `new-only` (default, fail only on findings introduced by this change) or `all` (fail on every finding in changed files and skip base-snapshot comparison). With `new-only`, fallow also checks unused files and unused exports outside the changed files. |
 | `--worsened <WORSENED>` | How a worsened complexity finding affects the audit verdict (`warn`, `error`, or `off`). Overrides `audit.worsened` in the config file and has no effect with `--gate all`. |
-| `--fail-on-warnings`, `--no-fail-on-warnings` | Fail the audit on a `warn` finding that the gate counts. Overrides `audit.failOnWarnings` in the config file. |
+| `--no-fail-on-findings` | Keep `warn` findings advisory for this run, also when the config sets `audit.failOnFindings` |
 | `--fail-on-weakening <KINDS>` | Fail the audit with exit code 1 when the change weakens a guardrail. Overrides `audit.failOnWeakening` in the config file. Values: `all`, `test-weakened`, `threshold-lowered`, `suppression-added`, `security-check-removed`, `trusted-file-edited`, `policy-relaxed`. |
-| `--no-fail-on-weakening` | Turn the guardrail-weakening gate off for this run, also when the config sets `audit.failOnWeakening` |
+| `--no-fail-on-weakening` | Turn the guardrail-weakening gate off for this run, also when the config sets `audit.failOnWeakening`. The review brief and the walkthrough views have no weakening gate and reject this option |
 | `--gate-test-files`, `--no-gate-test-files` | Gate complexity findings in test files like findings in other files. Overrides `audit.gateTestFiles` in the config file. |
 
 ### Review {#options-review}
@@ -91,8 +91,10 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 
 `fallow audit` also accepts the [global options](/cli/global-flags), with these exceptions:
 
-- `--baseline` and `--save-baseline` exit with code 2. Use `--dead-code-baseline`, `--health-baseline`, and `--duplication-baseline`, or the `baselines.deadCode`, `baselines.health`, and `baselines.duplication` config keys. The older `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` keys still work if the matching `baselines` key is unset. `--no-baseline` disables configured baselines for a single run.
-- Fallow uses the verdict to set the exit code. It ignores `--fail-on-findings`.
+- `--baseline` and `--save-baseline` exit with code 2. Use `--dead-code-baseline`, `--health-baseline`, and `--duplication-baseline`, or the `baselines.dead_code`, `baselines.health`, and `baselines.duplication` config keys. `--no-baseline` disables configured baselines for a single run.
+- `--fail-on-regression` exits with code 2, because an audit has no regression baseline.
+- The review brief and the walkthrough views run every analysis. They exit with code 2 for `--only-analyses`, `--skip-analyses`, `--fail-on-weakening`, and `--no-fail-on-weakening`.
+- `--mutation-report` needs `--brief` or a walkthrough view. Without one of them, it exits with code 2.
 - `--fail-on-stale-baseline` never runs in an audit because an audit cannot evaluate a whole-project baseline.
 - The `badge` format exits with code 2.
 
@@ -122,7 +124,7 @@ The detected base also enables the [merge commits rule](#how-it-works). `--base`
 | `new-only` | Default. Fallow compares [findings](/concepts/findings) with the base. Only introduced findings count unless you set [`--worsened error`](#worsened-complexity-findings). In JSON, `introduced` is `true` for introduced findings and `false` for inherited or worsened findings. |
 | `all` | Every finding in changed files counts. Fallow skips the base analysis, so the run is faster. |
 
-The [`audit.gate`](/reference/config-rules#audit-gate) config key sets the default.
+The [`audit.gate`](/reference/config-gates#audit-gate) config key sets the default.
 
 Under both gate values, `fail` exits with code 1, while `pass` and `warn` exit with code 0 ([Verdicts](#verdict)). Without `--base`, fallow resolves the base from `FALLOW_AUDIT_BASE` or the merge base ([Base ref](#base-ref)).
 
@@ -134,7 +136,9 @@ Under `new-only`, fallow compares each complexity finding with its match in the 
 - Any increase in [CRAP](/analysis/health), even a fraction of a point. Fallow compares scores only when both the base and the head have a score.
 - At least 5 more lines in the function or file. Fallow counts comments and blank lines.
 
-Use [`audit.worsened`](/reference/config-rules#audit-worsened) or `--worsened` to control how worsened findings affect the verdict.
+A health baseline can hold a budget for this growth. See [Growth budgets](#growth-budgets).
+
+Use [`audit.worsened`](/reference/config-gates#audit-worsened) or `--worsened` to control how worsened findings affect the verdict.
 
 | Value | Effect |
 |:--|:--|
@@ -161,9 +165,27 @@ The `human`, `compact`, and `markdown` formats include a `Worse than base` secti
 worse-than-base:src/parser.ts:45:parseExpression:attribution=worsened,line_count=80->300
 ```
 
+### Growth budgets {#growth-budgets}
+
+`fallow health --save-baseline` saves an anchor for each function and each long file. Set `baselines.health` or pass `--health-baseline` to compare with these anchors.
+
+- Fallow compares with the lower of the saved value and the base value.
+- [`audit.worsenedTolerance`](/reference/config-gates#audit-worsenedtolerance) adds a margin to that value. The defaults are 2 for `cyclomatic`, 3 for `cognitive`, and 5 for `lines`.
+- A finding is worsened when its value exceeds the anchor plus the margin. With an anchor of 71, a cognitive complexity of 74 passes and 75 is worsened.
+- A measured CRAP score is worsened when it increases and one more limit fails. Either the cyclomatic complexity exceeds its margin, or the measured coverage decreases.
+- Without an anchor, fallow compares with the base, as described above.
+
+Each worsened finding has `details.anchor`, `details.tolerance`, and `details.anchor_source` (`baseline` or `base`) in JSON output. [`fallow config baselines prune`](/cli/config-baselines) can only tighten the anchors. To loosen them, save the baseline again.
+
 ### Fail on warnings {#fail-on-warnings}
 
-`--fail-on-warnings`, or [`audit.failOnWarnings`](/reference/config-rules#audit-failonwarnings), fails the verdict on a `warn` dead-code, complexity or clone-group finding that the gate counts. Diff-risk findings, uncounted worsened findings and inherited findings stay `warn`. Findings keep their severity. `--no-fail-on-warnings` turns the key off for one run.
+`--fail-on-findings`, `--ci`, or [`audit.failOnFindings`](/reference/config-gates#audit-failonfindings) fails the verdict on a `warn` finding that the gate counts. Uncounted worsened findings and inherited findings stay `warn`. Findings keep their severity. `--no-fail-on-findings` turns the key off for one run.
+
+`--no-findings-gate` reports the verdict without an effect on the exit code. It exits with code 2 together with `--fail-on-findings` or `--ci`.
+
+### Invalid comments {#invalid-comments}
+
+The audit counts [`invalid-suppression-marker`](/rules/invalid-suppression-marker) and [`invalid-threshold-override`](/rules/invalid-threshold-override) findings in changed files. Under `new-only`, only a new invalid comment counts. A comment that only moves to another line stays inherited.
 
 ### Estimated CRAP {#estimated-crap-new-only}
 
@@ -282,7 +304,7 @@ An audit loads any baselines you pass, but it does not evaluate their staleness 
 |:--|:--|:--|
 | Dead code | `dead_code.baseline_staleness` | `changed-since` |
 | Duplication | `duplication.baseline_staleness` | `changed-files` |
-| Complexity | `complexity.summary.baseline_staleness` | `changed-files` |
+| Complexity | `health.summary.baseline_staleness` | `changed-files` |
 
 Each object has `change_scoped: true` and `gate_trips: false` unless the file is from another command. `gate_outcomes["stale-baseline"]` is `{"status": "skipped", "enforced": false}` once per run. `--fail-on-stale-baseline` never runs in an audit and prints a note naming the commands that support it. To check baseline staleness, run `fallow dead-code`, `fallow duplication`, or `fallow health` on the whole project.
 
@@ -291,7 +313,7 @@ Fallow checks the `kind` of each baseline file; a baseline from another command 
 ## Output
 
 ```text
-Audit scope: 3 changed files vs main (a5ee3ae..HEAD)
+Audit scope: 3 changed files vs main (8ee90db..HEAD)
 
 ── Dead Code ──────────────────────────────────────
 
@@ -301,19 +323,25 @@ Audit scope: 3 changed files vs main (a5ee3ae..HEAD)
   src/services/cart-report.ts
     :25 cartTotalCents
   Exported symbols with no known consumers
-  https://fallow.tools/docs/explanations/dead-code/#unused-exports
+  https://fallow.tools/docs/rules/unused-export/
 
-✗ 1 export (0.10s)
+● Unused type exports (2)
+  src/services/cart-report.ts
+    :1 Item
+  src/services/customers.ts
+    :1 Customer
+  Type exports with no known consumers
+  https://fallow.tools/docs/rules/unused-type/
+
+✗ 1 export · 2 types (0.01s)
 
 ── Duplication ────────────────────────────────────
-note: skipped 1 file matching default duplicates ignores
-  (--explain-skipped for the list)
 note: module wiring excluded from clones
   (duplication.ignoreImports: false to include it)
 
-● Duplicates (1 clone group)
+● Duplication (1 clone group)
 
-     17 lines  3 instances  spread 2  dup:f42424e8
+     17 lines  3 instances  spread 2  dup:1041f6d3f42424e8
     src/reports/export.ts:3-19
     src/services/cart-report.ts:7-23
     src/utils/summary.ts:7-23
@@ -321,30 +349,40 @@ note: module wiring excluded from clones
   Duplicate code blocks
   https://fallow.tools/docs/explanations/duplication/#clone-groups
 
-⚠ 51 lines (23.0%) duplicated across 3 files (0.01s)
+⚠ 51 lines (22.0%) duplicated across 3 files (0.00s)
 
 ── Complexity ─────────────────────────────────────
 
-■ Metrics: 122 LOC · dead files 0.0% · dead exports 16.7% · avg cyclomatic 5.3 · p90 cyclomatic 23 · maintainability 84.1 (moderate) · 1 unused dep
-  Cyclomatic units: functions 8, module scopes 0, templates 0
+■ Metrics: 123 LOC · dead files 0.0% · dead exports 50.0% · avg cyclomatic 4.8 · p90 cyclomatic 23 · maintainability 83.8 (moderate) · 1 unused dep
+  Cyclomatic units: functions 9, module scopes 0, templates 0
 
 ● High complexity functions (2)
   No coverage file found, so CRAP scores are a static estimate. Pass `--coverage <coverage-final.json>` for measured scores, or raise `health.maxCrap`.
   src/services/customers.ts
     :10 classifyCustomer CRITICAL
-          23 ! cyclomatic   32 ! cognitive   39 lines
+          23 ! cyclomatic   32   cognitive   39 lines
+         552.0   CRAP  (estimated coverage)
+    :10 classifyCustomer CRITICAL
+          23   cyclomatic   32 ! cognitive   39 lines
+         552.0   CRAP  (estimated coverage)
+    :10 classifyCustomer CRITICAL
+          23   cyclomatic   32   cognitive   39 lines
          552.0 ! CRAP  (estimated coverage)
   src/services/cart-report.ts
-    :27 discountFor CRITICAL
-          12   cyclomatic   30 ! cognitive   22 lines
+    :28 discountFor CRITICAL
+          12   cyclomatic   20 ! cognitive   21 lines
+         156.0   CRAP  (estimated coverage)
+    :28 discountFor CRITICAL
+          12   cyclomatic   20   cognitive   21 lines
          156.0 ! CRAP  (estimated coverage)
   Functions exceeding cyclomatic, cognitive, or CRAP thresholds; ! marks the
   dimension that breached
   https://fallow.tools/docs/explanations/health/#complexity-metrics
+  To suppress: // fallow-ignore-next-line complexity
 
-✗ 2 above threshold · 8 analyzed (0.00s)
-✗ dead code: 1 issue · complexity: 2 findings · duplication: 1 clone group · 3 changed files (0.26s)
-  audit gate excluded 1 inherited finding (run with --gate all to enforce)
+⚠ 2 above threshold · 9 analyzed (0.00s)
+✗ dead code: 3 findings · complexity: 5 findings · duplication: 1 clone group · 3 changed files (0.16s)
+  audit gate excluded 4 inherited findings (run with --gate all to enforce)
   2 CRAP findings use estimated coverage; pass `--coverage <coverage-final.json>` for measured scores
 ```
 
@@ -359,7 +397,7 @@ note: module wiring excluded from clones
 |:--|:--|:--|
 | `pass` | `0` | No finding counts toward the gate. |
 | `warn` | `0` | Every counted finding has `warn` severity. |
-| `fail` | `1` | At least one counted finding has `error` severity, or a `warn` severity with [`--fail-on-warnings`](#fail-on-warnings). |
+| `fail` | `1` | At least one counted finding has `error` severity, or a `warn` severity with [`--fail-on-findings`](#fail-on-warnings). |
 
 The [parse error gate](/cli/global-flags#parse-error-gate) and `--fail-on-baseline-growth` can also exit with code 1. They are not part of `verdict`; check `gate_outcomes` instead.
 
@@ -370,8 +408,9 @@ With `--format json`, the output starts as shown below (finding lists and some c
 ```json title="$ fallow audit --format json"
 {
   "kind": "audit",
+  "protocol_version": 1,
   "schema_version": 1,
-  "version": "3.58.0",
+  "version": "3.59.1",
   "command": "audit",
   "verdict": "warn",
   "changed_files_count": 2,
@@ -383,7 +422,11 @@ With `--format json`, the output starts as shown below (finding lists and some c
     "dead_code_has_errors": false,
     "complexity_findings": 0,
     "max_cyclomatic": null,
-    "duplication_clone_groups": 1
+    "duplication_clone_groups": 1,
+    "by_rule": {
+      "code-duplication": 1
+    },
+    "total_findings": 1
   },
   "attribution": {
     "gate": "new-only",
@@ -394,11 +437,15 @@ With `--format json`, the output starts as shown below (finding lists and some c
   "dead_code": {
     "schema_version": 1,
     "total_findings": 0
-  }
+  },
+  "architecture": {
+    "total_findings": 0
+  },
+  "exit_code": 0
 }
 ```
 
-The top-level audit object and each section (`dead_code`, `duplication`, `complexity`) have their own `schema_version`. A section version equals the version of the standalone `dead-code`, `duplication` or `health` output. The top-level version changes only when a top-level field changes, so a CI script that reads only `verdict`, `summary` and `attribution` checks only the top-level version. Top-level fields:
+The top-level audit object and each section (`dead_code`, `architecture`, `duplication`, `health`) have their own `schema_version`. A section version equals the version of the standalone `dead-code`, `architecture`, `duplication` or `health` output. The top-level version changes only when a top-level field changes, so a CI script that reads only `verdict`, `summary` and `attribution` checks only the top-level version. Top-level fields:
 
 | Field | Content |
 |:--|:--|
@@ -408,10 +455,10 @@ The top-level audit object and each section (`dead_code`, `duplication`, `comple
 | `command` | `"audit"`. |
 | `changed_files_count`, `base_ref`, `base_description`, `head_sha` | Changed file count, base ref, how fallow resolved the base (for example `local main`), and the head commit SHA. |
 | `base_snapshot_skipped` | Present only with `--performance`. `true` when the [docs-only fast path](#docs-only-diff-fast-path) ran, using head findings as the base so every finding counts as inherited. |
-| `summary` | Counts of all findings in changed files across all severities: `dead_code_findings`, `dead_code_has_errors`, `complexity_findings`, `max_cyclomatic`, and `duplication_clone_groups`. `dead_code_skipped`, `complexity_skipped`, and `duplication_skipped` are `true` if `--only` or `--skip` excluded an analysis. |
-| `attribution` | `gate`, `worsened`, and `<analysis>_introduced` and `<analysis>_inherited` counts for `dead_code`, `complexity`, `duplication`, and `styling`, plus `complexity_worsened`, `duplication_demoted`, and `diff_risk_introduced`. Under `gate: all`, introduced and inherited counts are `0`. |
+| `summary` | Counts of all findings in changed files across all severities: `dead_code_findings`, `dead_code_has_errors`, `complexity_findings`, `max_cyclomatic`, `duplication_clone_groups`, `invalid_suppression_marker_findings`, and `invalid_threshold_override_findings`. `by_rule` and `total_findings` count the findings of each rule and of the run. `dead_code_skipped`, `complexity_skipped`, and `duplication_skipped` are `true` if `--only-analyses` or `--skip-analyses` excluded an analysis. |
+| `attribution` | `gate`, `worsened`, and `<analysis>_introduced` and `<analysis>_inherited` counts for `dead_code`, `complexity`, `duplication`, `invalid_suppression_marker`, `invalid_threshold_override`, and `styling`, plus `complexity_worsened`, `duplication_demoted`, and `diff_risk_introduced`. Under `gate: all`, introduced and inherited counts are `0`. |
 | `gate_outcomes` | The `audit-verdict` gate and any other gates evaluated in the run. |
-| `dead_code`, `duplication`, `complexity` | Results of [`fallow dead-code`](/cli/dead-code#output), [`fallow duplication`](/cli/duplication#output), and [`fallow health`](/cli/health#output) scoped to changed files. Each finding includes `introduced`; complexity findings also include `attribution` (`introduced`, `worsened`, or `inherited`) and `worsened_metrics`. |
+| `dead_code`, `architecture`, `duplication`, `health` | Results of [`fallow dead-code`](/cli/dead-code#output), [`fallow architecture`](/cli/architecture#output), [`fallow duplication`](/cli/duplication#output), and [`fallow health`](/cli/health#output) scoped to changed files. The `details` of each finding include `introduced`. Complexity findings also include `attribution` (`introduced`, `worsened`, or `inherited`) and `worsened_metrics`. |
 | `diff_risk` | Object with a `findings` array. Each finding has `rule`, `kind`, `path`, `line`, `message`, `evidence`, `severity`, `introduced`, `actions`, and `related` when applicable. Omitted if there are no diff-risk findings. |
 | `next_steps` | Suggested commands to run next. |
 | `_meta` | Run metadata, such as `telemetry.analysis_run_id`. |
@@ -422,9 +469,9 @@ Some finding fields appear only in audit output:
 
 | Field | Content |
 |:--|:--|
-| `complexity.findings[].worsened_metrics` | One entry per metric that grew relative to the matched base finding: `metric` (`cyclomatic`, `cognitive`, `crap`, or `line_count`), `base`, and `head`. Omitted if no metric grew. |
-| `complexity.findings[].effective_severity`, `gate_exemption` | `effective_severity: "warn"` for an [estimated CRAP score](#estimated-crap-new-only) or a [test file](#test-file-complexity). `gate_exemption` is `"test-file"` for test files. |
-| `duplication.clone_groups[].demotion_reason` | Present only on a [demoted clone group](#new-only-duplication-demotion), such as `no-added-lines`. The set of values is open. |
+| `health.findings[].details.worsened_metrics` | One entry per metric that grew relative to the matched base finding: `metric` (`cyclomatic`, `cognitive`, `crap`, or `line_count`), `base`, and `head`. Omitted if no metric grew. |
+| `health.findings[].details.effective_severity`, `gate_exemption` | `effective_severity: "warn"` for an [estimated CRAP score](#estimated-crap-new-only) or a [test file](#test-file-complexity). `gate_exemption` is `"test-file"` for test files. |
+| `duplication.findings[].details.demotion_reason` | Present only on a [demoted clone group](#new-only-duplication-demotion), such as `no-added-lines`. The set of values is open. |
 | `attribution.complexity_worsened` | Worsened complexity findings (also counted in `complexity_inherited`). |
 | `attribution.duplication_demoted` | Demoted clone groups (also counted in `duplication_inherited`). |
 | `attribution.diff_risk_introduced` | Diff-risk findings. Unlike the other counts, this counts under every gate. |
@@ -491,7 +538,7 @@ added-suppression:src/services/customers.ts:1:@ts-ignore,severity=warn
 
 ### Structural decisions {#decisions}
 
-Run `fallow audit --decisions --base main` to list review questions for the change. Use `--max-decisions` to set the limit. The default is 4. Fallow limits the value to 3 through 5. Do not combine `--decisions` with `--brief`. Use `--output-file` to save the [decision report](/reference/json-output#decisions). Fallow rejects `--json-file` for this view. For MCP, call `audit` with `view: "decision-surface"`.
+Run `fallow audit --decisions --base main` to list review questions for the change. Use `--max-decisions` to set the limit. The default is 4. Fallow limits the value to 3 through 5. Do not combine `--decisions` with `--brief`. Use `--output-file` to save the [decision report](/reference/json-output#decisions). Fallow rejects `--json-file` for this view. For MCP, call `audit` with `kind: "decision-surface"`.
 
 ### Review brief {#review-brief-and-decision-surface}
 
@@ -513,38 +560,13 @@ Run `fallow audit --decisions --base main` to list review questions for the chan
 | `ownership`, `routing` | `CODEOWNERS` groups reached by the change. Present only when a `CODEOWNERS` file exists. |
 | `graph_facts` | Module graph facts used by the brief. |
 
-The focus `score` components are `fan_io`, `risk_zone`, `change_shape`, `churn`, `worsened`, `test_reach`, `mutation` (with `--mutation-report`), `runtime` (with `--runtime-coverage`), and `security_taint`.
-
 #### Focus score {#focus-score}
 
-| Component | Source | Present when |
-|:--|:--|:--|
-| `fan_io` | Importers and imports of the file. | Always. |
-| `risk_zone` | A new edge across zones, a wider public API, or a security taint path. | Always. |
-| `change_shape` | A new or wider export, or a changed contract used outside the diff. | Always. |
-| `churn` | Commits modifying the file over the past 12 months, age-weighted with a 90-day half-life across 3 bands. | Git history exists, the clone is not shallow, and the file is not a test file. |
-| `worsened` | Changed functions whose complexity grew relative to the base. | A base exists. |
-| `test_reach` | Changed exports that no test runs for real: `mocked-only`, `none`, or `none-file`. | The project has tests. |
-| `mutation` | Surviving mutants on added lines. Files modified after the mutation run add nothing. | `--mutation-report` is set. |
-| `runtime` | Invocations on a hot path. | `--runtime-coverage` is set. |
-| `security_taint` | A security path from a source to a sink touches the file. | A security pass feeds the brief. |
-
-Each component is capped so a single signal cannot drown out the rest. Components add up, so you can see which signals pushed a file up. `reason` lists every active component, for example `fan-in (1 importer), 1 changed export with no real test run`. Any unit with a `total` of 3 or higher goes into `review_here`.
-
-Without `--mutation-report`, fallow does not evaluate mutants, so an absent `mutation` component does not imply that all mutants were killed. The focus score does not affect `triage.risk_class`, which depends only on change size.
+The table of the components is in [Audit reach](/cli/audit-reach#focus-score).
 
 #### Weakening {#weakening}
 
-The `test-weakened`, `threshold-lowered`, and `suppression-added` entries come from the [diff-risk findings](#diff-risk-rules) of the same run, so they respect rule severities and suppressions: turning off `weakened-test` or `added-suppression` drops the corresponding signal from the brief. The `rule-severity` and `ignore-pattern` kinds use the stricter of the old and new `weakened-test` severities.
-
-`security-check-removed` is produced only by the brief. It reports a security scan step removed from a CI file, or a security sink replaced by another sink in the same class within the same source file (for example `new Function sink replaced by vm.runInNewContext`). Because a rule targeting one sink may miss the replacement, the swap can silence a check while keeping the risk. The sink classes are:
-
-- code execution: `eval`, `new Function`, `vm.runIn*`, `vm.compileFunction`, and `new vm.Script`
-- HTML: `innerHTML`, `outerHTML`, `srcdoc`, `insertAdjacentHTML`, `setHTMLUnsafe`, `createContextualFragment`, `document.write`, and `dangerouslySetInnerHTML`
-
-Moving a sink into an object key under a JSX spread, into a computed member such as `globalThis['eval']`, or into an alias also triggers this signal. Moving a sink within a file or removing it does not. Test files are excluded. `evidence` is free text; do not parse it.
-
-`trusted-file-edited` marks a change of a [trusted proof file or its rule pack](/cli/config-rule-pack#trusted-file-edits). `policy-relaxed` marks a config change that relaxes a [gate setting or a seal](/reference/json-output#policy-changes).
+The source of each `weakening` entry is in [Audit reach](/cli/audit-reach#weakening).
 
 #### Impact closure {#impact-closure}
 
