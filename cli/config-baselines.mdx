@@ -1,0 +1,284 @@
+---
+title: "fallow config baselines"
+description: "Prune stale entries from committed baseline files with fallow config baselines, plus JSON output fields for baseline staleness and regression checks."
+keywords: ["fallow config baselines", "baselines prune", "stale baseline", "cli reference"]
+icon: "terminal"
+---
+
+Keep committed [baseline](/concepts/changed-code) files up to date: remove the entries that match no current [finding](/concepts/findings).
+
+See [Baselines](/guides/baselines) for the baseline workflow.
+
+## Synopsis
+
+{/* generated:start cli-synopsis config baselines */}
+
+```bash
+fallow config baselines [OPTIONS] <COMMAND>
+```
+
+{/* generated:end */}
+
+## Subcommands
+
+{/* generated:start cli-subcommands config baselines */}
+
+| Subcommand | Description |
+|:--|:--|
+| [`prune`](#prune) | Remove baseline entries that match no current finding and tighten downgraded health severity buckets |
+
+{/* generated:end */}
+
+### prune {#prune}
+
+Remove baseline entries that match no current finding. `prune` never adds new entries.
+
+{/* generated:start cli-synopsis config baselines prune */}
+
+```bash
+fallow config baselines prune [OPTIONS]
+```
+
+{/* generated:end */}
+
+{/* generated:start cli-options config baselines prune */}
+
+#### Gates {#baselines-prune-options-gates}
+
+| Option | Description |
+|:--|:--|
+| `--check` | Report entries that would be removed or tightened without modifying any baseline file |
+
+#### Scope {#baselines-prune-options-scope}
+
+| Option | Description |
+|:--|:--|
+| `--only-analyses <ONLY>` | Prune only these baseline kinds (`dead-code`, `health`, `duplication`). Repeatable or comma-separated |
+
+#### Baselines {#baselines-prune-options-baselines}
+
+| Option | Description |
+|:--|:--|
+| `--dead-code-baseline <PATH>` | Dead-code baseline file to prune. Overrides `baselines.dead_code` |
+| `--health-baseline <PATH>` | Health baseline file to prune. Overrides `baselines.health` |
+| `--duplication-baseline <PATH>` | Duplication baseline file to prune. Overrides `baselines.duplication` |
+
+#### Coverage {#baselines-prune-options-coverage}
+
+| Option | Description |
+|:--|:--|
+| `--coverage <PATH>` | Coverage input for CRAP scores, matching `fallow health --coverage`. Pass the same input used when saving the health baseline |
+| `--coverage-root <PATH>` | Absolute path prefix to strip from coverage file paths before joining with the project root |
+
+Shared [global options](/cli/global-flags) are grouped under [Project](/cli/global-flags#options-project), [Output](/cli/global-flags#options-output), [Scope](/cli/global-flags#options-scope), [Baselines](/cli/global-flags#options-baselines), [Gates](/cli/global-flags#options-gates), [Type-aware](/cli/global-flags#options-type-aware), [Performance](/cli/global-flags#options-performance).
+
+{/* generated:end */}
+
+`prune` reads the paths configured under `baselines.dead_code`, `baselines.health`, and `baselines.duplication` in your [config file](/configuration/overview). Passing a file flag overrides the configured path for that baseline. Because `prune` must analyze the whole project, it rejects `--changed-since`, `--workspace`, `--changed-workspaces`, `--diff-file`, `--diff-stdin`, and the global baseline flags.
+
+`prune` runs in a single analysis mode. If you saved a baseline with `--production` or `--include-entry-exports`, pass the same flag when pruning it. `prune` skips any file whose saved mode does not match the current run, and prints the command to re-save it.
+
+## Options
+
+`fallow config baselines` has no top-level options. See each subcommand under [Subcommands](#subcommands) for its options.
+
+## Option details {#option-details}
+
+### What prune keeps {#what-prune-keeps}
+
+- `prune` retains the exact entries that `--baseline` matches, so the pruned file suppresses the same findings as before.
+- `prune` never adds new entries. To accept new findings deliberately, run `--save-baseline` with `fallow dead-code`, `fallow health`, or `fallow duplication`.
+- `prune` preserves entry ordering and writes a file only if at least one entry is removed. Fallow writes through a temporary file and an atomic rename, and rejects symbolic link targets.
+- In a health baseline, a higher-severity slot can cover a lower-severity finding, matching `--baseline` behavior. An identity entry that tracks a moved file retains its saved key. If an identity entry loses all of its slots while the function is still reported, it remains as an empty object so move tracking stays intact.
+- `prune` leaves runtime-coverage keys and refactoring-target keys in a health baseline untouched.
+
+### Whole-project scope {#whole-project-scope}
+
+A partial run would prune entries for findings it never analyzed. For that reason, `prune` exits with code 2 if you pass `--changed-since`, `--workspace`, `--changed-workspaces`, `--diff-file`, `--diff-stdin`, or set `FALLOW_DIFF_FILE`. It ignores `workspaces.changedSince`. It also exits with code 2 on `--baseline`, `--save-baseline`, `--fail-on-baseline-growth`, and `--baseline-base`.
+
+[CRAP](/analysis/health) scores in a health baseline depend on coverage data. `prune` reads coverage from `--coverage`, then `FALLOW_COVERAGE`, then `health.coverage`. Pass the same coverage input used when saving the health baseline.
+
+### Mode of the file {#mode-of-the-file}
+
+`--production` and `--include-entry-exports` change which findings are reported. Running in a different mode would miss valid baseline entries and prune them by mistake, so `prune` skips the file with `reason_code` set to `scope-mismatch`. It also skips files that do not record a mode active in the current run (such as a baseline that a run without that mode saved). As a result, `--check` can exit with code 2 in a project that enables [production mode](/concepts/production-mode) in its config file. Review the file's findings, then re-save it in that mode:
+
+```bash
+fallow dead-code --production --save-baseline fallow-baselines/baseline.json
+```
+
+### Skipped files {#skipped-files}
+
+`prune` leaves a section untouched if it cannot match entries one by one. It reports the section as `refused`, prints the command to re-save it, and exits with code 2 while still pruning the remaining sections. The `reason_code` gives the cause:
+
+- `parse-error`: the file is not a v4 baseline, for example a v3 file. Run `fallow migrate v4` to convert it.
+- `settings-mismatch`: the section was saved with other analysis settings.
+- `incompatible-identity`: a type-aware run saved the section.
+- `scope-mismatch`: the section was saved in another mode (see [Mode of the file](#mode-of-the-file)).
+
+A missing or unreadable file gets the status `error`.
+
+### Pre-commit hook {#pre-commit-hook}
+
+`fallow setup hooks install --target git --prune-baselines` installs a hook that prunes baselines before running the audit. Because `prune` reads the working tree while Git commits the index, the hook runs `prune` (followed by `git add -u`) only if the working tree has no unstaged changes and no untracked files. Otherwise, it prints a note and skips pruning. It also skips pruning for path-scoped commits (`git commit <path>` or `--only`), since Git builds a temporary index for them. A failed prune never blocks the commit because the audit is the gate. For Lefthook or an existing hook, the install command prints the lines to add by hand.
+
+## Output
+
+```bash
+fallow config baselines prune
+```
+
+```text
+Pruned 1 entry from the dead-code baseline fallow-baselines/baseline.json (7 -> 6)
+  unused_exports: unused-export:src/services/orders.ts:cancelOrder
+duplication baseline fallow-baselines/baseline.json: nothing to prune (1 entry)
+```
+
+Each analysis prints one summary line with its before and after entry counts, followed by indented lines showing each removed entry's category and key. With `--check`, lines start with `Would prune`.
+
+With `--format json`, the output contains these top-level fields:
+
+| Field | Content |
+|:--|:--|
+| `kind` | `"baselines-prune"` |
+| `protocol_version`, `schema_version` | Versions of the JSON envelope and of this report. |
+| `exit_code` | The exit code of the command. |
+| `check` | `true` when run with `--check`. |
+| `files` | One entry per analysis with `kind`, `path`, `status`, `entries_before`, `entries_after`, `removed`, `tightened`, `reason_code`, and `reason`. |
+| `actions` | `stage-baselines` (the `git add` command for updated files), `prune-baselines` (after `--check`), and `resave-baseline` (for skipped files). |
+
+`status` is `pruned`, `would-prune`, `unchanged`, `refused` (skipped), or `error`. `reason_code` explains a skip (`parse-error`, `settings-mismatch`, `incompatible-identity`, or `scope-mismatch`) and is `null` for `error` and other statuses. `reason` provides a human-readable explanation for `refused` and `error` entries. Each item in `removed` contains `category`, `key`, and `count`. For a `scope-mismatch` skip, the suggested action is `prune-baselines` with the file's mode flags if pruning is possible, or `resave-baseline` otherwise. See the [JSON output reference](/reference/json-output) for all fields.
+
+### Baseline staleness {#baseline-staleness}
+
+Running `fallow dead-code`, `fallow duplication`, or `fallow health` with `--baseline` adds a `baseline_staleness` object showing how much of the baseline still matches:
+
+```json
+{
+  "baseline_entries": 7,
+  "matched_entries": 6,
+  "stale_entries": 1,
+  "current_findings": 6,
+  "change_scoped": false,
+  "stale": false,
+  "warning": "none",
+  "gate_trips": true,
+  "moved_entries": 0,
+  "source": "flag"
+}
+```
+
+| Field | Content |
+|:--|:--|
+| `baseline_entries`, `matched_entries`, `stale_entries` | Total entries in the baseline, entries matching a current finding, and entries matching none. |
+| `current_findings` | Findings reported before baseline filtering. |
+| `remaining_findings` | Health only: functions above a threshold that are not in the baseline. |
+| `change_scoped` | `true` if the run could not evaluate the whole baseline because it only analyzed part of the project or ran in a different mode. When `true`, `stale` and `gate_trips` are `false`. |
+| `scope_reasons` | Present when `change_scoped` is `true`, listing each reason (such as `diff`, `changed-since`, `changed-files`, `package-baselines`, `workspace`, `changed-workspaces`, `scope`, `file`, `rule-filter`, `production`, or `include-entry-exports`). New reasons may be added over time. |
+| `stale`, `warning` | `stale` is `true` if fallow printed a staleness warning. `warning` is `none`, `partial` (at least 25% of entries unmatched), or `zero-overlap` (no entries matched). |
+| `gate_trips` | `true` if `--fail-on-stale-baseline` fails on this file (any unmatched entry, or a health entry that can be tightened). |
+| `moved_entries` | Health only, in identity mode: entries matched by tracking a moved file. |
+| `source` | Where the baseline path came from: `flag` (a `--baseline` option) or `config` (the `baselines` section of the config file). Optional. |
+
+Both the stderr staleness warning and the `--fail-on-stale-baseline` failure message include the exact `fallow config baselines prune` command with an absolute path.
+
+Check `change_scoped` before calculating staleness ratios, because a narrowed run matches fewer entries in a valid baseline. Because `production`, `include-entry-exports`, `workspace`, and `changed-workspaces` reflect your project configuration, follow-up runs preserve them. If a run is narrowed only by `diff`, `changed-since`, `scope`, `file`, or `rule-filter`, fallow adds a `recheck-baseline` entry to `next_steps` that re-evaluates the baseline across the whole project without saving it:
+
+```json
+{
+  "id": "recheck-baseline",
+  "command": "fallow dead-code --baseline fallow-baselines/baseline.json",
+  "reason": "this run was narrowed to part of the project (changed-since), which cannot judge this baseline"
+}
+```
+
+[`fallow audit`](/cli/audit#audit-baselines) loads baselines to filter results, but does not evaluate staleness.
+
+### Baseline files {#baseline-files}
+
+One baseline file holds the entries of all analyses. It has `"version": 4` and a section for each analysis that saved it: `dead_code`, `duplication`, and `health`. Each `--save-baseline` replaces only the section of its own command, so the three commands can share one file:
+
+```json
+{
+  "version": 4,
+  "dead_code": {},
+  "duplication": {},
+  "health": {}
+}
+```
+
+Each section also records the analysis settings of the run that saved it. The `dead_code` section uses line-independent keys ([Baseline file](/cli/dead-code#baseline-file)).
+
+Fallow exits with code 2 in these cases:
+
+- The file is a v3 baseline. Run `fallow migrate v4` to preview the conversion, then `fallow migrate v4 --write`.
+- The file has no section for the command. Save it with `--save-baseline`.
+
+```text
+Error: no health section in the baseline. Save it with `fallow health --save-baseline <path>`. Run `fallow migrate v4` to preview, then `fallow migrate v4 --write`.
+```
+
+### Install state {#install-state}
+
+Dead-code baselines record whether `node_modules` was present when saved. Because dependency, unlisted, unresolved-import, and script-binary findings rely on installed packages, comparing against a baseline in a different install state can report existing findings as new. In that case, fallow prints a warning (even with `--quiet`) and adds an entry to `workspace_diagnostics`:
+
+```json
+{
+  "path": "fallow-baselines/baseline.json",
+  "kind": "baseline-install-state-mismatch",
+  "baseline_node_modules": "present",
+  "run_node_modules": "missing",
+  "degrades_analysis": true
+}
+```
+
+The entry also includes a `message`. This warning does not change baseline matching or the exit code, so save and compare baselines in the same install state. Files without an install-state record emit no warning. Health and duplication baselines do not record install state.
+
+### Regression baseline {#regression-baseline}
+
+A regression baseline tracks finding counts, not individual findings. `--save-regression-baseline <PATH>` writes counts per [issue type](/concepts/findings) and `total_findings` under `dead_code`, along with `fallow_version`, `timestamp`, and `git_sha`. `--fail-on-regression` exits with code 1 if the total grows beyond `--tolerance` (such as `5` or `2%`; default `0`). Regression checks work with `fallow dead-code`, `fallow architecture`, and bare `fallow`. Under `--format json`, the output includes a `regression` object (`dead_code.regression` on a bare run):
+
+```json
+{
+  "status": "exceeded",
+  "baseline_total": 7,
+  "current_total": 8,
+  "delta": 1,
+  "tolerance": 0.0,
+  "tolerance_kind": "absolute",
+  "exceeded": true
+}
+```
+
+`status` is `pass`, `exceeded`, or `skipped`. `tolerance` and `tolerance_kind` (`percentage` or `absolute`) appear only when `status` is `exceeded`. Runs narrowed with `--changed-since` or `--workspace` skip the check because partial counts cannot be compared against whole-project totals, reporting `skipped` with a `reason`. A missing regression baseline file exits with code 2.
+
+## Exit codes
+
+| Code | Meaning |
+|:--|:--|
+| `0` | All baselines are pruned or already up to date. |
+| `1` | With `--check`: at least one stale entry can be pruned. |
+| `2` | No baseline is configured, a scope-narrowing flag was passed, a file cannot be read or written, or a section was skipped. Code 2 takes precedence over code 1. |
+
+See [Exit codes](/reference/exit-codes).
+
+## Examples
+
+```bash
+# Remove entries for resolved findings
+fallow config baselines prune
+
+# Preview entries that would be removed without writing files
+fallow config baselines prune --check
+
+# Prune a baseline saved in production mode
+fallow config baselines prune --production
+
+# Prune a specific baseline file not listed in your config file
+fallow config baselines prune --dead-code-baseline fallow-baselines/baseline.json
+```
+
+## Related
+
+- [Baselines](/guides/baselines): save a baseline and gate only new findings.
+- [`fallow setup hooks`](/cli/setup-hooks): `--prune-baselines` prunes baselines in the Git pre-commit hook.
+- [`fallow audit`](/cli/audit): changed-code check that reads the same baseline files.

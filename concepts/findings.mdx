@@ -1,7 +1,7 @@
 ---
 title: "Findings, rules and gates"
 description: "How fallow classifies findings, how rules set their severity, and how severities and gates control exit codes."
-keywords: ["finding", "issue type", "rules", "severity", "error", "warn", "off", "gate", "exit code", "fail-on-issues", "ci"]
+keywords: ["finding", "issue type", "rules", "severity", "error", "warn", "off", "gate", "exit code", "fail-on-findings", "ci"]
 icon: "scale-balanced"
 ---
 
@@ -9,7 +9,7 @@ The first run of fallow on an existing project can exit with code 1 and fail CI.
 
 ## Why the first run fails
 
-In the demo project, the walk over the imports from the [entry points](/concepts/entry-points) finds one [unused file](/rules/unused-file) and three [unused exports](/rules/unused-export). There are also two dependency findings:
+In the demo project, the walk over the imports from the [entry points](/concepts/entry-points) finds one [unused file](/rules/unused-file), three [unused exports](/rules/unused-export) and one [unused type export](/rules/unused-type). There are also two dependency findings:
 
 ```bash
 npx fallow dead-code
@@ -19,7 +19,7 @@ npx fallow dead-code
 ● Unused files (1)
   src/utils/legacy-currency.ts
   Files not reachable from any entry point
-  https://fallow.tools/docs/explanations/dead-code/#unused-files
+  https://fallow.tools/docs/rules/unused-file/
 
 ● Unused exports (3)
   src/lib/format.ts
@@ -29,15 +29,16 @@ npx fallow dead-code
   src/services/orders.ts
     :18 cancelOrder
   Exported symbols with no known consumers
+  https://fallow.tools/docs/rules/unused-export/
 
-✗ 1 file · 3 exports · 1 unused dependency · 1 unlisted dependency (0.05s)
+✗ 1 file · 3 exports · 1 type · 1 unused dependency · 1 unlisted dependency (0.05s)
 ```
 
 The `✗` on the summary line shows that the run failed. Each finding in this list has the default severity `error`, so each one gives a non-zero exit code.
 
 ## Findings and issue types
 
-A **finding** is one problem that fallow reports at one place: a file, a line, a name or a package. The output above shows four findings in two groups. The summary line also counts two dependency findings.
+A **finding** is one problem that fallow reports at one place: a file, a line, a name or a package. The output above shows four findings in two groups. The summary line also counts the unused type export and the two dependency findings.
 
 An **issue type** is the kind of a finding, for example `unused-file` or `unused-export`. Each finding has one issue type. The issue type tells you what is wrong and how to fix it. [Issue types](/reference/issue-types) lists all issue types.
 
@@ -52,76 +53,72 @@ You cannot set the severity of one finding. You set the severity of an issue typ
 | Severity | Fallow reports the finding | The finding fails the run |
 |:--|:--|:--|
 | `error` | Yes | Yes, exit code 1 |
-| `warn` | Yes | No. Passing `--fail-on-issues` makes it fail. |
+| `warn` | Yes | No. Passing `--fail-on-findings` makes it fail. |
 | `off` | No. Fallow skips checking for it. | No |
 
 Each issue type has a default severity. Most dead code issue types, for example unused files, unused exports and unused dependencies, have the default `error`. Other issue types have the default `warn`. Opt-in issue types have the default `off`. The reference page of each issue type gives its default.
 
-Set the severities in your [config file](/configuration/overview). The key of a rule is usually the plural of the issue type, for example `unused-exports` for `unused-export`. The reference page of the issue type gives the key.
+Set severities in your [config file](/configuration/overview). Use the code from `findings[].rule` or a [rule group](/configuration/rules#rule-groups). An individual code takes precedence over a group in the same object.
 
-Your team moves the order functions to a new API, and must keep the old exports for some time. Set `unused-exports` to `"warn"`. The report still shows the unused exports, but they do not fail the run:
+Your team moves the order functions to a new API, and must keep the old exports for some time. Set `unused-export` to `"warn"`. The report still shows the unused exports, but they do not fail the run:
 
 ```jsonc
 // .fallowrc.jsonc
 {
   "rules": {
     // The export cleanup waits for the API migration.
-    "unused-exports": "warn"
+    "unused-export": "warn"
   }
 }
 ```
 
-A run of only the `unused-exports` issue type exits with code 0, and the summary shows `⚠`:
+A run of only the `unused-export` issue type exits with code 0, and the summary shows `⚠`:
 
 ```bash
-npx fallow dead-code --unused-exports
+npx fallow dead-code --only-rules unused-export
 ```
 
 ```text
 ⚠ 3 exports (0.06s)
 ```
 
-A full `fallow dead-code` run still exits with code 1, because the unused file and the dependency findings stay at `error`. When you lower the severity of a rule, add a short comment. Then your team knows when to raise it again. To change a severity for some files only, read [Rules and severities](/configuration/rules).
+A full `fallow dead-code` run still exits with code 1, because the unused file, the unused type export and the dependency findings stay at `error`. When you lower the severity of a rule, add a short comment. Then your team knows when to raise it again. To change a severity for some files only, read [Rules and severities](/configuration/rules).
 
 ## Gates {#gates}
 
 A finding with `error` severity is the most frequent cause of exit code 1, but there are other causes. A **gate** is a condition that makes a command exit with code 1.
-
-<Warning>
-  **Bare `fallow` in a machine format exits 0 on findings.** With JSON or SARIF output, the bare `fallow` command does not apply its gates. A CI step that runs `fallow --format json` passes, also with `error` findings. To make it fail, add `--fail-on-issues`. [The bare run in a machine format](#the-bare-run-in-a-machine-format) gives the details.
-</Warning>
 
 Most projects use these gates:
 
 | Gate | Fails when |
 |:--|:--|
 | Severity | Any finding has `error` severity. |
-| `--fail-on-issues` | Any finding has `error` or `warn` severity. |
-| A threshold | A metric exceeds a configured limit, such as `fallow dupes --threshold 5` when more than 5% of code is duplicated. |
+| `--fail-on-findings` | Any finding has `error` or `warn` severity. |
+| A threshold | A metric exceeds a configured limit, such as `fallow duplication --threshold 5` when more than 5% of code is duplicated. |
 | The audit verdict | A [changed-code check](/concepts/changed-code#the-changed-code-check) returns a `fail` verdict. |
 
-Most CI pipelines need only the default severity gate. To fail the build on `warn` findings too, add `--fail-on-issues`. Flags such as `--fail-on-regression` and `--fail-on-stale-baseline` add more gates. [Global options](/cli/global-flags) lists them all. The `--ci` flag is short for `--format sarif --fail-on-issues --quiet`, for CI jobs that upload SARIF reports.
+Most CI pipelines need only the default severity gate. To fail the build on `warn` findings too, add `--fail-on-findings`. Flags such as `--fail-on-regression` and `--fail-on-stale-baseline` add more gates. [Global options](/cli/global-flags) lists them all. The `--ci` flag is short for `--format sarif --fail-on-findings --quiet`, for CI jobs that upload SARIF reports.
 
 Exit code 1 means that a gate failed. Exit code 2 means invalid input or an execution error, for example an invalid config file. [Exit codes](/reference/exit-codes) lists all codes.
 
-### The bare run in a machine format
+### The bare run {#the-bare-run-in-a-machine-format}
 
-Bare `fallow` runs all analyses together. With machine-readable output, bare `fallow` reports the failed gates, but does not apply them. A script that reads the output can then read the full payload before it decides what to do. On the demo project, these four commands give these exit codes:
+Bare `fallow` runs the dead code, architecture, duplication and health analyses together. It applies its gates in each output format. On the demo project, these commands give these exit codes:
 
 | Command | Exit code on the demo project |
 |:--|:--|
 | `fallow` | 1 |
-| `fallow --format json` | 0 |
-| `fallow --format json --fail-on-issues` | 1 |
+| `fallow --format json` | 1 |
+| `fallow --format json --no-findings-gate` | 0 |
 | `fallow dead-code --format json` | 1 |
 
-The JSON run prints this reminder to stderr:
+A JSON run prints the failed gate to stderr:
 
 ```text
-[W] Exit code 0: gates error-severity-findings (6 at or above error), health-findings (1 at or above error) failed, but bare fallow does not enforce them in --format json. To exit 1 on them, pass --fail-on-issues.
+[X] Exit code 1: gate error-severity-findings (7 at or above error) failed. To report a finding type without a failure, set its rule to "warn".
 ```
 
-The JSON payload also has a `gate_outcomes` object. An entry with `"status": "fail"` and `"enforced": false` is a gate that failed but did not change the exit code.
+To read the report first and decide later, pass `--no-findings-gate`. The JSON report has a `gate_outcomes` object. An entry with `"status": "fail"` and `"enforced": false` is a gate that failed but did not change the exit code.
 
 ## Act on a finding {#stop-a-finding}
 

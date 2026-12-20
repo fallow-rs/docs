@@ -27,7 +27,7 @@ From the root of `fallow-demo`, run the dead code, duplication and health analys
 npx fallow
 ```
 
-To run a subset of analyses, pass `--only` or `--skip` (see [the `fallow` command](/cli/index#bare-run)). You do not need a [config file](/configuration/overview). Fallow reads `package.json` and turns on a [plugin](/concepts/plugins) for each framework or tool that it detects. Then it analyzes your source files and prints a header and one section for each analysis.
+To run a subset of analyses, pass `--only-analyses` or `--skip-analyses` (see [the `fallow` command](/cli/index#bare-run)). You do not need a [config file](/configuration/overview). Fallow reads `package.json` and turns on a [plugin](/concepts/plugins) for each framework or tool that it detects. Then it analyzes your source files and prints a header and one section for each analysis.
 
 ## Read the header
 
@@ -35,17 +35,17 @@ To run a subset of analyses, pass `--only` or `--skip` (see [the `fallow` comman
 ■ Metrics: dead files 6.3% (1 of 16) · dead exports 19.0% (4 of 21) · MI 92.8 (good)
   16 files analyzed
   3 entry points detected (2 package.json, 1 plugin)
-  1 refactoring target: start with src/services/customers.ts (complexity)
+  2 refactoring targets: start with src/utils/legacy-currency.ts (dead code)
 ```
 
-The top line shows the percentage of [unused files](/rules/unused-file) and [unused exports](/rules/unused-export). It also shows the [maintainability index](/analysis/health) (MI), from 0 to 100, where higher is better. The bottom line names the first file to refactor. The complexity section below tells you why.
+The top line shows the percentage of [unused files](/rules/unused-file) and [unused exports](/rules/unused-export). It also shows the [maintainability index](/analysis/health) (MI), from 0 to 100, where higher is better. The bottom line names the first file to clean up.
 
 Check the third line first. An [entry point](/concepts/entry-points) is a file that something outside your source code runs or loads, for example the main file of your app or a test file. Here, `package.json` declares two entry points, and the Vitest plugin adds the test file. Fallow follows imports from those entry points, and a file that is not [reachable](/concepts/entry-points) is unused (see [the demo graph](/#how-it-works)). Each unused file and unused export depends on this list. If fallow prints `No entry points detected`, configure your entry points before you continue.
 
 ## Read the dead code part
 
 ```text
-── Dead Code ──────────────────────────────────────
+── Unused Code ─────────────────────────────────────
 
 ● Unused files (1)
   src/utils/legacy-currency.ts
@@ -83,31 +83,25 @@ Fallow groups the findings by [issue type](/concepts/findings). Under each group
 | [Unused dependency](/rules/unused-dependency) | Listed in `package.json`, but never imported or run. | Remove it from `package.json`. |
 | [Unlisted dependency](/rules/unlisted-dependency) | Imported in code, but missing from `package.json`. | Add it to `package.json`. |
 
-Why does `formatPercent` appear two times? Line 3 of `format.ts` defines the function. `src/lib/index.ts` is a [barrel file](/concepts/entry-points) that exports it again, so callers can import from `./lib`:
+Why does `formatPercent` appear two times? Line 3 of `format.ts` defines the function. `src/lib/index.ts` is a [barrel file](/concepts/entry-points) that exports it again, so callers can import from `./lib`.
 
-```ts
-// src/lib/index.ts
-export { formatPrice, formatPercent } from "./format";
-export { parseAmount } from "./parse";
-```
-
-The `(re-export)` label means that no file imports `formatPercent` through the barrel file. Fallow also reports the export in `format.ts`. The fix is to remove `formatPercent` from the export list of the barrel file and the export in `format.ts`. Do not edit the files yet: the next page makes this fix with `fallow fix`. If only the barrel line appears, only the re-export is unused. When files import each other in a loop, this section also has an `Architecture` group with each [circular dependency](/analysis/architecture).
+The `(re-export)` label means that no file imports `formatPercent` through the barrel file. Fallow also reports the export in `format.ts`. The fix is to remove `formatPercent` from the export list of the barrel file and the export in `format.ts`. Do not edit the files yet: the next page makes this fix with `fallow fix`. If only the barrel line appears, only the re-export is unused. When files import each other in a loop, the report also has an `Architecture` group with each [circular dependency](/analysis/architecture).
 
 ## Read the duplication part
 
 Next, fallow reports blocks of code that repeat:
 
 ```text
-● Duplicates (1 clone group)
+● Duplication (1 clone group)
 
-     17 lines  2 instances  spread 2  dup:f42424e8
+     17 lines  2 instances  spread 2  dup:1041f6d3f42424e8
     src/reports/export.ts:3-19
     src/utils/summary.ts:7-23
 
-⚠ 34 lines (20.0%) duplicated across 2 files (0.02s)
+⚠ 34 lines (19.0%) duplicated across 2 files (0.02s)
 ```
 
-A [clone group](/analysis/duplication) is one block of code that exists in two or more places. Here, a block of 17 lines matches in two files, with the [handle](/analysis/duplication) `dup:f42424e8`. Other commands take that handle to inspect the block. The summary counts both [instances](/analysis/duplication), so 2 instances of 17 lines give 34 duplicated lines. The percentage is the share of the analyzed code. By default, the analyzed code does not include test files such as `*.test.ts`.
+A [clone group](/analysis/duplication) is one block of code that exists in two or more places. Here, a block of 17 lines matches in two files, with the [handle](/analysis/duplication) `dup:1041f6d3f42424e8`. Other commands take that handle to inspect the block. The summary counts both [instances](/analysis/duplication), so 2 instances of 17 lines give 34 duplicated lines. The percentage is the share of the analyzed code. By default, the analyzed code includes test files.
 
 ## Read the complexity part
 
@@ -118,28 +112,34 @@ Last, fallow reports functions that are hard to change safely:
   No coverage file found, so CRAP scores are a static estimate. Pass `--coverage <coverage-final.json>` for measured scores, or raise `health.maxCrap`.
   src/services/customers.ts
     :9 classifyCustomer CRITICAL
-          23 ! cyclomatic   32 ! cognitive   39 lines
+          23 ! cyclomatic   32   cognitive   39 lines
+         552.0   CRAP  (estimated coverage)
+    :9 classifyCustomer CRITICAL
+          23   cyclomatic   32 ! cognitive   39 lines
+         552.0   CRAP  (estimated coverage)
+    :9 classifyCustomer CRITICAL
+          23   cyclomatic   32   cognitive   39 lines
          552.0 ! CRAP  (estimated coverage)
 ```
 
-An `!` marks each metric above its threshold. `cyclomatic` is the [cyclomatic complexity](/analysis/health): the number of paths through the function. `cognitive` is the [cognitive complexity](/analysis/health): an estimate of how hard the function is to read, where nested code counts more. [`CRAP`](/analysis/health) combines the cyclomatic complexity with the test coverage, so a complex function without tests gets a high score.
+Each limit that a function exceeds is one finding, so `classifyCustomer` appears three times. The `!` marks the metric above its threshold. `cyclomatic` is the [cyclomatic complexity](/analysis/health): the number of paths through the function. `cognitive` is the [cognitive complexity](/analysis/health): an estimate of how hard the function is to read, where nested code counts more. [`CRAP`](/analysis/health) combines the cyclomatic complexity with the test coverage, so a complex function without tests gets a high score.
 
 The line below the heading is a hint, not an error. Without a coverage report from your test runner, fallow estimates the coverage from the exports that your tests import. No test reaches `classifyCustomer`, so its estimated coverage is 0% and its CRAP score is 552. [Health and complexity](/analysis/health) shows how to give fallow real coverage data.
 
 ## Read the result
 
 ```text
-Failed: dead-code (7 issues), health (1 above threshold): start with src/services/customers.ts
-Setup: `npx fallow init` writes a config; `npx fallow agent install --dry-run` previews the agent guide, skills, MCP server, and commit gate (hide this hint: `npx fallow init --decline`).
+Failed: dead-code (7 findings)
+Setup: `npx fallow init` writes a config; `npx fallow setup agent install --dry-run` previews the agent guide, skills, MCP server, and commit gate (hide this hint: `npx fallow init --decline`).
 ```
 
-The `Failed:` line lists each analysis that fails the run and names the first file to work on. The `Setup:` hint appears until the project has a config file, or until you hide it with `npx fallow init --decline`. [`fallow init`](/cli/init) writes that file. [`fallow agent install`](/cli/agent) sets up [coding agents](/start/first-agent).
+The `Failed:` line lists each analysis that fails the run. The `Setup:` hint appears until the project has a config file, or until you hide it with `npx fallow init --decline`. [`fallow init`](/cli/init) writes that file. [`fallow setup agent install`](/cli/setup-agent) sets up [coding agents](/start/first-agent).
 
-This run exits with code 1, because some findings have the [severity](/concepts/findings) `error`. By default, a clone group does not fail the run, so `dupes` is not in the `Failed:` line. [Findings, rules and gates](/concepts/findings#gates) explains which findings set the exit code. To check your own project, run `npm install` and `npx fallow` in its root.
+This run exits with code 1, because some findings have the [severity](/concepts/findings) `error`. By default, clone groups and complex functions have the severity `warn`. They do not fail the run, so they are not in the `Failed:` line. [Findings, rules and gates](/concepts/findings#gates) explains which findings set the exit code. To check your own project, run `npm install` and `npx fallow` in its root.
 
 ## What you learned
 
-- `npx fallow` prints three sections: dead code (with dependencies and cycles), duplication and complexity.
+- `npx fallow` prints three sections: dead code (with dependencies), duplication and complexity.
 - Check the detected entry points first, because each unused file and unused export depends on them.
 - Each clone group has a stable handle. With a coverage report, fallow uses measured coverage for each function that it can match.
 - In this run, fallow exits with code 1 when an enforced finding or a gate fails.

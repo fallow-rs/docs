@@ -6,15 +6,15 @@ keywords: ["MCP", "Model Context Protocol", "fallow-mcp", "MCP server", "Claude 
 icon: "robot"
 ---
 
-Your [coding agent](/start/first-agent) wants to know if it can delete `cancelOrder` in `src/services/orders.ts`. With the MCP server, the agent does not build a shell command. It calls `trace_export` with two typed parameters:
+To check who uses an export, ask your [coding agent](/start/first-agent) to call `inspect` with these parameters.
 
 ```json
-{ "file": "src/services/orders.ts", "export_name": "cancelOrder" }
+{ "kind": "export", "file": "src/services/orders.ts", "export_name": "cancelOrder" }
 ```
 
-The tool runs `fallow dead-code --trace` and returns JSON with `"is_used": false` and the reason `No references found, export is unused`. Each fallow analysis is available in this way, with a JSON schema for its parameters.
+Check `is_used` and `reason` before you remove the export. If `star_export_ambiguity` is present, fallow cannot tell which export the code uses.
 
-The server runs on your machine as a child process of your client. The two communicate over stdio:
+Your client starts `fallow-mcp` and communicates with it over standard input and output. In v4, the server runs offline analyses in its own process. You do not need a separate fallow CLI for those calls.
 
 ```mermaid
 flowchart LR
@@ -27,14 +27,14 @@ flowchart LR
   server -.->|"cloud tools only"| cloud
 ```
 
-Only the `get_cloud_*` tools and `inspect_target` with `cloud: true` contact Fallow Cloud. They read [runtime coverage](/analysis/runtime-coverage) and other production facts. [Errors and limits](#error-handling) tells what they send.
+Direct calls and [Code Mode](#tools) use the same analysis functions. The server runs JavaScript snippets in a separate process. The server also starts separate programs for Connect, coverage, and `cargo-fallow`.
 
-An agent with shell access can always run the CLI with `--format json`. Use the MCP server when your client has no shell, or when you want tool calls that a schema validates. [Fallow for coding agents](/integrations/agents) compares all the setup options.
+For [runtime coverage](/analysis/runtime-coverage) from Fallow Cloud, use a cloud `kind` of `coverage`. For production data about one file, use `inspect` with `kind: "target"` and `cloud: true`. See [Errors and limits](#error-handling).
 
 ## Before you start
 
 - Install fallow in your project: `npm install --save-dev fallow`. The `fallow` npm package includes the `fallow-mcp` launcher. You can also get it with `cargo install fallow-mcp` or from the GitHub release archives.
-- For Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot, the recommended setup is `npx fallow agent install`. It finds a working launcher and writes the client configuration for you (see [Fallow for coding agents](/integrations/agents)). To configure your client yourself, use the manual steps below.
+- For Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot, the recommended setup is `npx fallow setup agent install`. It finds a working launcher and writes the client configuration for you (see [Fallow for coding agents](/integrations/agents)). To configure your client yourself, use the manual steps below.
 
 ## Steps
 
@@ -147,11 +147,7 @@ First, make sure that the launcher starts and prints its version:
 ./node_modules/.bin/fallow-mcp --version
 ```
 
-```text
-fallow-mcp 3.51.0
-```
-
-Then ask your agent to list the tools of the `fallow` server. The list shows `audit`, `analyze`, `trace_export` and the other tools of the [Tools](#tools) table.
+Check that the launcher reports the version you installed. Ask your agent to list the tools of the `fallow` server. In v4, the list includes `analyze`, `audit`, `guard`, and `inspect`.
 
 ## If it fails
 
@@ -165,15 +161,15 @@ Fallow Cloud also has a separate hosted MCP server. It reads production telemetr
 
 ### Errors and limits {#error-handling}
 
-- Tools return the same JSON payload as the equivalent CLI command with `--format json`. A CLI exit code of 1 (for example, a failed [gate](/concepts/findings#gates)) is a normal tool response, not a tool error.
-- A real error returns JSON with `error`, `message` and `exit_code`, and a `code` when one applies (such as `FALLOW_MCP_API_TIMEOUT` or `FALLOW_MCP_SUBPROCESS_TIMEOUT`).
-- Responses are capped at 1,000,000 bytes. A larger result returns `isError: true` with `FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. It also returns a `narrow` array with parameters that reduce the output size (like `issue_types` or `top`). Run the tool again with one of those filters.
-- The `max_output_bytes` parameter of a tool call can only lower the limit. To raise the limit for the whole server (up to 16 MiB), set `FALLOW_MCP_MAX_OUTPUT_BYTES`.
-- Claude Code writes a text response over 50,000 characters to a file, and the agent reads that file. Tools that often produce large reports (`analyze`, `audit`, `check_architecture`, `check_changed`, `check_health`, `check_runtime_coverage`, `code_execute`, `find_dupes`, `fix_preview`, `get_blast_radius`, `get_cleanup_candidates`, `get_hot_paths`, `get_importance`, `get_token_blast_radius`, `impact_all`, `project_info`, `security_candidates`, and `trace_file`) raise that inline limit to 200,000 characters with `_meta["anthropic/maxResultSizeChars"]`. A larger response still goes to a file. For a small output, pass filters like `issue_types` or `top`.
+- Read the report in `structuredContent` or the JSON text in `content`. A failed [gate](/concepts/findings#gates) can return a report with `exit_code: 1`.
+- For a tool error, check `isError` and read `message`, `exit_code`, and `code` when present. An analysis timeout returns `FALLOW_MCP_API_TIMEOUT`. A separate program can return `FALLOW_MCP_SUBPROCESS_TIMEOUT`.
+- The server limits each response to 1,000,000 bytes by default. Larger reports return `FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`, even for analyses in the server process. Use a filter from `narrow` to reduce the result.
+- The `max_output_bytes` parameter can only lower the limit. Set `FALLOW_MCP_MAX_OUTPUT_BYTES` to raise the limit. The maximum is 16,777,216 bytes (16 MiB).
+- For large reports, the server requests an inline limit of 200,000 characters from Claude Code. The server still enforces the byte limit.
 - Only `fix_apply` changes source files. Always call `fix_preview` first. Both tools accept a `workspace` parameter with the same [workspace](/concepts/workspaces) selectors as [`--workspace`](/cli/fix#scope). When no workspace matches, the tool returns an error. Clients with form elicitation ask the user to confirm before the write (see [Fix confirmation](#fix-confirmation)).
 - A `code_execute` snippet stops at most 4 seconds after its `timeout_ms`, also inside a slow JavaScript built-in or after the client cancels. It returns `code mode execution timed out`.
-- When `code_execute` returns an error that ends in `restart the MCP server`, the server did not start the snippet runner. This can occur after an upgrade of the fallow binary. Restart the MCP server in your client.
-- Only the `get_cloud_*` tools and `inspect_target` with `cloud: true` contact Fallow Cloud, and send the repository name and the file paths and function names that you select. All other tools work only on your local project.
+- When `code_execute` returns an error that ends in `restart the MCP server`, the server did not start the snippet runner. This can occur after an upgrade of `fallow-mcp`. Restart the MCP server in your client.
+- The `coverage` kinds `cloud-context`, `cloud-review-packet`, and `cloud-deployment-changes` require a Fallow Cloud key. Cloud requests can include the repository, file paths, and function names you select. For `inspect`, use `cloud: true` only with a file target.
 
 ### Project root {#project-root}
 
@@ -198,16 +194,15 @@ To analyze a sibling directory, set `FALLOW_MCP_ALLOW_ANY_ROOT` to `1` or `true`
 }
 ```
 
-Calls to `save_baseline`, `save_regression_baseline`, and `save_snapshot` also check the target path. When the path names an existing regular file that is not a Fallow [baseline](/concepts/changed-code), regression baseline, or health snapshot, the call fails. The server returns `FALLOW_MCP_SAVE_TARGET_NOT_FALLOW` and does not change the file. The server accepts a new path or an existing Fallow baseline, regression baseline, or snapshot. It refuses an empty, binary, or unreadable file, a symlink to a source file, or an unrelated JSON file. This check stays active when you set `FALLOW_MCP_ALLOW_ANY_ROOT=1`.
+The server checks write access to each file in an approved fix plan. To save a [baseline](/concepts/changed-code) or health snapshot, use the CLI.
 
 ### Run-level warnings {#run-level-warnings}
 
-Tools that use the CLI run fallow with `--quiet`, so stderr output never reaches the caller. The server puts the same diagnostics as plain sentences in the top-level `warnings[]` array:
+Read the top-level `warnings` array for diagnostics. The report also includes the structured fields that explain each warning.
 
 | Sentence | Source in the response |
 |:--|:--|
 | A baseline matched fewer entries than it contains, or fallow could not judge it because the run covered only part of the project. | `baseline_staleness` |
-| A baseline file does not match the format of the command. When the file records which command saved it, the warning names that command. Pass the right path, and do not overwrite the baseline. | `baseline_staleness.unrecognised_format`, `baseline_staleness.saved_by` |
 | Each gate with a `fail` or `warn` status, with the compared values. | `gate_outcomes` |
 | All diagnostics that made the analysis less complete, combined into one sentence. | `workspace_diagnostics` |
 | All [requested rules that are off](/configuration/overview#requested-rules-that-are-off), combined into one sentence. A zero count for disabled rules does not mean that the check passed. | `workspace_diagnostics` |
@@ -215,42 +210,62 @@ Tools that use the CLI run fallow with `--quiet`, so stderr output never reaches
 | Each [request that the run did not apply](/cli/global-flags#request-outcomes). A scope filter that fallow did not apply makes the report wider than you asked. An output file that fallow did not write gets its own warning, and the report stays complete. | `request_outcomes` |
 | A filter resolved to an empty scope. The report has zero findings, because fallow analyzed nothing. | `request_outcomes` |
 
-Check an unrecognised baseline warning first, because an unreadable baseline suppresses nothing. A staleness warning also tells you if the CLI run would fail with `--fail-on-stale-baseline`. `audit` leaves out that note, because its `stale-baseline` gate does not apply to loaded baselines.
-
-- In-process tools and the tools that use the CLI use the same words for the warnings that they share.
-- Warnings never move or remove structured fields: `gate_outcomes`, `baseline_staleness`, `workspace_diagnostics` and `request_outcomes` stay as they are.
-- The server adds the sentences to the `warnings` array of the command. A clean run adds nothing.
-- Warnings never turn a successful call into an error, and errors stay errors.
-- `get_hot_paths`, `get_blast_radius`, `get_importance`, `get_cleanup_candidates`, and `get_token_blast_radius` always include a `warnings` array, also when it is empty.
+Check baseline warnings first. A warning does not change the result of a tool call. A baseline that is not a v4 file, or that has no section for the analysis, gives a tool error with `exit_code: 2`.
 
 ### Scope from the environment {#diff-and-ref-from-the-environment}
 
-Set `FALLOW_DIFF_FILE` (a path to a unified diff) or `FALLOW_CHANGED_SINCE` (a git ref) in the environment of the server to limit the analysis tools to that change. When fallow cannot apply the variable, the analysis tools still succeed on the full project. They record a `not-applied` entry with the reason in `request_outcomes`. `audit` and `decision_surface` use `FALLOW_CHANGED_SINCE` as their base ref, so a ref that does not resolve fails those two calls.
+Set `FALLOW_DIFF_FILE` to a unified diff path or `FALLOW_CHANGED_SINCE` to a Git ref. For analyses that accept this scope, check `request_outcomes`. A `not-applied` entry can mean that fallow checked the full project. For `audit`, pass `base` to select the comparison ref explicitly.
 
 ### Environment variables {#environment-variables}
 
-Configure these variables in the `env` object of the MCP server entry of your client:
+Set these variables in the `env` object of the server entry in your client. Use `FALLOW_TIMEOUT_SECS` to set the response deadline in seconds. The default is 120 seconds for ordinary calls and 1,800 seconds for [tasks](#tasks).
 
-{/* generated:start environment-variables group:mcp */}
+{/* generated:start environment-variables FALLOW_MCP_MAX_OUTPUT_BYTES FALLOW_MCP_ALLOW_ANY_ROOT FALLOW_DIFF_FILE FALLOW_CHANGED_SINCE FALLOW_MCP_WARM_SESSION FALLOW_MCP_SKILLS FALLOW_MCP_READ_ONLY FALLOW_MCP_TOOLSETS */}
 
 | Variable | Default | Description |
 |:--|:--|:--|
-| `FALLOW_BIN` |  | Path to the fallow binary that fallow-mcp runs. If unset, fallow-mcp runs the fallow binary next to its own executable, or falls back to fallow on PATH. |
-| `FALLOW_TIMEOUT_SECS` | `120` | MCP server: per-tool-call CLI subprocess timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps. |
 | `FALLOW_MCP_MAX_OUTPUT_BYTES` | `1000000` | MCP server: maximum response size in bytes per tool call (default 1000000, maximum 16777216). Larger responses fail with `FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT` and suggest parameters to narrow the output. A tool's max_output_bytes parameter can only lower this limit. |
 | `FALLOW_MCP_ALLOW_ANY_ROOT` |  | MCP server: set to 1 or true to accept a tool-call root outside the roots that the MCP client declares (or outside the server working directory when the client declares no roots). Use it only to analyze a sibling directory on purpose. |
 | `FALLOW_DIFF_FILE` |  | MCP server: path to a unified diff file that scopes all findings to changed lines. |
 | `FALLOW_CHANGED_SINCE` |  | MCP server: git ref that scopes file discovery for analysis tools. |
 | `FALLOW_MCP_WARM_SESSION` | `on` | MCP server: set to 0, false, off, or no to disable keeping parsed modules in memory between in-process tool calls (default on). |
-| `FALLOW_MCP_SKILLS` | `on` | MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow agent install sets this to off when it installs the skills on disk. |
+| `FALLOW_MCP_SKILLS` | `on` | MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow setup agent install sets this to off when it installs the skills on disk. |
+| `FALLOW_MCP_READ_ONLY` |  | MCP server: set to 1 or true to hide non-read-only tools (fix_apply and feedback) from tools/list, instructions, and tool execution. Overridden by `--read-only`. |
+| `FALLOW_MCP_TOOLSETS` |  | MCP server: comma-separated list of toolsets (all, analysis, trace, fix, introspection, mutation, similar, coverage, composition, feedback) or individual tool names to expose. Toolset names take precedence over matching tool names (trace enables both inspect and trace). Overridden by `--toolsets`. |
 
 {/* generated:end */}
 
 See [Environment variables](/configuration/environment) for variables used by other parts of fallow.
 
+### Limit the tools {#limit-the-tools}
+
+By default, the server offers all tools. Two options of `fallow-mcp` limit the list:
+
+| Option | Variable | Effect |
+|:--|:--|:--|
+| `--read-only` | `FALLOW_MCP_READ_ONLY` | Hides `fix_apply` and `feedback`. |
+| `--toolsets <LIST>` | `FALLOW_MCP_TOOLSETS` | Offers only the named toolsets or tools, separated by commas. |
+
+The toolsets are `all`, `analysis`, `trace`, `fix`, `introspection`, `mutation`, `similar`, `coverage`, `composition`, and `feedback`. You can also use tool names. For example, this entry offers the analysis and trace tools:
+
+```json
+{
+  "mcpServers": {
+    "fallow": {
+      "command": "npx",
+      "args": ["--no", "fallow-mcp", "--toolsets", "analysis,trace"]
+    }
+  }
+}
+```
+
 ### Tools {#tools}
 
-The `fallow://tools` resource gives the same list, with the key parameters of each tool. The descriptions use these terms: [unused file](/rules/unused-file), [unused export](/rules/unused-export), [clone group](/analysis/duplication), [entry point](/concepts/entry-points), framework [plugin](/concepts/plugins) and [config file](/configuration/overview).
+Use `tools/list` for the input schemas of your server. Read `fallow://tools` for the tool names and key parameters. For example, call `explain` with `{"tool":"code_execute"}` for the Code Mode API and limits.
+
+In v4, select the operation with `kind`. For example, use `analyze` with `kind: "architecture"` or `mutation` with `kind: "plan"`. Use `file` for one file and `files` for a list. Pass the complete preview to [`fix_apply`](#fix-confirmation).
+
+The CLI column shows equivalent commands. If the table lists `trace_export`, it describes v3. In v4, use `inspect` with `kind: "export"`. Only v3 accepts `fallow fix --yes` without a plan.
 
 {/* generated:start mcp-tools */}
 
@@ -258,72 +273,46 @@ Each CLI equivalent runs with `--format json --quiet`.
 
 | Tool | Description | CLI equivalent |
 |:--|:--|:--|
-| `code_execute` | Run a bounded, read-only JavaScript snippet inside a sandbox to compose fallow's analysis tools (Code Mode meta-tool). | none |
-| `analyze` | Full dead-code analysis: unused files, exports, types, dependencies, circular dependencies, and boundary violations, each with a stable finding_id. | `fallow dead-code` |
-| `check_changed` | Dead-code analysis scoped to files changed since a git ref; findings include their stable finding_id. | `fallow dead-code --changed-since <ref>` |
-| `check_architecture` | Architecture check: import cycles, boundary violations, and rule-pack policy violations under the architecture field, each with a stable finding_id. | `fallow architecture` |
-| `security_candidates` | Find unverified local security candidates (tainted sinks) for follow-up review. | `fallow security` |
-| `find_similar_code` | Find unverified semantically similar function candidates using the pinned local model. | `fallow similar-code` |
-| `inspect_similar_code` | Inspect a saved similar-code candidate snapshot without rerunning retrieval or global ranking. | `fallow similar-code inspect <candidate-id> --candidates <report.json>` |
-| `mutation_plan` | Build a static mutation plan for changed code (mutant IDs, operators, dispositions, and static test files) without running tests. | `fallow mutation --plan` |
-| `mutation_inspect` | Inspect a mutant from a saved mutation report (defaults to the last run report), flagging it as stale if its source changed; runs no tests. | `fallow mutation inspect <mutant-id> [--report <report.json>]` |
-| `mutation_tasks` | List all open tasks from a saved mutation report (defaults to the last run report): every survived or uncovered mutant with before-and-after source lines; runs no tests. | `fallow mutation tasks [--report <report.json>]` |
-| `inspect_target` | Return a combined evidence bundle for a file or exported symbol: trace, dead-code actions, duplication, complexity, and security candidates. | `fallow inspect` |
-| `guard` | Report the architecture rules for specific files before editing them: boundary zone, allowed import zones, forbidden calls, and rule-pack policies. | `fallow guard <file>` |
-| `find_dupes` | Detect code duplication, reporting clone groups and refactoring suggestions. | `fallow dupes` |
-| `check_health` | Analyze complexity, styling health, hotspots, ownership, refactoring targets, coverage gaps, and CSS or CSS-in-JS candidates. | `fallow health` |
-| `check_runtime_coverage` | Merge V8 or Istanbul runtime coverage into the health report (hot paths, cold paths, verdicts). | `fallow health --runtime-coverage <path>` |
-| `get_hot_paths` | Production hot paths from runtime coverage, sorted by invocation volume. | `fallow health --runtime-coverage <path>` |
-| `get_blast_radius` | Return blast-radius context (caller counts and risk bands) from runtime coverage for review; does not gate safe_to_delete, which is set by three-state tracking. | `fallow health --runtime-coverage <path>` |
-| `get_importance` | Return production-importance scores (0-100) combining invocations, complexity, and ownership for review; does not gate safe_to_delete, which is set by three-state tracking. | `fallow health --runtime-coverage <path>` |
-| `get_cleanup_candidates` | Cleanup candidates with safe_to_delete, review_required, and low_traffic verdicts from runtime coverage. | `fallow health --runtime-coverage <path>` |
-| `get_cloud_runtime_context` | Fetch runtime coverage for a repository from Fallow Cloud, returning the same runtime_coverage block as the local runtime-coverage tools. | `fallow coverage analyze --cloud --repo <owner/repo>` |
-| `get_cloud_review_packet` | Fetch production runtime facts for specific changed files or functions from Fallow Cloud without pulling the full runtime context. | `fallow coverage review-packet --repo <owner/repo> --file <path>` |
-| `get_cloud_deployment_changes` | Fetch the Fallow Cloud change report showing how production behavior shifted between two deployments. | `fallow coverage deployment-changes --repo <owner/repo> --sha <sha>` |
-| `get_token_blast_radius` | Estimate design-token blast radius for Tailwind v4 @theme tokens and CSS-in-JS defineVars or createTheme definitions. Returns a static lower-bound consumer_count and a capped consumers[] sample tagged theme-var, css-var, utility, apply, js-member, or js-call. Use this context to size a token change; it does not gate deletion. | `fallow health --css` |
-| `audit` | Run a changed-code check covering dead code, complexity, duplication, styling, and diff risk with a pass, warn, or fail verdict. Diff-risk rules: weakened-tests, added-suppression, test-only-branch, diverged-clone-sibling, and added-dependency. | `fallow audit` |
-| `decision_surface` | List the key structural decisions in a change (coupling, public API, and dependencies) as ranked, capped judgment questions linked to a signal_id and reviewer role. | `fallow decision-surface` |
-| `fallow_explain` | Explain an issue type (rationale, examples, and fix guidance) without running an analysis. | `fallow explain <issue-type>` |
-| `submit_feedback` | File feedback about Fallow as a public GitHub issue; previews by default and submits only when passed submit and the preview digest. | `fallow feedback <message>` |
-| `fix_preview` | Dry-run auto-fix preview; shows what would change without modifying files. | `fallow fix --dry-run` |
-| `fix_apply` | Apply auto-fixes: removes unused exports, dependencies, and enum members (mutates files). | `fallow fix --yes` |
-| `project_info` | Project metadata: active framework plugins, discovered files, entry points, and boundary zones. | `fallow list --files --entry-points --plugins` |
-| `recommend` | Recommend a project-tailored config file from detected frameworks, workspaces, and tooling, returning a validated proposed_config and auto, default, or taste decisions. | `fallow recommend` |
-| `list_boundaries` | List architecture boundary zones and access rules. | `fallow list --boundaries` |
-| `feature_flags` | Detect feature flag patterns (environment variables, SDK calls, config objects). | `fallow flags` |
-| `list_suppressions` | List active fallow-ignore suppression markers grouped by file (line, kind, level, reason, and stale status); read-only and always exits 0. | `fallow suppressions` |
-| `impact` | Read the local Fallow Impact report for this project (stored in the user config directory, never in the repo; local development only). | `fallow impact` |
-| `impact_all` | Combine all tracked fallow projects on this machine into a cross-repo impact report (uses hashed keys and directory basenames instead of full paths; local development only). | `fallow impact --all` |
-| `trace_export` | Trace why an export is used or unused, including re-export chains and entry-point status. | `fallow dead-code --trace <file:export>` |
-| `trace_symbol` | Trace a TypeScript symbol with type-checker references, namespace identity, aliases, and re-export hops. Root trace fields show syntactic context, while semantic.references, semantic.status, and semantic.identity give exact type-checked evidence scoped to semantic.target.namespace (extra root references reflect broader syntactic matches). Reports project-wide reference evidence for Fallow decisions. | `fallow dead-code --type-aware --trace <file:export>` |
-| `symbol_impact` | List type-checked references, affected files, and related tests for a TypeScript export or exported class method (pass export_name, or both class_name and member_name). Reports impact only; run tsc or Oxlint for type and lint diagnostics. | `fallow dead-code --type-aware --symbol-impact <file:export-or-class.member>` |
-| `trace_file` | Trace all module-graph edges for a file (imports, exports, importers, re-exports). | `fallow dead-code --trace-file <file>` |
-| `trace_import_path` | Trace the shortest import path between two modules, hop by hop. | `fallow trace --path <from> <to>` |
-| `trace_error` | Resolve runtime stack trace frames against the project module graph. | `fallow trace-error -` |
-| `impact_closure` | Trace files transitively affected by a file that are outside the current diff, along with coordination gaps. | `fallow dead-code --impact-closure <path>` |
-| `trace_dependency` | Trace where a dependency is imported, whether scripts or CI use it, and how the code uses each imported name. | `fallow dead-code --trace-dependency <package>` |
-| `trace_clone` | Inspect a clone group in detail by file location or fingerprint. | `fallow dupes --trace <file:line>` |
+| `analyze` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. | `fallow` |
+| `audit` | Review a diff and check gates against a Git base. | `fallow audit` |
+| `inspect` | Inspect a file or exported symbol. Consumer traces and impact closure follow references across the project. | `fallow inspect` |
+| `trace` | Trace a symbol, an import path, dependency use, a clone, a stack trace or the impact of a symbol change. | `fallow dead-code --type-aware --trace <file:export>` |
+| `guard` | Check architecture rules before you edit files. | `fallow guard` |
+| `fix_preview` | Preview safe fixes for unused code without changing files. | `fallow fix --dry-run` |
+| `fix_apply` | Apply approved fixes to source files. | `fallow fix --plan <file>` |
+| `explain` | Look up a rule or read a tool guide. | `fallow explain` |
+| `security` | Find security findings for review. | `fallow security` |
+| `mutation` | Plan mutation tests, inspect one mutant or list test tasks. | `fallow mutation --plan` |
+| `similar_code` | Find semantically similar code or inspect one candidate. | `fallow similar-code` |
+| `coverage` | Check runtime coverage, hot paths, blast radius, importance and cleanup candidates. | `fallow health --runtime-coverage <path>` |
+| `project` | List project entry points, plugins, architecture boundaries or suppressions. | `fallow project info --files --entry-points --plugins` |
+| `code_execute` | Combine read-only analyses with sandboxed JavaScript. | none |
+| `feedback` | Prepare feedback or submit a GitHub issue. | `fallow feedback` |
 
 {/* generated:end */}
 
 ### Tool parameters {#tool-parameters}
 
-Both `audit` and `mutation_plan` also accept `root` (project root path) and `config` (config file path). These `audit` parameters correspond to the options on [`fallow audit`](/cli/audit):
+For `audit`, choose `kind: "report"`, `"brief"`, or `"decision-surface"`. Use the following options for the standard [audit report](/cli/audit).
 
 | Parameter | Content |
 |:--|:--|
 | `base` | Git ref to compare against (for example `main`). Defaults to the merge base with the upstream branch or remote default branch, or `FALLOW_AUDIT_BASE` in the server environment (see [Base ref](/cli/audit#base-ref)). |
 | `gate` | Which findings count toward the verdict: `new-only` or `all`. Defaults to `audit.gate` in config (`new-only` if unset; see [Gate values](/cli/audit#gate)). |
 | `worsened` | How an inherited complexity finding that got worse affects the verdict: `warn` (default), `error`, or `off`. Falls back to `audit.worsened` in config (see [Worsened complexity findings](/cli/audit#worsened-complexity-findings)). |
-| `only` | Run only these analyses: `dead-code`, `architecture`, `dupes`, `health`. Overrides the selection in the config file. You cannot combine it with `skip`. |
-| `skip` | Omit these analyses (accepts the same values as `only`). Skipped sections are omitted from the response and flagged in `summary` (such as `dead_code_skipped`). Passing a baseline for a skipped analysis returns an error. |
+| `only_analyses` | Select from `dead-code`, `architecture`, `duplication`, and `health`. |
+| `skip_analyses` | Omit analyses from the same list. Do not combine this option with `only_analyses`. |
 | `css_deep` | `true` or `false` toggles deep styling analysis. Defaults to `audit.cssDeep` (on by default). Ignored if styling analysis is off. |
-| `fail_on_warnings` | Set to `true` to fail the verdict on a `warn` finding that the gate counts, as [`--fail-on-warnings`](/cli/audit) does. Defaults to `audit.failOnWarnings` in config. |
+| `fail_on_findings` | Set to `true` to fail the verdict on a `warn` finding that the gate counts, as [`--fail-on-findings`](/cli/audit) does. Defaults to `audit.failOnFindings` in config. |
+| `findings_gate` | Set to `false` to report findings without a failed verdict, as `--no-findings-gate` does. |
+| `summary` | Set to `true` to return counts without individual findings. |
 | `no_baseline` | Set to `true` to ignore the baselines of the config file and report every finding, as `--no-baseline` does. |
 
-A `baselines` section in the config file hides the findings of its baseline files by default. The `analyze`, `check_changed`, `check_architecture`, `find_dupes`, `check_health` and `audit` tools accept `no_baseline: true` to turn the section off for one call. The `combined` call of `code_execute` accepts it too. The `baseline_staleness.source` field of the response tells where a baseline came from (see [Baseline staleness](/cli/baselines#baseline-staleness)).
+`analyze` and `security` also accept `fail_on_findings`, `findings_gate`, and `summary`.
 
-These `mutation_plan` parameters correspond to the options on [`fallow mutation --plan`](/cli/mutation):
+Use `no_baseline: true` with `analyze` or `audit` to ignore the configured baselines. Check `baseline_staleness.source` for the [source of a baseline](/cli/config-baselines#baseline-staleness).
+
+For `mutation` with `kind: "plan"`, use the options for [`fallow mutation --plan`](/cli/mutation).
 
 | Parameter | Content |
 |:--|:--|
@@ -335,11 +324,13 @@ These `mutation_plan` parameters correspond to the options on [`fallow mutation 
 | `function_scope` | Set to `true` to plan every mutant inside any function containing a changed line. Defaults to `mutation.functionScope` in config, or changed lines only. |
 | `operators` | Kebab-case operator names (for example `relational-operator`). Defaults to `mutation.operators` in config, or the standard set. Opt-in operators like `block-statement` only run when listed explicitly. |
 
-See [`fallow flags`](/cli/flags#mcp-tool) for the parameters of `feature_flags`.
+For feature flags, call `analyze` with `kind: "flags"`.
+
+For `project` with `kind: "info"`, set `sections` to a list of `entry_points`, `files`, `plugins`, and `boundaries`. Set `production` to list the project in [production mode](/concepts/production-mode).
 
 ### Runtime source-map confidence {#runtime-source-map-confidence}
 
-The runtime context from Fallow Cloud can tell how well a source map connects a function to its original source. `get_cloud_runtime_context` copies each row field of the cloud into the `cloud_context` of the finding or hot path. When the `capabilities` array of the response has `function_identity_v2`, a row can have two of these fields:
+Call `coverage` with `kind: "cloud-context"` to check how well a source map connects a function to its source. Read `cloud_context` on the finding or hot path. If `capabilities` includes `function_identity_v2`, check these fields.
 
 - `resolution_status`: how the cloud found the original position of the function.
 - `mapping_quality`: how much you can trust the file path and the line number.
@@ -359,20 +350,22 @@ Other values of `resolution_status` can occur, for example `native` with `high`.
 
 ### Resources {#resources}
 
+Use `resources/list` and `resources/templates/list` for the catalog of your server. For rule explanations, v4 uses `fallow://explain/{rule}`. The v3 template uses `{issue_type}`.
+
 {/* generated:start mcp-resources */}
 
 | Resource | Content |
 |:--|:--|
 | `fallow://tools` | MCP tool manifest: name, kind, one-line description, nearest CLI fallback, key parameters, license, and read-only flag for every tool. |
-| `fallow://issue-types` | Every issue type with its command, category, config key, zero-config default severity, opt-in flag, fixable flag, docs URL, and explain resource URI. |
-| `fallow://explain` | Index of all explainable issue types with one-line summaries and `fallow://explain/{issue_type}` URIs. |
+| `fallow://rules` | Every rule with its command, category, configurable flag, default severity, opt-in flag, fixable flag, docs URL, and explain resource URI. |
+| `fallow://explain` | Index of all explainable rules with one-line summaries and `fallow://explain/{rule}` URIs. |
 | `fallow://task-matrix` | Agent task-to-command matrix: which read-only fallow command to run before deleting, refactoring, committing, or scoping work. |
-| `fallow://schema/config` | JSON Schema for the fallow config file (same document as fallow config-schema). |
-| `fallow://schema/plugin` | JSON Schema for external plugins (same document as fallow plugin-schema). |
-| `fallow://schema/rule-pack` | JSON Schema for declarative rule packs (same document as fallow rule-pack-schema). |
-| `fallow://schema/similar-code-snapshot` | JSON Schema for the inspect_similar_code snapshot object returned by find_similar_code and passed back unchanged. |
+| `fallow://schema/config` | JSON Schema for the fallow config file (same document as fallow schema config). |
+| `fallow://schema/plugin` | JSON Schema for external plugins (same document as fallow schema plugin). |
+| `fallow://schema/rule-pack` | JSON Schema for declarative rule packs (same document as fallow schema rule-pack). |
+| `fallow://schema/similar-code-snapshot` | Schema for the similar_code snapshot. Pass the snapshot from kind = find unchanged to kind = inspect. |
 | `fallow://tools/{name}` | Detailed flag reference for an MCP tool (payload shapes, units, and suppression placement) omitted from tools/list; name is the tool name. Not every tool has a guide. |
-| `fallow://explain/{issue_type}` | Explanation for an issue type (same payload as fallow explain `<issue-type>` `--format` json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see `fallow://explain` for the index. |
+| `fallow://explain/{rule}` | Explanation for a rule (same payload as fallow explain `<rule>` `--format` json): name, summary, rationale, example, fix guidance, and docs URL. Accepts the bare ID (unused-export), namespaced ID (fallow/unused-export), or CLI filter name; see `fallow://explain` for the index. |
 
 {/* generated:end */}
 
@@ -388,7 +381,7 @@ The server also gives the `fallow` and `fallow-setup` skills through the MCP ski
 
 In Claude Code 2.1.331 or later, these appear as `<server>:fallow` and `<server>:fallow-setup`, where `<server>` is the name of your MCP server entry.
 
-`fallow agent install` writes the same skills to disk. Thus it sets `FALLOW_MCP_SKILLS=off` in the `env` block of the server, so the client does not list each skill two times. In a custom setup, set `FALLOW_MCP_SKILLS=off` yourself to turn off the skills of the MCP server.
+`fallow setup agent install` writes the same skills to disk. Thus it sets `FALLOW_MCP_SKILLS=off` in the `env` block of the server, so the client does not list each skill two times. In a custom setup, set `FALLOW_MCP_SKILLS=off` yourself to turn off the skills of the MCP server.
 
 ### Tasks {#tasks}
 
@@ -399,9 +392,9 @@ The server creates a task only when the request declares the extension in its `_
 | Tool | Runs as a task | Poll interval |
 |:--|:--|:--|
 | `audit` | Always | 2 seconds |
-| `mutation_plan` | Always | 2 seconds |
-| `find_similar_code` | Always | 10 seconds |
-| `analyze` | When [type-aware analysis](/analysis/type-aware) is active (via `type_aware`, `type_aware_projects`, `type_aware_require`, `FALLOW_TYPE_AWARE`, or `typeAware.enabled` when parameters leave it unset) | 10 seconds |
+| `mutation` | With `kind: "plan"` | 2 seconds |
+| `similar_code` | With `kind: "find"` | 10 seconds |
+| `analyze` | For combined or dead-code checks with [type-aware analysis](/analysis/type-aware) | 10 seconds |
 
 - A task run has a default deadline of 30 minutes. A set `FALLOW_TIMEOUT_SECS` overrides it.
 - A status update gives the tool name and the time since the start.
@@ -410,7 +403,7 @@ The server creates a task only when the request declares the extension in its `_
 
 ### Fix confirmation {#fix-confirmation}
 
-When a client supports form elicitation, `fix_apply` asks for confirmation before it writes to disk. The server first runs a dry run and shows a form with the fix count, the count of affected files, the fixes by type and the skipped fixes. The server changes files only after approval.
+In v4, call `fix_preview` and review the edits. Pass the complete report as `plan` to `fix_apply`. Use the same project and options. If the client supports form elicitation, the server asks you to confirm the edits before it writes files.
 
 - On a `2026-07-28` connection (also Claude Code), the tool returns an `input_required` response with the form. The client calls the tool again with the answer of the user.
 - On earlier protocol revisions, the server sends `elicitation/create` during the call and waits up to 10 minutes for a response.
@@ -422,7 +415,7 @@ When a client supports form elicitation, `fix_apply` asks for confirmation befor
 | `cancelled` | The user closed the form without an answer. |
 | `timed_out` | No response arrived within 10 minutes. |
 | `failed` | The client could not render the form. |
-| `plan_changed` | Project files changed while the form was open. Call `fix_apply` again to confirm the updated plan. |
+| `plan_changed` | Project files changed while the form was open. Call `fix_preview` again and review the new plan. |
 
 - A headless session without an interactive user (such as `claude -p` or an Agent SDK run) cancels at once. To confirm from a script, register an [`Elicitation` hook](https://code.claude.com/docs/en/hooks#elicitation) that returns `accept` with `{"apply": true}`.
 - A client without form elicitation applies the fixes at once, without a question.

@@ -1,11 +1,42 @@
 ---
 title: "fallow audit reach"
-description: "How the review brief of fallow audit reports the test reach of changed exports and the eager closure of critical entries."
+description: "How the review brief of fallow audit reports the focus score, weakened guardrails, test reach and critical entries."
 keywords: ["fallow audit", "review brief", "test reach", "critical entry", "eager imports", "startup", "cli reference"]
 icon: "terminal"
 ---
 
-This page describes two sections of the [review brief](/cli/audit#review-brief-and-decision-surface) of [`fallow audit`](/cli/audit): `test_reach` and `critical_entries`.
+This page describes these sections of the [review brief](/cli/audit#review-brief-and-decision-surface) of [`fallow audit`](/cli/audit): `focus`, `weakening`, `test_reach` and `critical_entries`.
+
+## Focus score {#focus-score}
+
+| Component | Source | Present when |
+|:--|:--|:--|
+| `fan_io` | Importers and imports of the file. | Always. |
+| `risk_zone` | A new edge across zones, a wider public API, or a security taint path. | Always. |
+| `change_shape` | A new or wider export, or a changed contract used outside the diff. | Always. |
+| `churn` | Commits modifying the file over the past 12 months, age-weighted with a 90-day half-life across 3 bands. | Git history exists, the clone is not shallow, and the file is not a test file. |
+| `worsened` | Changed functions whose complexity grew relative to the base. | A base exists. |
+| `test_reach` | Changed exports that no test runs for real: `mocked-only`, `none`, or `none-file`. | The project has tests. |
+| `mutation` | Surviving mutants on added lines. Files modified after the mutation run add nothing. | `--mutation-report` is set. |
+| `runtime` | Invocations on a hot path. | `--runtime-coverage` is set. |
+| `security_taint` | A security path from a source to a sink touches the file. | A security pass feeds the brief. |
+
+Each component is capped so a single signal cannot drown out the rest. Components add up, so you can see which signals pushed a file up. `reason` lists every active component, for example `fan-in (1 importer), 1 changed export with no real test run`. Any unit with a `total` of 3 or higher goes into `review_here`.
+
+Without `--mutation-report`, fallow does not evaluate mutants, so an absent `mutation` component does not imply that all mutants were killed. The focus score does not affect `triage.risk_class`, which depends only on change size.
+
+## Weakening {#weakening}
+
+The `test-weakened`, `threshold-lowered`, and `suppression-added` entries come from the [diff-risk rules](/cli/audit#diff-risk-rules) of the same run. These [findings](/concepts/findings) respect the [severity](/concepts/findings) and suppressions: turning off `weakened-test` or `added-suppression` drops the corresponding signal from the brief. The `rule-severity` and `ignore-pattern` kinds use the stricter of the old and new `weakened-test` severities.
+
+`security-check-removed` is produced only by the brief. It reports a security scan step removed from a CI file, or a security sink replaced by another sink in the same class within the same source file (for example `new Function sink replaced by vm.runInNewContext`). Because a rule targeting one sink may miss the replacement, the swap can silence a check while keeping the risk. The sink classes are:
+
+- code execution: `eval`, `new Function`, `vm.runIn*`, `vm.compileFunction`, and `new vm.Script`
+- HTML: `innerHTML`, `outerHTML`, `srcdoc`, `insertAdjacentHTML`, `setHTMLUnsafe`, `createContextualFragment`, `document.write`, and `dangerouslySetInnerHTML`
+
+Moving a sink into an object key under a JSX spread, into a computed member such as `globalThis['eval']`, or into an alias also triggers this signal. Moving a sink within a file or removing it does not. Test files are excluded. `evidence` is free text; do not parse it.
+
+`trusted-file-edited` marks a change of a [trusted proof file or its rule pack](/cli/config-rule-pack#trusted-file-edits). `policy-relaxed` marks a config change that relaxes a [gate setting or a seal](/reference/json-output#policy-changes).
 
 ## Test reach {#test-reach}
 
@@ -30,7 +61,7 @@ Treat unknown `reach` values as needing attention. Changes inside an unexported 
 
 ## Critical entries {#critical-entries}
 
-`--critical-entry <PATH>` selects an entry module, for example the startup file of an app or a server. The flag is repeatable. It needs `--brief` or `fallow review`. Without the brief, the audit exits with code 2.
+`--critical-entry <PATH>` selects an entry module, for example the startup file of an app or a server. The flag is repeatable. It needs `--brief`. Without the brief, the audit exits with code 2.
 
 For each selected entry, the brief compares the eager closure on the base revision with the eager closure on the head revision. The eager closure holds the project modules that load before the entry runs: the modules that static, value-carrying imports reach. These imports are not in the closure:
 
@@ -39,12 +70,12 @@ For each selected entry, the brief compares the eager closure on the base revisi
 - worker, fork and loader-hook loads;
 - declaration files.
 
-The comparison uses the path of each module relative to the project root. Package code is not in the closure. The section reports static reachability only. It says nothing about the execution time of a module. It never changes the [verdict](/concepts/changed-code) or the exit code. For a hard gate on startup weight, use [`fallow list --entry-weight --fail-on-regression`](/cli/list).
+The comparison uses the path of each module relative to the project root. Package code is not in the closure. The section reports static reachability only. It says nothing about the execution time of a module. It never changes the [verdict](/concepts/changed-code) or the exit code. For a hard gate on startup weight, use [`fallow project info --entry-weight --fail-on-regression`](/cli/project-info).
 
 The path of a selector is relative to the project root, also when the run has a positional `PATH` or a [workspace](/concepts/workspaces) scope. When no module has the exact path, a selector without an extension matches each module with that path and any extension. For example, `src/main` matches `src/main.ts`. Use this form when a change renames `main.js` to `main.ts`. A directory does not match its `index` file.
 
 ```bash
-fallow review --critical-entry src/main.ts --critical-entry src/server
+fallow audit --brief --critical-entry src/main.ts --critical-entry src/server
 ```
 
 `critical_entries.entries` has one row for each selector, in the order of the flags:

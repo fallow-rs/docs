@@ -1,0 +1,332 @@
+---
+title: "fallow duplication"
+description: "Options, detection modes, output fields, and exit codes for fallow duplication, which detects duplicated code blocks."
+keywords: ["fallow duplication", "duplication", "clone detection", "copy-paste detection", "cli reference"]
+icon: "terminal"
+---
+
+`fallow duplication` finds code blocks duplicated across two or more locations.
+
+For concepts and workflow, see [Duplication](/analysis/duplication).
+
+## Synopsis
+
+{/* generated:start cli-synopsis duplication */}
+
+```bash
+fallow duplication [OPTIONS] [PATH]
+```
+
+{/* generated:end */}
+
+## Options
+
+{/* generated:start cli-options duplication */}
+
+| Argument | Description |
+|:--|:--|
+| `[PATH]` | Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings |
+
+### Rules {#options-rules}
+
+| Option | Description |
+|:--|:--|
+| `--only-rules <LIST>` | Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. |
+| `--skip-rules <LIST>` | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. |
+
+### Detection {#options-detection}
+
+| Option | Description |
+|:--|:--|
+| `--mode <MODE>` | Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated |
+| `--near` | Enable function-scoped near-miss clone detection |
+| `--min-tokens <MIN_TOKENS>` | Minimum token count for a clone group. Defaults to the config file value, or `50` if unset |
+| `--min-lines <MIN_LINES>` | Minimum line count for a clone group. Defaults to the config file value, or `5` if unset |
+| `--min-occurrences <MIN_OCCURRENCES>` | Minimum number of instances before reporting a clone group. Raise this to skip pair-only clones and focus on wider duplication. Defaults to the config file value, or `2` if unset |
+| `--skip-local` | Report only the clone groups with instances in two or more directories |
+| `--cross-language` | Enable cross-language detection by stripping TypeScript type annotations to match TS and JS files |
+| `--ignore-imports`, `--no-ignore-imports` | Exclude imports, re-exports, and top-level static `require` bindings from clone detection (default). Pass `--no-ignore-imports` to include them |
+| `--ignore-symlinks`, `--no-ignore-symlinks` | Exclude files and directories reached through symlinks (default). Use `--no-ignore-symlinks` to include them with is_symlink set to true |
+
+### Output {#options-output}
+
+| Option | Description |
+|:--|:--|
+| `--top <TOP>` | Show only the N highest-ranked clone groups, ranked by size, instance count, and spread. `clone_families[]` narrows to the remaining groups while `stats` still covers the full project (`clone_groups_shown` and `clone_groups_omitted` report the split). |
+| `--no-fragments` | Omit verbatim source code from clone instances in `--format json` output. File paths and line and column ranges remain included, cutting payload size on large reports |
+| `--trace <FILE:LINE\|dup:<fingerprint>>` | Trace clone groups at a file location (`FILE:LINE`, such as `src/utils.ts:42`) or by handle (`dup:<fingerprint>`, such as `dup:ebed5872f42424e8`). The trace of each group adds an extract-function suggestion and the estimated savings. |
+
+### Gates {#options-gates}
+
+| Option | Description |
+|:--|:--|
+| `--threshold <THRESHOLD>` | Fail if duplication exceeds this percentage. Zero permits no duplication. |
+
+Shared [global options](/cli/global-flags) are grouped under [Project](/cli/global-flags#options-project), [Output](/cli/global-flags#options-output), [Scope](/cli/global-flags#options-scope), [Baselines](/cli/global-flags#options-baselines), [Gates](/cli/global-flags#options-gates), [Type-aware](/cli/global-flags#options-type-aware), [Performance](/cli/global-flags#options-performance).
+
+{/* generated:end */}
+
+Detection options and `--threshold` default to your [`duplication` config](/reference/config-duplication#duplication); CLI flags override them for that run.
+
+## Option details {#option-details}
+
+### Detection modes {#detection-modes}
+
+| Mode | What fallow ignores when comparing code |
+|:--|:--|
+| `exact` | Default. Whitespace and comments. Names and literals must match. |
+| `structural` | Local names with a consistent rename, and type annotations inside functions with bodies. |
+| `loose` | All identifier names, string literal values, and numeric literal values. |
+
+The v3 names still work as deprecated aliases. `strict` and `mild` select `exact`, and `semantic` selects `loose`. `weak` selects `exact` with `ignoreStringValues`.
+
+### Normalization overrides {#normalization-overrides}
+
+Keys under `duplication.normalization` change one comparison rule of the selected mode. Unset keys inherit from the mode.
+
+| Key | Effect when `true` | Enabled by default in |
+|:--|:--|:--|
+| `ignoreIdentifiers` | Ignores identifier names. In `structural` mode, only local names. | `structural`, `loose` |
+| `ignoreStringValues` | Ignores string literal values. | `loose` |
+| `ignoreNumericValues` | Ignores numeric literal values. | `loose` |
+| `consistentIdentifiers` | Requires a 1-to-1 mapping of identifier names (`a = b + c` matches `x = y + z`, not `x = x + x`). Takes effect only with `ignoreIdentifiers`. | `structural`, `loose` |
+
+`ignoreStringValues` also covers static text inside template literals (outside `${...}` expressions), so in `exact` and `structural` modes two blocks differing only in template text do not match.
+
+Because `ignoreIdentifiers` alone can match blocks with different data flow, `consistentIdentifiers` splits a clone whenever a token breaks the 1-to-1 mapping, keeping each longest consistent span of at least `minTokens` tokens. Set it to `false` to keep the blocks with a different data flow.
+
+`--near` always uses `loose` normalization and ignores `duplication.normalization` keys.
+
+See the [configuration reference](/reference/config-duplication#duplication-normalization) for key types.
+
+### Notes on options
+
+- `--trace` accepts either a file line or a [handle](/analysis/duplication) (such as `fallow duplication --trace dup:1041f6d3f42424e8`), showing every instance, an extract-function suggestion, and the code fragment.
+- `--near` compares functions using `loose` normalization even when another `--mode` is set, reporting function pairs with at least 80 percent similarity and a `similar` percentage. Near matches are advisory. They do not count toward `stats`, `--threshold`, or the `duplication-findings` gate.
+- `--top` ranks clone groups by `token_count × instance_count` with up to a 15 percent boost for spread (largest directory distance between instances, or one step per 250 lines within the same file).
+- Combining `--top` with `--group-by` exits with code 2 because per-group stats require all clone groups.
+- Under `--group-by`, each clone group is assigned to the group containing the most instances (ties break alphabetically). In JSON, groups have `primary_owner` and instances have `owner`; SARIF adds `properties.group` and CodeClimate adds `group`. `compact` and `markdown` print a single ungrouped report with a note on stderr.
+- By default, fallow excludes files reached through symlinks, so file totals and `--threshold` percentages count real files only. With `--no-ignore-symlinks`, human output tags symlinked instances with `(symlink)` and JSON sets `is_symlink: true`.
+- By default, fallow appends `**/.next/**`, `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`, `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`, and `**/storybook-static/**` to `duplication.ignore` on every run. Set [`duplication.ignoreDefaults`](/reference/config-duplication#duplication-ignoredefaults) to `false` to scan those folders. Fallow also excludes detected test files by default, even when `duplication.ignoreDefaults` is `false`. To include test files, set [`duplication.tests.ignore`](/reference/config-duplication#duplication-tests-ignore) to `false`. Pass `--explain-skipped` to see which files matched each pattern.
+- `--no-cache` disables the token cache for one run. Fallow activates the token cache only on projects with at least `duplication.minCorpusSizeForTokenCache` source files (default `5000`), storing it in `.fallow/cache/duplication-tokens-v<N>/` with its own `.gitignore`. On smaller projects, caching adds more overhead than it saves.
+- On projects with at least `duplication.minCorpusSizeForShingleFilter` files (default `64`), fallow pre-filters out files sharing no `minTokens`-length token sequence with another file (or with a changed file under `--changed-since`), while still counting every compared file in `stats` totals.
+
+### Handles {#handles}
+
+Handles look like `dup:<16 hex digits>` (for example `dup:1041f6d3f42424e8`). If two clone groups in the same report share all 16 digits, fallow appends `-r<N>` to both. Entries in `duplication.ignoredClones` pair a handle with an instance count (for example `dup:1041f6d3f42424e8:2`), so changing the tokens or adding an instance surfaces the clone group again while formatting changes preserve the handle.
+
+#### Replace older handles {#migrating-collision-handles}
+
+Fallow rejects the 8-digit handles of v3 (such as `dup:f42424e8`) and collision handles without `r` (such as `dup:<16 hex digits>-1`). In `--trace`, such a handle exits with code 2. In `duplication.ignoredClones`, it is a config error. To replace one:
+
+1. Run `fallow duplication`.
+2. Review each reported group.
+3. Copy its handle into your [config file](/configuration/overview), or save a new [baseline](/concepts/changed-code).
+
+Do not rename `-1` to `-r1`, because the ordinal can point to a different group. Handles with `-r<N>` stay stable across different checkout directories for the same report, though they can shift if the colliding groups change.
+
+### Baseline comparison {#baseline-comparison}
+
+`--save-baseline` writes a JSON file with `"kind": "duplication"` and one key per clone group; `--baseline` hides any group in that file. Baseline comparison runs before report filters, so `--workspace`, `--changed-workspaces`, `--diff-file`, and `[PATH]` narrow only the displayed output.
+
+- If at least a quarter of baseline entries match no clone group, fallow prints a warning on stderr with the command to refresh the baseline.
+- Under `--changed-since` or [production mode](/concepts/production-mode), fallow skips whole-baseline staleness warnings and records `changed-files` or `production` in `baseline_staleness.scope_reasons`.
+- `--changed-since` adds a `recheck-baseline` entry to `next_steps` with the full-project command.
+- A baseline saved by another command (such as `fallow dead-code`) suppresses nothing. Fallow prints a note on stderr (even with `--quiet`), and JSON sets `baseline_staleness.unrecognised_format: true` with `saved_by` identifying the source command.
+
+`--fail-on-stale-baseline` also fails on mismatched baseline kinds.
+
+## Output
+
+```text
+note: module wiring excluded from clones
+  (--no-ignore-imports to include it)
+
+● Duplication (1 clone group)
+
+     17 lines  2 instances  spread 2  dup:1041f6d3f42424e8
+    src/reports/export.ts:3-19
+    src/utils/summary.ts:7-23
+
+  Duplicate code blocks
+  https://fallow.tools/docs/explanations/duplication/#clone-groups
+
+⚠ 34 lines (19.0%) duplicated across 2 files (0.01s)
+```
+
+- `note:` lines summarize skipped files and excluded code.
+- Each clone group shows line count, instance count, spread, and handle, followed by each instance's file and line range.
+- The summary line reports duplicated lines, duplication percentage, and run time. Above 80 percent, fallow adds a note pointing to mirrored or generated directories as a likely cause.
+
+With `--format json`, the output includes these top-level fields:
+
+| Field | Content |
+|:--|:--|
+| `kind` | `"duplication"` |
+| `protocol_version`, `schema_version` | Versions of the shared report envelope and of this report. |
+| `version` | Fallow version. |
+| `elapsed_ms` | Run time in milliseconds. |
+| `findings` | Array of [findings](/concepts/findings). A clone group has `rule: "code-duplication"`, with `instances`, `token_count`, `line_count`, `fingerprint`, `spread`, `location`, and `suggested_name` in `details`. The array also holds `stale-suppression` and `invalid-suppression-marker` findings. |
+| `summary` | `total_findings`, and the count per rule in `by_rule`. |
+| `near_clone_groups` | Advisory groups that `--near` finds. |
+| `clone_families` | Array of file sets sharing clone groups. |
+| `stats` | Totals across all compared code: files, lines, tokens, clone groups, clone families, instances, and `duplication_percentage` (unaffected by `--top`). `clone_groups_ignored` counts groups hidden by `duplication.ignoredClones`. |
+| `clone_groups_shown`, `clone_groups_omitted` | Clone groups returned in `findings` vs. omitted by `--top` (always sum to `stats.clone_groups`). |
+| `clone_families_shown`, `clone_families_omitted` | Same breakdown for `clone_families`. |
+| `mirrored_directories` | Pairs of directories whose same-named files are mostly copies. Present only when found. |
+| `grouped_by`, `groups`, `total_findings` | Group breakdown for `--group-by` runs only. |
+| `baseline_staleness` | Baseline entries matching no clone group. Present only with `--baseline`. |
+| `gate_outcomes` | One entry per gate. `duplication-findings` is always present. |
+| `exit_code` | The exit code of the run. |
+| `type_aware` | Whether the run used type information, and the version of the type checker. |
+| `request_outcomes` | Outcome of each scope request. See [Request outcomes](/cli/global-flags#request-outcomes). |
+| `next_steps` | Suggested commands to run next. |
+| `package_baselines` | Git ref used as base per [workspace](/concepts/workspaces) package. Omitted if none applies. |
+| `workspace_diagnostics` | Project setup diagnostics. Optional. |
+| `_meta` | Run metadata, such as `telemetry.analysis_run_id`. |
+
+Each instance in `details.instances` has `file`, `start_line`, `end_line`, `start_col`, `end_col`, and `fragment` (1-based lines, 0-based byte-offset columns; `--no-fragments` omits `fragment`). `details.fingerprint` and `finding_id` contain the handle.
+
+The `actions` array of each `code-duplication` finding lists `extract-shared`, `suppress-line`, and `suppress-range`, all with `auto_fixable: false` (`suppress-range` puts the start marker in `comment` and end marker in `end_comment`). See the [JSON output reference](/reference/json-output) for all fields.
+
+Groups in `near_clone_groups` include `similarity` (lowest pairwise similarity in the group, `0.8` to `1.0`). If `--near` hits its comparison work limit, `stats.near_candidates_skipped` reports skipped pairs and near-miss results may be incomplete. `stats.clone_groups_below_min_occurrences` counts groups filtered out by `minOccurrences`. Both counters are omitted when 0.
+
+Each clone group has a `location`: `source`, `test` (every instance is in a test file) or `mixed` (instances in test files and in other files). SARIF output puts the value in `properties.location`. Human, markdown and compact output label the `test` and `mixed` groups. `stats.clone_groups_below_test_minimum` counts the `test` groups that [`duplication.tests.minTokens` or `duplication.tests.minLines`](/reference/config-duplication#duplication-tests) hid.
+
+Each `mirrored_directories` entry includes `dir_a`, `dir_b`, `shared_files` and `total_lines`. A file counts as a copy when duplicated code covers at least 80% of its code lines in both directories. Blank lines, comment-only lines and import lines are not code lines. A pair needs at least 3 such files. `shared_files` lists the names of these files, and `total_lines` gives the duplicated lines in them. A file that shares only some code with its namesake does not count. Run `fallow explain mirrored-directory` for the full check.
+
+### Shown versus measured {#shown-versus-measured}
+
+`stats` always reflects the full compared corpus. `--top` truncates only the `code-duplication` findings and `clone_families`, so `clone_groups_shown + clone_groups_omitted` always equals `stats.clone_groups` (and similarly for families).
+
+Scope filters behave differently: `--changed-since`, `--workspace`, and baselines narrow the compared corpus itself, so fallow recomputes `stats` over the narrowed set and reports nothing as omitted.
+
+Running `fallow duplication --mode loose --top 1` on the demo project notes withheld groups and families in human output:
+
+```text
+  ... 1 of 2 clone groups withheld by a display limit
+  ... 1 of 2 clone families withheld by --top
+```
+
+With `--summary`, group and family counts reflect the shown subset while duplicated lines and rate cover the entire compared corpus:
+
+```text
+       1  Clone families
+       1  Clone groups
+      68  Duplicated lines
+   38.0%  Duplication rate
+  ... and 1 more clone group and 1 more clone family withheld by a display limit
+  Corpus totals: 2 clone groups, 2 clone families; duplicated lines and rate cover all of it
+```
+
+In JSON output, `--summary` omits `findings`, `clone_families`, and `near_clone_groups`, and keeps `summary`, `stats`, and `gate_outcomes`.
+
+### Symlinked instances {#symlinked-files}
+
+If a clone instance sits at a symlink or inside a symlinked directory, it may be the same file accessed through two paths. By default, fallow excludes such instances. With `--no-ignore-symlinks`, fallow marks them in each format:
+
+| Format | Marker |
+|:--|:--|
+| `human` | `(symlink)` after the location |
+| `json` | `is_symlink: true` on the instance (omitted when `false`) |
+| `compact` | `symlink=true` at the end of the line |
+
+```text
+code-duplication:src/export-link.ts:3-19:fingerprint=dup:1041f6d3f42424e8,group=1,tokens=210,lines=17,instances=3,symlink=true
+code-duplication:src/reports/export.ts:3-19:fingerprint=dup:1041f6d3f42424e8,group=1,tokens=210,lines=17,instances=3
+```
+
+### Stale suppressions {#stale-suppressions}
+
+A `code-duplication` suppression comment that matches no clone is stale; leaving it behind after refactoring can silently hide future copies. Human output lists stale comments above the clone groups:
+
+```text
+● Stale code-duplication suppressions (2)
+  src/a.ts:11 `fallow-ignore-next-line code-duplication` hides no clone
+  src/b.ts:1 `fallow-ignore-file code-duplication` hides no clone
+```
+
+A suppression comment counts as active if a clone would otherwise be reported at its target:
+
+- `fallow-ignore-next-line code-duplication`: a clone covers the next line.
+- `fallow-ignore-start code-duplication`: a clone overlaps the suppressed range.
+- `fallow-ignore-file code-duplication`: the file contains a clone.
+
+With `duplication.near` enabled, near-miss clones also keep comments active. Staleness runs before `ignoredClones`, `minOccurrences`, and baselines, so a comment backed by `ignoredClones` is not flagged as stale.
+
+JSON output lists stale comments in `findings` with the rule [`stale-suppression`](/rules/stale-suppression), in the same shape as `fallow dead-code`. The [severity](/concepts/findings) comes from [`stale-suppression`](/reference/config-rules#rules-stale-suppression): at `error` (or with `--fail-on-findings`), fallow exits with code 1; set it to `off` to disable. `fallow audit` includes stale comments in changed files.
+
+### Invalid suppression markers {#range-marker-problems}
+
+Malformed `fallow-ignore-start` or `fallow-ignore-end` markers have no effect. Fallow reports each one as an [`invalid-suppression-marker`](/rules/invalid-suppression-marker) finding. Human output shows them in a section before the clone groups:
+
+```text
+● Invalid suppression markers (3)
+  src/c.ts:1 fallow-ignore-end has no fallow-ignore-start before it (each range marker must be on its own line)
+  src/c.ts:2 range marker shares its line with code, so it suppresses nothing; put it on its own line
+  src/c.ts:3 range markers support only code-duplication; this kind is not suppressed (`unused-export`)
+```
+
+In JSON output, `details.problem` gives the reason:
+
+```json
+{
+  "rule": "invalid-suppression-marker",
+  "finding_id": "f1:invalid-suppression-marker:55260c10d907e8d4",
+  "severity": "warn",
+  "location": { "path": "src/c.ts", "line": 3 },
+  "actions": [],
+  "details": {
+    "path": "src/c.ts",
+    "line": 3,
+    "problem": "unsupported_kind",
+    "token": "unused-export",
+    "effective_severity": "warn"
+  }
+}
+```
+
+The severity comes from [`invalid-suppression-marker`](/reference/config-rules#rules-invalid-suppression-marker), which defaults to `warn`. At `error`, or with `--fail-on-findings`, fallow exits with code 1. `fallow audit` reports the markers in changed files. See [Ranges](/configuration/suppression#suppressing-one-clone-with-a-range) for every `problem` value.
+
+## Exit codes
+
+The rule [`code-duplication`](/reference/config-rules#rules-code-duplication) defaults to `warn`, so `fallow duplication` exits with code `0` when it finds clone groups. Set the rule to `error`, or pass `--fail-on-findings`, to fail on any clone group.
+
+| Code | Meaning |
+|:--|:--|
+| `0` | No gate failed. |
+| `1` | A finding has the severity `error` (`duplication-findings`, `error-severity-findings`), or a gate failed: `--threshold` (`duplication-threshold`), `--fail-on-stale-baseline`, or `--fail-on-baseline-growth`. |
+| `2` | Invalid input, such as combining `--top` with `--group-by`. |
+
+`gate_outcomes` always includes `duplication-findings`. Its `observed` value counts the clone groups at `error` after baselines and suppressions. `--fail-on-findings` and `--ci` raise each `warn` finding to `error` for the run. `--no-findings-gate` sets `enforced` to `false`. `duplication-threshold` reports the duplication percentage in `observed` and the limit in `threshold`. `fallow --only-analyses duplication` uses the same `duplication-findings` gate.
+
+See [Exit codes](/reference/exit-codes) for all shared exit codes.
+
+## Examples
+
+```bash
+# Match copies that differ in variable names
+fallow duplication --mode structural
+
+# Show the 10 highest-ranked clone groups
+fallow duplication --top 10
+
+# Inspect one clone group and its code
+fallow duplication --trace dup:1041f6d3f42424e8
+
+# Fail if more than 5 percent of lines are duplicated
+fallow duplication --threshold 5
+
+# Report clone groups touching files changed since main
+fallow duplication --changed-since main
+
+# Save a baseline, then fail only on new clone groups
+fallow duplication --save-baseline fallow-baselines/duplication.json
+fallow duplication --baseline fallow-baselines/duplication.json --fail-on-findings
+```
+
+## Related
+
+- [Duplication](/analysis/duplication): what a clone group is and when to extract one.
+- [`fallow similar-code`](/cli/similar-code): finding functions with similar intent in different code.
+- [`fallow audit`](/cli/audit): checking clone groups introduced by a change.
