@@ -30,6 +30,7 @@ The samples on this page come from a small demo project, shortened by removing w
 
 - **Paths.** All paths are relative to the project root and use `/` separators.
 - **`kind`.** Every envelope includes a `kind` field identifying its shape. Branch on `kind` instead of checking which fields are present.
+- **`protocol_version`.** All envelopes share this version. It increments when the shared contract changes in a breaking way, for example the shape of a `findings` entry.
 - **`schema_version`.** Each envelope has its own `schema_version`, independent of fallow's `version` and of other envelopes. It increments when a field is renamed, retyped, or removed, when a required enum adds a value, or when a finding adds a required field.
 - **Sections of `audit` and the combined run.** Each section of these envelopes has its own `schema_version`. The value equals the `schema_version` of the standalone envelope with the same shape. A change in a section changes only the version of that section. The top-level `schema_version` changes only when a top-level field changes, for example `verdict`, `summary` or `attribution`. If you read only top-level fields, check the top-level version. If you read a section, check the version of that section.
 - **New fields.** Adding an optional field does not change `schema_version`. Ignore unrecognized fields in your parser.
@@ -43,9 +44,14 @@ Most envelopes share these top-level fields:
 | Field | Content |
 |:--|:--|
 | `kind` | Output kind identifier, such as `"dead-code"`. |
-| `schema_version` | Schema version for this envelope (number or string, depending on the command). |
+| `protocol_version` | Version of the contract that all envelopes share. |
+| `schema_version` | Version of this envelope. |
 | `version` | The fallow version that produced the output. |
 | `elapsed_ms` | Analysis duration in milliseconds. |
+| `exit_code` | The exit code of the run. See [Exit codes](/reference/exit-codes). |
+| `findings` | All findings of the run. See [Findings and actions](#actions). |
+| `summary` | Counts for the run. `by_rule` gives the number of findings for each rule code, and `total_findings` gives the total. |
+| `type_aware` | `enabled` tells if [type-aware analysis](/analysis/type-aware) ran. `version` is the version of the type checker package, or `null`. |
 | `gate_outcomes` | One entry per [gate](/concepts/findings#gates) evaluated during the run. See [Gate outcomes](#gate-outcomes). |
 | `request_outcomes` | One entry per scoping flag requested (such as `--changed-since`), with `status` showing whether it was `applied`. |
 | `workspace_diagnostics` | Project-level notices and config file problems that are not findings. See [Workspace diagnostics](#workspace-diagnostics). |
@@ -54,14 +60,16 @@ Most envelopes share these top-level fields:
 
 ### Findings and actions {#actions}
 
-Findings are grouped into arrays by issue type, such as `unused_exports`. Most findings include these fields:
+`findings` is one array for all rules. Each entry has the same shape:
 
 | Field | Content |
 |:--|:--|
-| `path`, `line`, `col` | File path and source location of the finding. |
-| `finding_id` | Stable identifier for the finding, such as `dc1:unused-export:b650995c7b5b87c1`. |
-| `effective_severity` | Active rule severity for this file: `error` or `warn`. |
+| `rule` | The rule code, such as `unused-export`. Filter on this field to select a rule. |
+| `finding_id` | Stable identifier for the finding, such as `dc1:unused-export:b650995c7b5b87c1`. For a clone group, it is the [handle](/analysis/duplication). |
+| `severity` | Active rule severity for this file: `error` or `warn`. In `fallow security`, it is the review priority: `high`, `medium`, or `low`. |
+| `location` | `path`, `line`, and `col` of the finding. |
 | `actions` | Available fixes and suppressions for this finding. |
+| `details` | The fields of this rule, such as `export_name` for `unused-export`. |
 
 Each entry in `actions` has `type`, `auto_fixable`, and `description`. `auto_fixable` is specific to the individual finding: the same `type` can be auto-fixable on one finding and manual on another. Suppression actions include the comment to insert in `comment`. [`fallow fix`](/cli/fix) applies actions where `auto_fixable` is `true`.
 
@@ -80,9 +88,9 @@ An `add-to-config` action resolves a finding by adding an entry to the config fi
 
 `next_steps` is separate from per-finding `actions`. Each entry has `{ id, command, reason }`, and `command` is always read-only. Possible `id` values are `setup`, `impact-report`, `trace-unused-export`, `trace-clone`, `complexity-breakdown`, `scope-workspaces`, `audit-changed`, and `recheck-baseline`. Through MCP, map `id` to the matching MCP tool instead of running `command` in a shell. `command` is formatted as a single POSIX shell command: project values (paths, export names, branch names) are single-quoted if they contain spaces or shell metacharacters. Trace steps use `--trace=<file>:<export>` syntax so a target starting with `-` is not parsed as a flag. Steps whose values contain line breaks are omitted.
 
-- `setup` (`fallow agent install --dry-run`) appears only outside CI, on projects with findings and no config file. It stops appearing once a config file exists or after `fallow init --decline`.
-- `impact-report` (`fallow impact`) appears at most once per week when local [Impact tracking](/cli/impact) is enabled and has non-zero counts. It can appear even on a clean run.
-- `recheck-baseline` appears when a scoped run loads a baseline that it cannot evaluate accurately. Its command rechecks the baseline across the entire project. See [Baseline staleness](/cli/baselines#baseline-staleness).
+- `setup` (`fallow setup agent install --dry-run`) appears only outside CI, on projects with findings and no config file. It stops appearing once a config file exists or after `fallow init --decline`.
+- `impact-report` (`fallow project impact`) appears at most once per week when local [Impact tracking](/cli/project-impact) is enabled and has non-zero counts. It can appear even on a clean run.
+- `recheck-baseline` appears when a scoped run loads a baseline that it cannot evaluate accurately. Its command rechecks the baseline across the entire project. See [Baseline staleness](/cli/config-baselines#baseline-staleness).
 
 ### Gate outcomes {#gate-outcomes}
 
@@ -95,7 +103,7 @@ An `add-to-config` action resolves a finding by adding an entry to the config fi
 | `observed` | Measured value, if the gate checks a metric. |
 | `threshold`, `threshold_label` | Configured limit and human-readable threshold label. |
 
-A gate causes exit code 1 only when `status` is `fail` and `enforced` is `true`. With JSON output, the bare `fallow` command reports failed gates with `enforced: false` unless you pass `--fail-on-issues`.
+A gate causes exit code 1 only when `status` is `fail` and `enforced` is `true`. The gates apply in each output format. Pass `--no-findings-gate` to report findings without a failed run: the failed gate then has `enforced: false`.
 
 ### Workspace diagnostics {#workspace-diagnostics}
 
@@ -115,7 +123,7 @@ Some diagnostic kinds include additional fields:
 |:--|:--|
 | `production-excluded-file-imported` | In [production mode](/concepts/production-mode), a built-in production pattern excluded a source file that a production file imports. `pattern` is the verbatim built-in pattern, `file_count` is the total number of matching files, `files` lists the first five paths relative to the project root in path order, and `path` is the first file. Fallow emits one entry per pattern with `degrades_analysis: true`. |
 | `public-package-candidate` | A workspace package appears to be published (`package.json` is not `"private": true` and declares `exports`, `main`, or `module`), has findings on its entry exports or members, and is not listed in [`publicPackages`](/configuration/workspaces#public-packages). Includes `package` (package name), `findings` (count of those findings), and `path` (package directory). Informational only. |
-| `inert-flag` | A CLI flag had no effect on this run. Includes `flag`, `analysis`, and `reason`. If a config key disabled the analysis, `key` specifies that key (for example, `duplicates.enabled` for `--dupes-baseline`). |
+| `inert-flag` | A CLI flag had no effect on this run. Includes `flag`, `analysis`, and `reason`. If a config key disabled the analysis, `key` specifies that key (for example, `duplication.enabled`). |
 | `env-value-ignored` | An environment variable (such as `FALLOW_PRODUCTION*`) had an invalid value and was ignored. Includes `name`; the value itself is never included. |
 | `config-file-shadowed` | Two config files exist in the same directory. `used` is the file fallow loaded and `ignored` is the other file. |
 | `config-file-name-unrecognized` | The project root contains a near-miss config file name (such as `fallow.jsonc`) and no recognized config file. Includes `name` and `path`, with `degrades_analysis: true`. Fallow emits one entry per matching file, and emits none if `--config` is passed. |
@@ -123,7 +131,7 @@ Some diagnostic kinds include additional fields:
 | `build-output-entry-unmapped` | A build output entry in `package.json` maps to no analyzed source file, so fallow can report its real source file as unused. `field` is the `package.json` field (`main`, `module`, `source`, `browser`, `bin` or `exports`) and `entry` is the target as written. Fallow records it only for a package with unused files and only when the config has no `entry` pattern. Findings and exit codes do not change. |
 | `unknown-security-category` | `security.categories` contains an unrecognized category. `id` is the unknown category name. |
 
-In human-readable output, inert flags, ignored environment variables, and near-miss config file names appear as a single `Note:` line, suppressed by `--quiet`. `fallow audit --format json` includes a top-level `workspace_diagnostics` array when any notice is present. MCP tools return these notices in `warnings`, and the language server writes them to its log. To inspect every effective setting and where it came from, run [`fallow config --resolved`](/cli/config#show-the-settings-of-a-run).
+In human-readable output, inert flags, ignored environment variables, and near-miss config file names appear as a single `Note:` line, suppressed by `--quiet`. `fallow audit --format json` includes a top-level `workspace_diagnostics` array when any notice is present. MCP tools return these notices in `warnings`, and the language server writes them to its log. To inspect every effective setting and where it came from, run [`fallow config show --resolved`](/cli/config-show#show-the-settings-of-a-run).
 
 ## Errors {#errors}
 
@@ -131,6 +139,9 @@ If a command fails with `--format json`, stdout contains an error object and the
 
 ```json
 {
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "error": true,
   "message": "the git worktree has 1 uncommitted path: package-lock.json",
   "exit_code": 2,
@@ -147,11 +158,11 @@ If a command fails with `--format json`, stdout contains an error object and the
 |:--|:--|
 | `dead-code` | `fallow dead-code`. See [Dead code](#dead-code). |
 | `dead-code-grouped` | `fallow dead-code --group-by <mode>` |
-| `dupes` | `fallow dupes`. See [Duplication](#dupes). |
+| `duplication` | `fallow duplication`. See [Duplication](#dupes). |
 | `health` | `fallow health`. See [Health](#health). |
 | `combined` | `fallow` (no subcommand). See [Combined run](#combined). |
 | `audit` | `fallow audit`. See [Audit](#audit). |
-| `audit-brief` | `fallow audit --brief` and `fallow review` |
+| `audit-brief` | `fallow audit --brief` |
 | `architecture` | `fallow architecture`. See [Architecture](#architecture). |
 | `architecture-grouped` | `fallow architecture --group-by <mode>` |
 | `security` | `fallow security`. See [Security](#security). |
@@ -159,22 +170,27 @@ If a command fails with `--format json`, stdout contains an error object and the
 | `feature-flags` | `fallow flags`. See [Feature flags](#flags). |
 | `mutation` | `fallow mutation`. See [Mutation testing](#mutation). |
 | `mutation-plan`, `mutation-inspect`, `mutation-tasks` | `fallow mutation --plan`, `fallow mutation inspect`, `fallow mutation tasks` |
+| `mutation-claims`, `mutation-laws`, `mutation-verify-tests` | `fallow mutation claims`, `fallow mutation laws`, `fallow mutation verify-tests` |
 | `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear` | `fallow similar-code` and its subcommands |
-| `list-boundaries` | `fallow list --boundaries`. See [List](#list). |
-| `list-workspaces` | `fallow workspaces` |
-| `explain` | `fallow explain <issue-type>`. See [Explain](#explain). |
+| `fix` | `fallow fix`. See [JSON output of `fallow fix`](/cli/fix#output). |
+| `guard` | `fallow guard` |
+| `baselines-prune` | `fallow config baselines prune` |
+| `project-info` | `fallow project info`. See [Project information](#list). |
+| `list-boundaries` | `fallow project boundaries`. See [Project information](#list). |
+| `list-workspaces` | `fallow project workspaces` |
+| `explain` | `fallow explain <rule>`. See [Explain](#explain). |
 | `inspect_target` | `fallow inspect` |
-| `trace` | `fallow dead-code --trace` and other trace options |
-| `trace-error` | `fallow trace-error` |
-| `impact`, `impact-cross-repo` | `fallow impact`, `fallow impact --all` |
-| `decision-surface` | `fallow decision-surface` |
-| `suppression-inventory` | `fallow suppressions` |
+| `trace` | `fallow trace`, `fallow dead-code --trace`, and other trace options |
+| `trace-error` | `fallow trace error` |
+| `impact`, `impact-cross-repo` | `fallow project impact`, `fallow project impact --all` |
+| `decision-surface` | `fallow audit --decisions` |
+| `suppression-inventory` | `fallow project suppressions` |
 | `doctor` | `fallow doctor` |
-| `type-aware-status` | `fallow type-aware status` |
+| `type-aware-status` | `fallow setup type-aware status` |
 | `coverage-setup`, `coverage-analyze` | `fallow coverage setup`, `fallow coverage analyze` |
 | `review-envelope` | `--format review-github` and `--format review-gitlab` |
 | `review-reconcile` | `fallow ci reconcile-review` |
-| `review-walkthrough-guide`, `review-walkthrough-validation` | `fallow review --walkthrough-guide`, `fallow review --walkthrough-file` |
+| `review-walkthrough-guide`, `review-walkthrough-validation` | `fallow audit --brief --walkthrough-guide`, `fallow audit --brief --walkthrough-file` |
 
 `--format codeclimate` writes a top-level JSON array without an envelope, as required by the Code Climate specification.
 
@@ -184,31 +200,49 @@ If a command fails with `--format json`, stdout contains an error object and the
 
 | Field | Content |
 |:--|:--|
-| `total_issues` | Total number of findings across all arrays. |
+| `total_findings` | Total number of findings. |
+| `findings` | One entry per finding, in the [shared shape](#actions). |
 | `entry_points` | Count of entry points grouped by discovery source. |
-| `summary` | Count of findings per issue type. |
-| `unused_files`, `unused_exports`, `unused_dependencies`, and other issue arrays | One array per issue type, with one object per finding. |
-| `stale_suppressions` | Suppressions that match no finding. `origin` describes the comment or tag; `origin.kind_known: false` indicates an unrecognized issue type token. |
+| `summary` | `by_rule`, `total_findings`, and one count per issue type under a plural key, such as `unused_exports`. |
 | `cascade_hidden` | Count of findings inside unused files omitted from the report. Omitted when 0. With `--group-by`, this field appears only at the root, not per group. SARIF reports the same count in `runs[0].properties.cascadeHidden`. See [`showCascade`](/reference/config-rules#showcascade). |
-| `baseline`, `baseline_deltas`, `baseline_staleness` | Present only when running with `--baseline`. `baseline_staleness` reports how well the baseline still matches the project, sharing fields across dead code, duplication, and health (`scope_reasons`, `gate_trips`, `unrecognised_format`, `saved_by`, `format`). See [Baseline staleness](/cli/baselines#baseline-staleness). |
+| `baseline`, `baseline_deltas`, `baseline_staleness` | Present only when running with `--baseline`. `baseline_staleness` reports how well the baseline still matches the project, sharing fields across dead code, duplication, and health. See [Baseline staleness](/cli/config-baselines#baseline-staleness). |
+
+A `stale-suppression` finding describes the comment or tag in `details.origin`. `details.origin.kind_known: false` indicates an unrecognized rule code.
 
 ```json
 {
   "kind": "dead-code",
-  "schema_version": 13,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
-  "elapsed_ms": 186,
-  "total_issues": 6,
-  "unused_exports": [
+  "elapsed_ms": 36,
+  "total_findings": 7,
+  "gate_outcomes": {
+    "error-severity-findings": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 7.0,
+      "threshold_label": "error"
+    }
+  },
+  "next_steps": [
     {
-      "path": "src/lib/format.ts",
-      "export_name": "formatPercent",
-      "is_type_only": false,
-      "line": 3,
-      "col": 13,
-      "span_start": 103,
-      "is_re_export": false,
+      "id": "trace-unused-export",
+      "command": "fallow dead-code --trace src/lib/format.ts:formatPercent",
+      "reason": "verify an export is truly unused before deleting"
+    },
+  ],
+  "exit_code": 1,
+  "findings": [
+    {
+      "rule": "unused-export",
       "finding_id": "dc1:unused-export:b650995c7b5b87c1",
+      "severity": "error",
+      "location": {
+        "path": "src/lib/format.ts",
+        "line": 3,
+        "col": 13
+      },
       "actions": [
         {
           "type": "remove-export",
@@ -222,94 +256,102 @@ If a command fails with `--format json`, stdout contains an error object and the
           "comment": "// fallow-ignore-next-line unused-export"
         }
       ],
-      "effective_severity": "error"
+      "details": {
+        "path": "src/lib/format.ts",
+        "export_name": "formatPercent",
+        "is_type_only": false,
+        "line": 3,
+        "col": 13,
+        "span_start": 103,
+        "is_re_export": false,
+        "effective_severity": "error"
+      }
     },
-  "gate_outcomes": {
-    "error-severity-findings": {
-      "status": "fail",
-      "enforced": true,
-      "observed": 6.0,
-      "threshold_label": "error"
-    }
-  },
-  "next_steps": [
-    {
-      "id": "trace-unused-export",
-      "command": "fallow dead-code --trace src/lib/format.ts:formatPercent",
-      "reason": "verify an export is truly unused before deleting"
-    },
-  ],
-  "_meta": {
-    "telemetry": {
-      "analysis_run_id": "run_d7b2f098153aa420"
-    }
+  "type_aware": {
+    "enabled": false,
+    "version": null
   }
 }
 ```
 
 SARIF exposes the `cascade_hidden` count in `runs[].properties.cascadeHidden`, and human and Markdown outputs print it as a note.
 
-With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` contains the findings for each group.
+With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` has one entry for each group: `key`, `total_findings`, and `findings`.
 
 ## Duplication {#dupes}
 
-`fallow dupes --format json`:
+`fallow duplication --format json`:
 
 | Field | Content |
 |:--|:--|
-| `clone_groups` | One object per [clone group](/analysis/duplication): `instances`, `token_count`, `line_count`, `fingerprint`, `spread`, `actions`. |
+| `findings` | One `code-duplication` entry per [clone group](/analysis/duplication). `details` has `instances`, `token_count`, `line_count`, `fingerprint`, and `spread`. Invalid [range markers](/configuration/suppression#suppressing-one-clone-with-a-range) are `invalid-suppression-marker` entries. |
+| `near_clone_groups` | Near-miss clone groups from `--near`. They do not count for `stats` or the gates. |
 | `clone_families` | One object per set of files sharing clone groups: `files`, `groups`, `suggestions`, `actions`. |
 | `stats` | Totals across all analyzed code, even when `--top` truncates the arrays. |
-| `clone_groups_shown`, `clone_groups_omitted` | Count of groups included in `clone_groups` and count omitted by `--top`. |
+| `clone_groups_shown`, `clone_groups_omitted` | Count of clone groups included in `findings` and count omitted by `--top`. |
 | `clone_families_shown`, `clone_families_omitted` | Same counts for `clone_families`. |
-| `range_marker_problems` | Invalid or unmatched [range markers](/configuration/suppression#suppressing-one-clone-with-a-range). |
 
-`fingerprint` is the group's [handle](/analysis/duplication), such as `dup:f42424e8`. Each instance includes a `fragment` field containing the source text; pass `--no-fragments` to omit it.
+`finding_id` and `details.fingerprint` are the group's [handle](/analysis/duplication), such as `dup:1041f6d3f42424e8`. Each instance includes a `fragment` field containing the source text; pass `--no-fragments` to omit it. `--summary` omits `findings`, `clone_families`, and `near_clone_groups`.
 
 ```json
 {
-  "kind": "dupes",
-  "schema_version": 10,
+  "kind": "duplication",
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
-  "elapsed_ms": 28,
-  "clone_groups": [
-    {
-      "instances": [
-        {
-          "file": "src/reports/export.ts",
-          "start_line": 3,
-          "end_line": 19,
-          "start_col": 31,
-          "end_col": 1,
-        },
-        {
-          "file": "src/utils/summary.ts",
-          "start_line": 7,
-          "end_line": 23,
-          "start_col": 27,
-          "end_col": 1,
-        }
-      ],
-      "token_count": 210,
-      "line_count": 17,
-      "fingerprint": "dup:f42424e8",
-      "spread": 2,
+  "elapsed_ms": 19,
   "stats": {
-    "total_files": 8,
+    "total_files": 9,
     "files_with_clones": 2,
-    "total_lines": 170,
+    "total_lines": 179,
     "duplicated_lines": 34,
-    "total_tokens": 1334,
+    "total_tokens": 1388,
     "duplicated_tokens": 210,
     "clone_groups": 1,
     "clone_families": 1,
     "clone_instances": 2,
-    "duplication_percentage": 20.0
+    "duplication_percentage": 18.994413407821227
   },
   "clone_groups_shown": 1,
   "clone_groups_omitted": 0,
   "clone_families_shown": 1,
   "clone_families_omitted": 0,
+  "exit_code": 0,
+  "findings": [
+    {
+      "rule": "code-duplication",
+      "finding_id": "dup:1041f6d3f42424e8",
+      "severity": "warn",
+      "location": {
+        "path": "src/reports/export.ts",
+        "line": 3,
+        "col": 31
+      },
+      "details": {
+        "instances": [
+          {
+            "file": "src/reports/export.ts",
+            "start_line": 3,
+            "end_line": 19,
+            "start_col": 31,
+            "end_col": 1
+          },
+          {
+            "file": "src/utils/summary.ts",
+            "start_line": 7,
+            "end_line": 23,
+            "start_col": 27,
+            "end_col": 1
+          }
+        ],
+        "token_count": 210,
+        "line_count": 17,
+        "fingerprint": "dup:1041f6d3f42424e8",
+        "spread": 2,
+        "effective_severity": "warn"
+      }
+    }
+  ],
 ```
 
 ## Health {#health}
@@ -318,8 +360,8 @@ With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` contains t
 
 | Field | Content |
 |:--|:--|
-| `findings` | One object per function exceeding a complexity threshold: `cyclomatic`, `cognitive`, `crap`, `severity` (severity band), `effective_severity` (rule severity), `actions`. |
-| `summary` | File and function counts, active thresholds, and finding counts per severity band. |
+| `findings` | One entry per exceeded limit: `high-cyclomatic-complexity`, `high-cognitive-complexity`, `high-crap-score`, and the other health rules. One function can have more than one entry. `details` has `name`, `cyclomatic`, `cognitive`, `crap`, and `severity` (the complexity band). |
+| `summary` | File and function counts, active thresholds, finding counts per complexity band, and `by_rule`. |
 | `health_score` | Project [health score](/analysis/health), letter grade, and penalty breakdown. |
 | `vital_signs` | Project-wide metrics. |
 | `file_scores` | [Maintainability index](/analysis/health) and per-file scores. |
@@ -330,82 +372,111 @@ With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` contains t
 ```json
 {
   "kind": "health",
-  "schema_version": 14,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
-  "elapsed_ms": 56,
-  "findings": [
-    {
-      "path": "src/services/customers.ts",
-      "name": "classifyCustomer",
-      "line": 9,
-      "col": 32,
-      "cyclomatic": 23,
-      "cognitive": 32,
-      "line_count": 39,
-      "param_count": 1,
-      "exceeded": "all",
-      "severity": "critical",
+  "elapsed_ms": 32,
   "summary": {
     "files_analyzed": 16,
     "functions_analyzed": 24,
     "functions_above_threshold": 1,
+    "by_rule": {
+      "high-cognitive-complexity": 1,
+      "high-crap-score": 1,
+      "high-cyclomatic-complexity": 1
+    },
+    "total_findings": 3
+  },
   "health_score": {
     "formula_version": 4,
-    "score": 60.8,
+    "score": 59.9,
     "grade": "C",
   "gate_outcomes": {
     "health-findings": {
-      "status": "fail",
+      "status": "pass",
       "enforced": true,
-      "observed": 1.0,
+      "observed": 0.0,
       "threshold_label": "error"
     }
   },
+  "exit_code": 0,
+  "findings": [
+    {
+      "rule": "high-cyclomatic-complexity",
+      "finding_id": "f1:high-cyclomatic-complexity:be9ee871e08e642c",
+      "severity": "warn",
+      "location": {
+        "path": "src/services/customers.ts",
+        "line": 9,
+        "col": 32
+      },
+      "details": {
+        "path": "src/services/customers.ts",
+        "name": "classifyCustomer",
+        "line": 9,
+        "col": 32,
+        "cyclomatic": 23,
+        "cognitive": 32,
+        "line_count": 39,
+        "param_count": 1,
+        "exceeded": "cyclomatic",
+        "severity": "critical",
+        "effective_severity": "warn",
+        "crap": 552.0,
 ```
 
 ## Combined run {#combined}
 
-`fallow --format json` combines dead code, duplication, and health results into a single envelope:
+`fallow --format json` combines dead code, architecture, duplication, and health results into a single envelope:
 
 | Field | Content |
 |:--|:--|
-| `check` | Dead code results, using the [Dead code](#dead-code) shape with its own `schema_version`. |
-| `dupes` | Duplication results, using the [Duplication](#dupes) shape with its own `schema_version`. |
+| `dead_code` | Dead code results, using the [Dead code](#dead-code) shape with its own `schema_version`. |
+| `architecture` | Architecture results, using the [Architecture](#architecture) shape with its own `schema_version`. |
+| `duplication` | Duplication results, using the [Duplication](#dupes) shape with its own `schema_version`. |
 | `health` | Health results, using the [Health](#health) shape with its own `schema_version`. |
+| `summary` | `by_rule` and `total_findings` across all sections. |
 | `skipped` | Analyses skipped during the run, with the reason for each. |
 | `gate_outcomes` | Combined gates from all enabled sections. |
+
+Each section has its own `findings` array. The root has no `findings` array.
 
 ```json
 {
   "kind": "combined",
-  "schema_version": 16,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
-  "elapsed_ms": 199,
+  "elapsed_ms": 58,
   "gate_outcomes": {
     "error-severity-findings": {
       "status": "fail",
-      "enforced": false,
-      "observed": 6.0,
+      "enforced": true,
+      "observed": 7.0,
       "threshold_label": "error"
     },
     "health-findings": {
-      "status": "fail",
-      "enforced": false,
-      "observed": 1.0,
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
       "threshold_label": "error"
     }
   },
-  "check": {
-    "schema_version": 13,
-    "version": "3.59.1",
-    "elapsed_ms": 169,
-    "total_issues": 6,
-  "dupes": {
-    "schema_version": 10,
-    "clone_groups": [
-  "health": {
-    "schema_version": 14,
+  "duplication": {
+    "schema_version": 1,
     "findings": [
+  "health": {
+    "schema_version": 1,
+    "findings": [
+  "exit_code": 1,
+  "dead_code": {
+    "schema_version": 1,
+    "total_findings": 7,
+    "findings": [
+  "architecture": {
+    "schema_version": 1,
+    "total_findings": 0,
+    "findings": [],
 ```
 
 ## Audit {#audit}
@@ -418,29 +489,38 @@ With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` contains t
 | `verdict` | `pass`, `warn`, or `fail`. |
 | `changed_files_count` | Number of changed files in scope. |
 | `base_ref`, `base_description`, `head_sha` | Comparison base reference, human description, and head commit SHA. |
-| `summary` | Finding counts for each analysis. |
+| `summary` | Finding counts for each analysis, plus `by_rule` and `total_findings`. |
 | `attribution` | Breakdown of introduced versus inherited findings per analysis. |
-| `dead_code`, `duplication`, `complexity` | Per-analysis findings within the changed files. Each section has its own `schema_version`: the version of the [Dead code](#dead-code), [Duplication](#dupes) or [Health](#health) envelope. |
+| `dead_code`, `architecture`, `duplication`, `health` | Per-analysis findings within the changed files. Each section has its own `schema_version`: the version of the [Dead code](#dead-code), [Architecture](#architecture), [Duplication](#dupes) or [Health](#health) envelope. |
 | `diff_risk` | Findings about the diff itself, such as weakened tests. Omitted if empty. |
-| `policy_changes` | Changes of `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`, and the `sealed` flag of each config source between the base and the head config. See [Policy changes](#policy-changes). Omitted if empty. |
+| `policy_changes` | Changes of gate settings, sealed config sources and policies between the base and the head config. See [Policy changes](#policy-changes). Omitted if empty. |
 | `workspace_changes` | New workspace packages in `workspace_package_added`, and new internal workspace dependencies in `workspace_dependency_added`. Each entry is a `<manifest>::<name>` key. A dependency is internal when its range uses the `workspace:` protocol or names a workspace package. The object is advisory and does not change the verdict or the exit code. Omitted if empty. |
 
 ```json
 {
   "kind": "audit",
-  "schema_version": 15,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
   "command": "audit",
-  "verdict": "warn",
+  "verdict": "fail",
   "changed_files_count": 2,
   "base_ref": "main",
-  "base_description": "local main",
-  "head_sha": "87067c4",
-  "elapsed_ms": 224,
+  "head_sha": "116c001",
+  "elapsed_ms": 198,
+  "summary": {
+    "by_rule": {
+      "code-duplication": 1,
+      "unused-export": 1,
+      "unused-type": 1
+    },
+    "total_findings": 3
+  },
   "attribution": {
     "gate": "new-only",
     "worsened": "warn",
-    "dead_code_introduced": 0,
+    "dead_code_introduced": 2,
+    "dead_code_inherited": 0,
     "duplication_introduced": 1,
     "duplication_inherited": 0,
     "styling_introduced": 0,
@@ -450,14 +530,18 @@ With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` contains t
   },
   "gate_outcomes": {
     "audit-verdict": {
-      "status": "warn",
+      "status": "fail",
       "enforced": true
     }
   },
+  "dead_code": {
+    "schema_version": 1,
+    "total_findings": 2,
+    "findings": [
   "duplication": {
-    "clone_groups": [
-  "complexity": {
-    "findings": [],
+    "schema_version": 1,
+    "findings": [
+  "exit_code": 1,
 ```
 
 ### Policy changes {#policy-changes}
@@ -466,14 +550,15 @@ Each `policy_changes` record compares one value between the base and the head co
 
 | Field | Content |
 |:--|:--|
-| `key` | `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`, or `sealed`. |
+| `key` | `audit.failOnWeakening`, `audit.gate`, `audit.failOnFindings`, `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules`, or `overrides`. |
 | `base_path`, `head_path` | The config file that sets the value on each side, relative to the root. `null` when no readable source sets it. |
 | `before`, `after` | The value as the config file spells it. `null` when no source sets it, or when Fallow cannot read it. |
 | `base_known`, `head_known` | `false` when Fallow cannot read the value on that side. |
 | `classification` | `relaxed`, `edited`, or `unknown`. |
+| `witness` | For a relaxed policy: the first site that the base policy reports and that the head policy allows or reports at a lower severity. Optional. |
 | `evidence` | The change in short form, for example `audit.failOnWeakening: - test-weakened, + suppression-added`. Free text; do not parse it. |
 
-A change is `relaxed` when it removes a kind from `audit.failOnWeakening` (also when it adds another kind), moves `audit.gate` from `all` to `new-only`, turns `audit.failOnWarnings` from `true` to `false`, or removes the `sealed` flag of a source. `true` in `audit.failOnWeakening` arms every kind, so a list of the current kinds relaxes it. Each `relaxed` record gives a `policy-relaxed` [weakening signal](/cli/audit#weakening).
+A change is `relaxed` when it removes a kind from `audit.failOnWeakening` (also when it adds another kind), moves `audit.gate` from `all` to `new-only`, turns `audit.failOnFindings` from `true` to `false`, or removes the `sealed` flag of a source. `true` in `audit.failOnWeakening` arms every kind, so a list of the current kinds relaxes it. Each `relaxed` record gives a `policy-relaxed` [weakening signal](/cli/audit#weakening).
 
 A change is `unknown` when an `extends` source that Fallow cannot read, such as an `npm:` package, can set the value, and the change can alter that source: a new order of `extends` entries, or a changed `package.json`, lockfile, `.npmrc`, or patch. Fallow does not compare the content behind such a source. Every other change, such as a stricter value, is `edited`. A reorder of a list or a new format of the file gives no record.
 
@@ -481,27 +566,29 @@ A change is `unknown` when an `extends` source that Fallow cannot read, such as 
 
 ## Architecture {#architecture}
 
-`fallow architecture --format json` uses the same top-level fields as [Dead code](#dead-code), with findings in architecture-specific arrays: `circular_dependencies`, `re_export_cycles`, `package_cycles`, `boundary_violations`, `boundary_coverage_violations`, `boundary_call_violations`, and `policy_violations`. Passing `--shared-state` adds a `shared_state` report field.
+`fallow architecture --format json` uses the same top-level fields as [Dead code](#dead-code). Its `findings` use the rules `circular-dependency`, `re-export-cycle`, `package-cycle`, `boundary-violation`, `boundary-coverage`, `boundary-call-violation`, and `policy-violation`. Passing `--shared-state` adds a `shared_state` report field.
 
-Each `boundary_violations` entry includes `from_path`, `to_path`, `from_zone`, `to_zone`, and `import_specifier`. Imports routed through a barrel file also include `via_path`, and imports targeting a non-public file include `reason: "internal_file"` and `public_files`. See [Boundary configuration](/configuration/boundaries).
+The `details` of a `boundary-violation` finding include `from_path`, `to_path`, `from_zone`, `to_zone`, and `import_specifier`. Imports routed through a barrel file also include `via_path`, and imports targeting a non-public file include `reason: "internal_file"` and `public_files`. See [Boundary configuration](/configuration/boundaries).
 
 ```json
 {
   "kind": "architecture",
-  "schema_version": 3,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
-  "elapsed_ms": 59,
-  "total_issues": 2,
-  "boundary_violations": [
+  "elapsed_ms": 26,
+  "total_findings": 2,
+  "exit_code": 0,
+  "findings": [
     {
-      "from_path": "src/reports/invoice.ts",
-      "to_path": "src/services/orders.ts",
-      "from_zone": "reports",
-      "to_zone": "services",
-      "import_specifier": "src/services/orders.ts",
-      "line": 1,
-      "col": 14,
+      "rule": "boundary-violation",
       "finding_id": "dc1:boundary-violation:48f7879d0efd6aba",
+      "severity": "warn",
+      "location": {
+        "path": "src/reports/invoice.ts",
+        "line": 1,
+        "col": 14
+      },
       "actions": [
         {
           "type": "refactor-boundary",
@@ -516,7 +603,16 @@ Each `boundary_violations` entry includes `from_path`, `to_path`, `from_zone`, `
           "comment": "// fallow-ignore-next-line boundary-violation"
         }
       ],
-      "effective_severity": "error"
+      "details": {
+        "from_path": "src/reports/invoice.ts",
+        "to_path": "src/services/orders.ts",
+        "from_zone": "reports",
+        "to_zone": "services",
+        "import_specifier": "src/services/orders.ts",
+        "line": 1,
+        "col": 14,
+        "effective_severity": "warn"
+      }
     },
 ```
 
@@ -527,33 +623,42 @@ Each `boundary_violations` entry includes `from_path`, `to_path`, `from_zone`, `
 | Field | Content |
 |:--|:--|
 | `config` | Configured and effective severity for each security rule, plus active categories. |
-| `security_findings` | One object per candidate: `kind`, `category`, `cwe`, `path`, `line`, `evidence`, `severity`, `trace`, `reachability`, `actions`. |
+| `findings` | One entry per candidate. `rule` is the security code, such as `dangerous-html`. `details` has `kind`, `category`, `cwe`, `evidence`, `trace`, and `reachability`. |
 | `unresolved_edge_files`, `unresolved_callee_sites` | Counts of files with unresolved edges and call sites that fallow could not resolve. |
 
-Passing `--summary` outputs `summary` without the findings arrays. Every security finding is a candidate that requires manual verification; see [Security](/analysis/security).
+Passing `--summary` outputs `summary` without the `findings` array. Every security finding is a candidate that requires manual verification; see [Security](/analysis/security).
 
-Each hop in `trace` has `path`, `line`, `col`, and `role`. Hops with `role: "secret-source"` also include `secret_reads`, with one `{ name, line, col }` entry per non-public environment variable read in that module. See [Client-server leak location and trace](/cli/security#client-server-leak-trace) for details.
+Each hop in `details.trace` has `path`, `line`, `col`, and `role`. Hops with `role: "secret-source"` also include `secret_reads`, with one `{ name, line, col }` entry per non-public environment variable read in that module. See [Client-server leak location and trace](/cli/security#client-server-leak-trace) for details.
 
 ```json
 {
   "kind": "security",
-  "schema_version": "8",
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
   "elapsed_ms": 73,
-  "security_findings": [
-    {
-      "finding_id": "016ae89b0e96180f",
-      "stable_finding_id": "sec1:f6797a2384c0b3fc",
-      "kind": "tainted-sink",
-      "category": "dangerous-html",
-      "cwe": 79,
-      "path": "src/services/render.ts",
-      "line": 2,
-      "col": 2,
-      "evidence": "Non-literal value assigned to el.innerHTML. Candidate for verification: confirm the value is not attacker-controlled, or is sanitized, before it reaches the DOM.",
-      "severity": "medium",
   "unresolved_edge_files": 0,
-  "unresolved_callee_sites": 9,
+  "unresolved_callee_sites": 4,
+  "findings": [
+    {
+      "rule": "dangerous-html",
+      "finding_id": "016ae89b0e96180f",
+      "severity": "medium",
+      "location": {
+        "path": "src/services/render.ts",
+        "line": 2,
+        "col": 2
+      },
+      "details": {
+        "stable_finding_id": "sec1:384fe7287c64237b",
+        "kind": "tainted-sink",
+        "category": "dangerous-html",
+        "cwe": 79,
+        "path": "src/services/render.ts",
+        "line": 2,
+        "col": 2,
+        "evidence": "Non-literal value assigned to el.innerHTML. Candidate for verification: confirm the value is not attacker-controlled, or is sanitized, before it reaches the DOM.",
+        "severity": "medium",
 ```
 
 ## Feature flags {#flags}
@@ -569,7 +674,8 @@ Each hop in `trace` has `path`, `line`, `col`, and `role`. Hops with `role: "sec
 ```json
 {
   "kind": "feature-flags",
-  "schema_version": 8,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
   "elapsed_ms": 57,
   "feature_flags": [
@@ -600,7 +706,8 @@ Each hop in `trace` has `path`, `line`, `col`, and `role`. Hops with `role: "sec
 ```json
 {
   "kind": "mutation",
-  "schema_version": "2",
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "3.59.1",
   "elapsed_ms": 371,
   "completion": {
@@ -640,13 +747,67 @@ Each hop in `trace` has `path`, `line`, `col`, and `role`. Hops with `role: "sec
       "killed_by": "src/math.test.ts::parseAmount > parses 1.00",
 ```
 
-## List {#list}
+## Structural decisions {#decisions}
 
-`fallow list --boundaries --format json` outputs `kind: "list-boundaries"`. Its `boundaries` object contains the resolved zones (after preset expansion, with `file_count` per zone) and boundary rules:
+[`fallow audit --decisions --format json`](/cli/audit#decisions) reports the structural decisions in a change.
+
+Each decision shows a bracketed category, a question, the structural cost after `trade-off:`, and (when ownership data identifies owners) the people to ask after `ask:`. `bus-factor 1` indicates a single owner for the file. When a change has no structural decisions, fallow prints `Decisions: none (no consequential structural decision in this change)`.
+
+Categories are `coupling-boundary` (a new import across zones), `public-api-contract` (a new, removed or changed public export), and `dependency` (a new package or major version bump). A decision for a changed export signature needs [type-aware analysis](/analysis/type-aware) on the base and the head. It anchors to the declaration of the first changed export. Fallow ranks decisions by the number of affected modules outside the change multiplied by a category weight. The output includes no [verdict](/concepts/changed-code) or recommendation.
+
+### Dependency decisions {#dependency-decisions}
+
+- Each `package.json` produces at most one decision for added packages and one for major version bumps, never one per package.
+- Moving from `0.x` to another minor version counts as a major version change.
+- Minor and patch updates do not create decisions, nor do ranges that do not start with a number (such as `workspace:`, `file:`, git, or tag ranges).
+- The importer count is the union across all packages in the decision, so a module importing two of them counts once.
+- For packages outside `dependencies`, the question specifies the section (`dev`, `optional`, or `peer`). A package listed in multiple sections uses its `dependencies` range and line.
+- The `deltas` in the [review brief](/cli/audit#review-brief-and-decision-surface) list every package in `dependency_added` (`<manifest>::<name>`) and `dependency_major_bumped` (`<manifest>::<name>@<from>-><to>`), even when the cap omits the decision.
+
+With `--format json`, the output includes these top-level fields:
+
+| Field | Content |
+|:--|:--|
+| `kind` | `"decision-surface"` |
+| `schema_version` | Version of this output format. |
+| `version` | Fallow version. |
+| `command` | `"decision-surface"` |
+| `decisions` | Ranked array of decision objects. |
+| `signal_count` | Total number of decisions found, including any above the cap. |
+| `truncated` | Present when the cap omitted decisions: `collapsed` (count) and `reason`. |
+
+The review brief (`fallow audit --brief --format json`) includes the same decisions in `decisions.decisions[]`, without `actions`. Alongside them, `decisions.emitted_signal_ids` lists every emitted id, including decisions omitted by the cap or a suppression. A [walkthrough judgment](/cli/audit-walkthrough#json-envelope) must cite one of these ids.
+
+Each decision contains these fields:
+
+| Field | Content |
+|:--|:--|
+| `signal_id` | Stable id for the decision (for example, `sig:efab2fe6cef7b663`). Identical trees produce the same id. |
+| `signal_key` | Value hashed to produce `signal_id` (for example, `package.json::uuid`). |
+| `previous_signal_id` | Previous id before the anchor file was renamed. Present only after a rename. |
+| `category` | `coupling-boundary`, `public-api-contract`, or `dependency`. |
+| `question` | The decision phrased as a question. |
+| `anchor_file`, `anchor_line` | File and line of the decision. Line `0` is the start of the file. |
+| `tradeoff` | Factual cost of the choice. |
+| `expert` | Owners to ask, or empty if no ownership data exists for the file. |
+| `bus_factor_one` | `true` when a single person owns the file. |
+| `internal_consumer_count` | Number of modules outside the change that depend on the anchor. Higher counts make the choice harder to undo. |
+| `blast`, `consequence` | Ranking inputs. Fallow sorts by `consequence`, highest first. |
+| `actions` | Includes `ask-expert` when `expert` is non-empty, and `suppress` with the comment to add (omitted for `dependency`). |
+
+Use `signal_id` as the key for review comments. After an anchor file rename, move the comment from `previous_signal_id` to the new id.
+
+To suppress a `coupling-boundary` or `public-api-contract` decision, add `// fallow-ignore-next-line decision-surface <category>` above its anchor. Because `dependency` decisions anchor in `package.json`, which does not support comments, they have no `suppress` action. Suppressed decisions are omitted from output. See [Suppression](/configuration/suppression) and the [JSON output reference](/reference/json-output) for all fields.
+
+## Project information {#list}
+
+`fallow project boundaries --format json` outputs `kind: "list-boundaries"`. Its `boundaries` object contains the resolved zones (after preset expansion, with `file_count` per zone) and boundary rules:
 
 ```json
 {
   "kind": "list-boundaries",
+  "protocol_version": 1,
+  "schema_version": 1,
   "boundaries": {
     "configured": true,
     "zone_count": 3,
@@ -668,22 +829,24 @@ Each hop in `trace` has `path`, `line`, `col`, and `role`. Hops with `role: "sec
       },
 ```
 
-Other `fallow list` flags return a plain object without `kind` or `schema_version`, containing only the requested fields: `plugins`, `files`, `file_count`, `entry_points`, `entry_point_count`, `workspaces`, `workspace_count`, and `workspace_diagnostics`. Each entry point includes `path` and `source`.
+`fallow project info` outputs `kind: "project-info"`. With a section flag such as `--plugins`, it contains only the requested fields: `plugins`, `files`, `file_count`, `entry_points`, `entry_point_count`, and `workspace_diagnostics`. Each entry point includes `path` and `source`.
 
 ## Explain {#explain}
 
-`fallow explain <issue-type> --format json` describes a single issue type. Its envelope omits `schema_version`:
+`fallow explain <rule> --format json` describes a single rule:
 
 ```json
 {
   "kind": "explain",
+  "protocol_version": 1,
+  "schema_version": 1,
   "id": "fallow/unused-export",
   "name": "Unused Exports",
   "summary": "Export is never imported",
-  "rationale": "Named exports that are never imported by any other module in the project. Includes both direct exports and re-exports through barrel files. The export may still be used locally within the same file.",
-  "example": "export const formatPrice = ... exists in src/money.ts, but no module imports formatPrice.",
-  "how_to_fix": "Remove the export or make it file-local. If it is public API, import it from an entry point or add an intentional suppression with context. To treat exported Effect schemas as type contracts, set effect.schemaExportsAsTypes: fallow then reports them as unused types.",
-  "docs": "https://fallow.tools/docs/explanations/dead-code/#unused-exports",
+  "rationale": "An export that nothing imports still looks like a public API, which discourages developers from changing or removing it. Any helper code used only by that export stays in the project too.",
+  "example": "`export const formatPrice = ...` is declared in `src/money.ts`, but no other module imports `formatPrice`.",
+  "how_to_fix": "Remove the export or make it file-local. If it is part of a public API, re-export it from an entry point or add a suppression comment with a reason. To treat exported Effect schemas as type contracts, enable `effect.schemaExportsAsTypes` so fallow reports them as unused types instead.",
+  "docs": "https://fallow.tools/docs/rules/unused-export/",
 ```
 
 ## JSON Schema {#schema}

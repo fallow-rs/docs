@@ -161,7 +161,7 @@ that a concept page owns.
 ```mdx
 ---
 title: "Duplication"
-description: "Find duplicated code with fallow dupes, decide which copies to merge, and set a limit for new copies."
+description: "Find duplicated code with fallow duplication, decide which copies to merge, and set a limit for new copies."
 icon: "clone"
 ---
 
@@ -262,8 +262,8 @@ No other page in `cli/` may use this order.
 
 ```mdx
 ---
-title: "fallow dupes"
-description: "Find the options, output fields and exit codes of fallow dupes."
+title: "fallow duplication"
+description: "Find the options, output fields and exit codes of fallow duplication."
 icon: "clone"
 ---
 
@@ -384,7 +384,7 @@ A generated block is a part of a page between two marker lines. The markers
 are MDX comments, because an HTML comment breaks the site build:
 
 ```mdx
-{/* generated:start cli-options dupes */}
+{/* generated:start cli-options duplication */}
 {/* generated:end */}
 ```
 
@@ -393,9 +393,9 @@ The generator replaces it and does not touch the rest of the page.
 
 | Block | Argument | Content |
 |:--|:--|:--|
-| `cli-synopsis` | The command path, for example `dupes` or `coverage upload-inventory` | The usage line in a `bash` code block. |
+| `cli-synopsis` | The command path, for example `duplication` or `coverage upload-inventory` | The usage line in a `bash` code block. |
 | `cli-options` | The command path | The positionals, then the options without a group, then one heading and table for each option group (`help_heading` in the contract). A group heading is one level below the last heading before the block: `###` under `## Options`, `####` under a `### <subcommand>` section. Its explicit id is `options-<group>` for a top-level command, and `<subcommand>-options-<group>` for a subcommand, for example `analyze-options-input`. Global options and hidden options stay out. The last `cli-options` block of a page ends with one line that links each group of the global options. |
-| `cli-subcommands` | The command path, or `fallow` for the list of all commands | One row for each subcommand. A row links to `/cli/<name>` for a top-level command, else to the heading `#<name>` on the same page. |
+| `cli-subcommands` | The command path, or `fallow` for the list of all commands | One row for each subcommand. A row links to `/cli/<name>` for a top-level command, to the child page for a command group, else to the heading `#<name>` on the same page. |
 | `cli-global-options` | None | One heading and table for each group of global options, with the id `options-<group>`, for example `options-scope`. |
 | `environment-variables` | Optional: one or more selectors, separated by spaces, for example `group:cache`, `FALLOW_COV` or `group:mcp !FALLOW_BIN`. A selector `group:<group>` matches the variables of one `group` of the contract. Any other selector is a name prefix. A selector after `!` excludes the variables that it matches. Without an including selector, the block starts from all variables. | The selected environment variables, with a "Default" column when a selected variable has a default. A selector that matches no variable stops the generator. On a page with more than one block, no variable can be in two blocks. On `configuration/environment.mdx`, and on a page with a block without an including selector, the blocks must together hold each variable. |
 | `mcp-tools` | None | One row for each tool of the MCP server: name, description and CLI equivalent. |

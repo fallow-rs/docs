@@ -2,7 +2,7 @@
 title: "Rules and severities"
 sidebarTitle: "Rules and severities"
 description: "Configure rule severities in your config file, override them for specific paths, and check default levels."
-keywords: ["rules", "severity", "error", "warn", "off", "overrides", "fallow rules", "rule severity", "complexity rules", "fail-on-issues"]
+keywords: ["rules", "severity", "error", "warn", "off", "overrides", "fallow rules", "rule severity", "complexity rules", "fail-on-findings"]
 icon: "scale-balanced"
 ---
 
@@ -10,7 +10,7 @@ In the demo project, `fallow dead-code` reports an [unused file](/rules/unused-f
 
 ## The `rules` object
 
-Each key is a rule name, and each value is a severity:
+Each key is a rule code or group. Each value sets a severity.
 
 | Severity | Effect |
 |:--|:--|
@@ -22,10 +22,10 @@ Each key is a rule name, and each value is a severity:
 // .fallowrc.json
 {
   "rules": {
-    "unused-files": "error",
-    "unused-exports": "warn",
-    "unused-types": "off",
-    "private-type-leaks": "warn"
+    "unused-file": "error",
+    "unused-export": "warn",
+    "unused-type": "off",
+    "private-type-leak": "warn"
   }
 }
 ```
@@ -33,13 +33,13 @@ Each key is a rule name, and each value is a severity:
 ```toml
 # fallow.toml
 [rules]
-unused-files = "error"
-unused-exports = "warn"
-unused-types = "off"
-private-type-leaks = "warn"
+unused-file = "error"
+unused-export = "warn"
+unused-type = "off"
+private-type-leak = "warn"
 ```
 
-Any rule you omit keeps its default severity. If you write an unknown rule name, fallow prints a warning on stderr and ignores the entry.
+Any rule you omit keeps its default severity. Check each key against the rule codes and groups before you run fallow.
 
 If you set all four demo rules to `warn`, `fallow dead-code` still prints every finding, but the summary line starts with `⚠` instead of `✗` and exits with code 0:
 
@@ -49,22 +49,40 @@ If you set all four demo rules to `warn`, `fallow dead-code` still prints every 
 
 ## Rule names {#available-rule-names}
 
-Most rule names are the plural form of their issue type (for example, `unused-exports` for `unused-export`), and most accept the other form (singular or plural) as an alias (such as `circular-dependency` for `circular-dependencies`). Every issue type page lists its exact key in the "Config key in `rules`" row. See [Issue types](/reference/issue-types) for every default severity and the [`rules` reference](/reference/config-rules#rules) for the full list of keys.
+Use the code from `findings[].rule` as the key in `rules` or `overrides[].rules`. Use the same code in a [suppression](/configuration/suppression#tokens) or with `fallow explain`. For example, `fallow explain sql-injection` describes the SARIF rule `fallow/sql-injection`.
+
+## Rule groups {#rule-groups}
+
+If the configuration sets a rule to `off`, `--only-rules` leaves it off. Fallow adds a note to human output and to `workspace_diagnostics` in JSON.
+
+Use a group to select several rules with `--only-rules` or `--skip-rules`. You can also use groups in suppression comments, `rules`, and `overrides[].rules`. Each member keeps its own code in reports. The usual file and line restrictions still apply to suppressions.
+
+| Group | Member codes |
+|:--|:--|
+| `complexity` | `high-cyclomatic-complexity`, `high-cognitive-complexity`, `high-crap-score`, `long-file` |
+| `coverage-gaps` | `untested-file`, `untested-export` |
+| `security-sinks` | All [sink codes](/cli/security#categories), including `sql-injection` and the [opt-in rules](/cli/security#opt-in-categories). |
+| `server-leaks` | `client-server-leak`, `server-only-import` |
+| `unused-deps` | `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency` |
+| `misplaced-deps` | `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production` |
+| `cycles` | `circular-dependency`, `re-export-cycle`, `package-cycle` |
+| `boundaries` | `boundary-violation`, `boundary-coverage`, `boundary-call-violation` |
+| `suppressions` | `stale-suppression`, `missing-suppression-reason` |
+
+An individual code takes precedence over a group in the same object, in either order. For example, the following configuration makes only the file length limit an error among the complexity rules.
+
+```json
+{
+  "rules": {
+    "long-file": "error",
+    "complexity": "warn"
+  }
+}
+```
 
 ## Defaults
 
-Unless listed in one of the groups below, every rule defaults to `error`:
-
-- `off`: opt-in checks you enable explicitly, including `private-type-leaks`, `deprecated-exports-in-use`, `unused-protected-class-members`, `absent-component-props`, `constant-parameters`, `prop-drilling`, `thin-wrapper`, `duplicate-prop-shape`, `coverage-gaps`, `feature-flags`, `require-suppression-reason`, `security-sink`, `security-client-server-leak`, `diverged-clone-sibling`, and `added-dependency`.
-- `warn`:
-  - `unused-dev-dependencies`, `unused-optional-dependencies`, `type-only-dependencies`, `test-only-dependencies`, and `dev-dependencies-in-production`.
-  - Framework rules (such as `unused-component-props` and `unused-store-members`) and Effect rules.
-  - Client and server directive rules, and styling rules (`css-*`).
-  - `unused-catalog-entries`, `empty-catalog-groups`, and `unused-dependency-overrides`.
-  - Active `fallow audit` change checks: `weakened-tests`, `added-suppression`, `test-only-branch`, and `introduced-clone-group`.
-  - `unlisted-binaries`, `unused-namespace-members`, `duplicate-export-aliases`, `re-export-cycle`, `package-cycle`, `stale-suppressions`, and `policy-violation`.
-
-Run `fallow config` to inspect the resolved `rules` object for your project after `extends` and defaults are applied.
+Run `fallow config show` to check the resolved settings for your project. Read `rules[].default_severity` in [`fallow schema`](/cli/schema) for the default on each command. For [security rules](/cli/security#per-path-severity), a group never enables `hardcoded-secret` or `secret-to-network`.
 
 ## Overrides {#overrides}
 
@@ -74,15 +92,15 @@ A top-level rule applies across the whole project, but individual folders often 
 
 These project-level rules read only their top-level severity, so overrides do not affect them:
 
-- `unused-dependencies`, `unused-dev-dependencies`, and `unused-optional-dependencies`: packages in `package.json` that no file imports.
-- `unlisted-dependencies`: packages imported by source files without an entry in `package.json`.
-- `unlisted-binaries`: binaries invoked from `package.json` scripts or process calls without an installed package providing them.
-- `type-only-dependencies`: production dependencies imported only for types.
-- `test-only-dependencies`: production dependencies imported only by test files.
-- `dev-dependencies-in-production`: development dependencies imported by production code.
-- `duplicate-exports`: export names declared in multiple files.
+- `unused-dependency`, `unused-dev-dependency`, and `unused-optional-dependency`: packages in `package.json` that no file imports.
+- `unlisted-dependency`: packages imported by source files without an entry in `package.json`.
+- `unlisted-binary`: binaries invoked from `package.json` scripts or process calls without an installed package providing them.
+- `type-only-dependency`: production dependencies imported only for types.
+- `test-only-dependency`: production dependencies imported only by test files.
+- `dev-dependency-in-production`: development dependencies imported by production code.
+- `duplicate-export`: export names declared in multiple files.
 - `re-export-cycle`: files that re-export each other in a loop.
-- `unused-catalog-entries`: catalog entries that no [workspace](/concepts/workspaces) package uses.
+- `unused-catalog-entry`: catalog entries that no [workspace](/concepts/workspaces) package uses.
 
 To ignore a specific package, add it to [`ignoreDependencies`](/reference/config-dead-code#ignoredependencies). To ignore a binary, add it to [`ignoreBinaries`](/reference/config-dead-code#ignorebinaries).
 
@@ -91,16 +109,16 @@ In this demo config, unused exports warn everywhere, are turned off under `src/l
 ```jsonc
 // .fallowrc.json
 {
-  "rules": { "unused-exports": "warn" },
+  "rules": { "unused-export": "warn" },
   "overrides": [
-    { "files": ["src/lib/**"], "rules": { "unused-exports": "off" } },
-    { "files": ["src/lib/format.ts"], "rules": { "unused-exports": "error" } }
+    { "files": ["src/lib/**"], "rules": { "unused-export": "off" } },
+    { "files": ["src/lib/format.ts"], "rules": { "unused-export": "error" } }
   ]
 }
 ```
 
 ```bash
-npx fallow dead-code --unused-exports
+npx fallow dead-code --only-rules unused-export
 ```
 
 ```text
@@ -110,7 +128,7 @@ npx fallow dead-code --unused-exports
   src/services/orders.ts
     :18 cancelOrder
   Exported symbols with no known consumers
-  https://fallow.tools/docs/explanations/dead-code/#unused-exports
+  https://fallow.tools/docs/rules/unused-export/
 
 ✗ 2 exports (0.03s)
 ```
@@ -118,7 +136,7 @@ npx fallow dead-code --unused-exports
 The re-export in `src/lib/index.ts` is hidden by the first override. `formatPercent` stays at `error` and fails the run, while `cancelOrder` inherits the top-level `warn`.
 
 - Overrides apply in array order: if two entries match the same file and rule, the later entry wins.
-- An override cannot enable a rule that is `off` at the top level. Enable the rule at the top level first, then set it to `off` for the files you want to skip.
+- A security override can enable an individual rule for a path. See [Severity for each path](/cli/security#per-path-severity).
 
 Fallow reports [override rules with no effect](/configuration/overview#override-rules-with-no-effect) and [override globs that match no file](/configuration/overview#override-globs-that-match-no-file). See the [`overrides` reference](/reference/config-rules#overrides) for full details.
 
@@ -126,45 +144,42 @@ Fallow reports [override rules with no effect](/configuration/overview#override-
 
 Because development dependencies do not ship, [production mode](/concepts/production-mode) adjusts a few dependency rules automatically:
 
-- `unused-dev-dependencies` and `unused-optional-dependencies` are turned `off`.
-- `type-only-dependencies` (default `warn`) runs only in production mode.
-- `test-only-dependencies` runs only outside production mode.
+- `unused-dev-dependency` and `unused-optional-dependency` are turned `off`.
+- `type-only-dependency` (default `warn`) runs only in production mode.
+- `test-only-dependency` runs only outside production mode.
 
 ## Complexity rules {#complexity-rules}
 
-Complexity checks separate detection from enforcement. Health limits (such as `health.maxCyclomatic`) decide whether a function produces a finding, while `complexity-cyclomatic`, `complexity-cognitive`, `complexity-crap`, and `complexity-file-lines` decide whether that finding fails the run.
+Health limits such as `health.maxCyclomatic` determine which findings fallow reports. The [`complexity` group](#rule-groups) sets the severity for these findings. Set a code separately to change the severity for one limit.
 
-- A rule set to `warn` keeps the finding in the report, exits `fallow health` with code 0, and gives `fallow audit` a `warn` [verdict](/concepts/changed-code).
-- A rule set to `off` omits the finding from the report.
-- When a function crosses multiple limits, the strictest matching rule applies.
-- In JSON output, `effective_severity` reports the rule severity, while `severity` reports the complexity band (`moderate`, `high`, or `critical`).
+Fallow reports each threshold separately. A function above both the cyclomatic and cognitive limits has two findings. Read `findings[].rule` for the code and `details.severity` for the complexity band.
 
-- Rules run before `fallow health --min-severity`, so a `warn` finding does not fail the run even when its band meets or exceeds `--min-severity`.
-- Passing `--fail-on-issues` (or `--ci`) makes `warn` complexity findings fail `fallow health` and bare `fallow`.
-- `complexity-crap: "off"` hides [CRAP](/analysis/health) findings only, whereas `health.maxCrap: 0` also removes CRAP signals from file scores.
+- By default, `fallow health` reports complexity findings as `warn`. These findings can give `fallow audit` a `warn` [verdict](/concepts/changed-code).
+- Set a rule to `error` to make its findings fail `fallow health`.
+- Set a rule to `off` to omit its findings. For example, `high-crap-score: "off"` hides [CRAP](/analysis/health) findings. The setting `health.maxCrap: 0` also removes CRAP signals from file scores.
+- Fallow checks the rule severity before it applies `--min-severity`. A `warn` finding alone does not fail the run when its band meets this limit.
 
-After you turn a complexity rule `off`, save your health [baseline](/concepts/changed-code) again, so that it drops the stale entries for removed findings.
+After you disable a complexity rule, save your health [baseline](/concepts/changed-code) again to remove stale entries.
 
 ## Change the result for one run
 
 To run a stricter or narrower check in CI or locally without editing the config file, use CLI flags:
 
-- `--fail-on-issues` (included in `--ci`) fails the run on `warn` findings as well. `fallow audit` ignores it and uses its own verdict.
-- An issue type filter such as `--unused-deps` does not enable a rule that is `off`; fallow prints a [requested rule that is off](/configuration/overview#requested-rules-that-are-off) warning instead.
-- Opt-in `fallow dead-code` filters such as `--private-type-leaks`, `--deprecated-exports-in-use`, `--unused-protected-class-members`, `--absent-component-props`, `--constant-parameters`, `--namespace-escapes`, and `--test-only-exports` temporarily enable their rule at `warn` even when `off` in the config file.
+- `--fail-on-findings` (included in `--ci`) fails the run on `warn` findings as well. In `fallow audit`, it fails the verdict on the `warn` findings that the gate counts.
+- Select a rule or group with `--only-rules`. For example, run `fallow architecture --only-rules cycles`.
 
 See [Exit codes](/reference/exit-codes) for the full list.
 
 ## Levels in CI formats {#levels-in-ci-formats}
 
-Rule severities (including `overrides`) also determine how findings render in CI formats. Complexity findings use their `complexity-*` rule severity, not their complexity band.
+Fallow uses the rule severity for CI output. A complexity band measures the size of the problem.
 
 | Rule severity | `github-annotations` | SARIF | CodeClimate |
 |:--|:--|:--|:--|
 | `error` | `::error` | `error` | `major` |
 | `warn` | `::warning` | `warning` | `minor` |
 
-Under the default rules, a `moderate` complexity finding renders as `::error` in GitHub annotations and `error` in SARIF because it fails the run. Every JSON finding records its `effective_severity`, which `fallow report --from` preserves when re-rendering a saved report.
+Check the effective rule severity before you compare a CI annotation with a complexity band.
 
 ## Related
 

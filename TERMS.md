@@ -33,10 +33,10 @@ rule.
 | barrel file | A file that exports names from other files again. | `concepts/entry-points` | index file (for the concept), re-export hub, facade |
 | plugin | The part of fallow that knows one framework or tool. Fallow turns it on when the project depends on that package. | `concepts/plugins` | preset, integration, adapter, framework support |
 | finding | One problem that fallow reports at one place: a file, a line, a name or a package. | `concepts/findings` | issue (for one problem), result, error, warning, violation |
-| issue type | The kind of a finding, for example `unused-files` or `unused-exports`. Each finding has one issue type. | `concepts/findings` | check, category, finding type, rule (for the kind) |
+| issue type | The kind of a finding, for example `unused-file` or `unused-export`. Each finding has one issue type. | `concepts/findings` | check, category, finding type, rule (for the kind) |
 | rule | The entry in the `rules` config that sets the severity of one issue type. | `concepts/findings` | lint rule, policy, check |
 | severity | The level that a rule gives an issue type: `error`, `warn` or `off`. | `concepts/findings` | level, priority, importance |
-| gate | A condition that makes a command exit with code 1, for example a threshold or `--fail-on-issues`. | `concepts/findings` | blocker, guard, CI check, quality gate |
+| gate | A condition that makes a command exit with code 1, for example a threshold or `--fail-on-findings`. | `concepts/findings` | blocker, guard, CI check, quality gate |
 | baseline | A saved file of the current findings. With it, fallow reports only the findings that the file does not hold. | `concepts/changed-code` | snapshot, allowlist, ignore file |
 | clone group | One block of code that exists in two or more places. | `analysis/duplication` | clone, duplicate, copy, code clone |
 | instance | One place that holds the code of a clone group. | `analysis/duplication` | copy, occurrence, duplicate, clone |
