@@ -13,7 +13,7 @@ Authenticate Cloudflare Workers to Fallow Cloud `POST /v1/ingest` with Cloudflar
 Cloudflare issues short-lived, 5-minute `ES256` or `RS256` OIDC JWTs from `https://oidc.cloudflare.com/accounts/<ACCOUNT_ID>`. Fallow Cloud verifies each token against your linked Worker record before it accepts coverage payloads.
 
 - **Organization-bound audience.** Fallow Cloud requires the audience `https://api.fallow.cloud/orgs/<ORG_ID>`. Copy this value from **Settings > Cloudflare** in the Fallow dashboard. The audience binds every token cryptographically to your organization.
-- **Production deployments only.** Fallow Cloud accepts only tokens with `sub` equal to `worker:<WORKER_ID>` and `execution` equal to `"deployed"`. Fallow Cloud rejects Worker Previews (`worker:<WORKER_ID>:preview:<PREVIEW_ID>`) and `/federated` tokens so preview traffic does not pollute production coverage.
+- **Production and optional preview links.** Production links accept tokens with `sub` equal to `worker:<WORKER_ID>` and `execution` equal to `"deployed"`. Optional preview links accept Worker Previews (`worker:<WORKER_ID>:preview:<PREVIEW_ID>`, `execution: "preview"`), force `environment: "preview"` and `coverageOrigin: "preview"`, and exclude preview traffic from production verdicts. Fallow Cloud rejects `/federated` tokens and unlinked preview tokens.
 - **Strict ingest scope.** Each token authorizes `POST /v1/ingest` only, and only for the single repository linked to that Worker.
 
 ## Setup
@@ -37,37 +37,38 @@ Setup takes four steps: find your Worker identifiers, add the OIDC binding, link
 
    Replace `<ORG_ID>` with the organization ID from **Settings > Cloudflare** in the Fallow dashboard.
 
-3. Open **Settings > Cloudflare** in the Fallow dashboard and link your Worker. Provide the `accountId`, `workerId`, and target `repo` (this calls `POST /v1/integrations/cloudflare/worker-links`).
+3. Open **Settings > Cloudflare** in the Fallow dashboard and link your Worker. Provide the `accountId`, `workerId`, target `repo`, and optional `mode` (`"production"` by default, or `"preview"` for Worker Previews). This calls `POST /v1/integrations/cloudflare/worker-links`.
 
-4. Configure `@fallow-cli/beacon/cloudflare` with `oidcToken: env.FALLOW_OIDC`. Pass either `oidcToken` or `apiKey`, never both.
+4. Instrument your Worker bundle at build time with Istanbul counters (for example `@fallow-cli/beacon/coverage-plugin` with `oxc-coverage-instrument`) so `globalThis.__coverage__` is populated at runtime.
+
+5. Wrap your Worker entry with `withCloudflareCoverage` from `@fallow-cli/beacon/cloudflare` and pass `oidcToken: env.FALLOW_OIDC`. Pass either `oidcToken` or `apiKey`, never both.
 
 ### Direct mode
 
-In direct mode, each Worker isolate obtains a token from `env.FALLOW_OIDC` and posts coverage batches directly to Fallow Cloud:
+In direct mode, each Worker isolate obtains a token from `env.FALLOW_OIDC` and posts coverage batches directly to Fallow Cloud. Use `withCloudflareCoverage` so the beacon is created once per isolate instead of once per request (constructing a beacon inside `fetch` resets snapshot state and overcounts hits):
 
 ```ts
-import { createCloudflareBeacon } from "@fallow-cli/beacon/cloudflare";
+import { withCloudflareCoverage } from "@fallow-cli/beacon/cloudflare";
 
 interface Env {
   FALLOW_OIDC?: { getToken(): Promise<string> };
   GIT_SHA: string;
 }
 
-export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const beacon = createCloudflareBeacon({
-      oidcToken: env.FALLOW_OIDC,
-      endpoint: "https://api.fallow.cloud",
-      projectId: "your-org/your-repo",
-      commitSha: env.GIT_SHA,
-      coverageOrigin: "production",
-    });
-
-    const response = await handleRequest(request);
-    beacon.recordRequest(ctx);
-    return response;
+export default withCloudflareCoverage(
+  {
+    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+      return handleRequest(request);
+    },
   },
-};
+  (env: Env) => ({
+    oidcToken: env.FALLOW_OIDC,
+    projectId: "your-org/your-repo",
+    commitSha: env.GIT_SHA,
+    runtimeSurface: "worker",
+    coverageOrigin: "production",
+  }),
+);
 ```
 
 ### Relay mode with FallowCoverageRelay
@@ -79,34 +80,54 @@ For high-traffic Workers, use `FallowCoverageRelay` so isolates push deltas to o
 - `FallowCoverageRelay` obtains a fresh token from `env.FALLOW_OIDC` on each alarm flush.
 - On a `401` or `403` response, `FallowCoverageRelay` pauses the OIDC target for 30 minutes instead of stopping permanently. Fixing a missing or mismatched link in the Fallow dashboard recovers automatically without redeploying the Worker.
 
-Export `FallowCoverageRelay` from your Worker entry and pass both `oidcToken` and `relay` to `createCloudflareBeacon`:
+Add the `durable_objects` binding and a `new_sqlite_classes` migration to `wrangler.jsonc`:
+
+```jsonc
+{
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "FALLOW_COVERAGE_RELAY",
+        "class_name": "FallowCoverageRelay"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "fallow-coverage-relay",
+      "new_sqlite_classes": ["FallowCoverageRelay"]
+    }
+  ]
+}
+```
+
+Export `FallowCoverageRelay` from your Worker entry and pass both `oidcToken` and `relay` to `withCloudflareCoverage`:
 
 ```ts
-import { createCloudflareBeacon } from "@fallow-cli/beacon/cloudflare";
+import { withCloudflareCoverage } from "@fallow-cli/beacon/cloudflare";
 export { FallowCoverageRelay } from "@fallow-cli/beacon/cloudflare-relay";
 
 interface Env {
   FALLOW_OIDC?: { getToken(): Promise<string> };
-  FALLOW_RELAY: DurableObjectNamespace;
+  FALLOW_COVERAGE_RELAY: DurableObjectNamespace;
   GIT_SHA: string;
 }
 
-export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const beacon = createCloudflareBeacon({
-      oidcToken: env.FALLOW_OIDC,
-      relay: env.FALLOW_RELAY,
-      endpoint: "https://api.fallow.cloud",
-      projectId: "your-org/your-repo",
-      commitSha: env.GIT_SHA,
-      coverageOrigin: "production",
-    });
-
-    const response = await handleRequest(request);
-    beacon.recordRequest(ctx);
-    return response;
+export default withCloudflareCoverage(
+  {
+    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+      return handleRequest(request);
+    },
   },
-};
+  (env: Env) => ({
+    oidcToken: env.FALLOW_OIDC,
+    relay: env.FALLOW_COVERAGE_RELAY,
+    projectId: "your-org/your-repo",
+    commitSha: env.GIT_SHA,
+    runtimeSurface: "worker",
+    coverageOrigin: "production",
+  }),
+);
 ```
 
 `FallowCoverageRelay` reads `env.FALLOW_OIDC` by default. If you choose a different binding name, subclass `FallowCoverageRelay` and pass `{ oidcToken: env.YOUR_BINDING }` to `super(state, env, options)`.

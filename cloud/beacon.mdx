@@ -10,7 +10,7 @@ Once your service or browser app is serving real traffic, static analysis can't 
 
 Jump to the setup for your runtime below, then confirm your first ingest arrives.
 
-In HTTP mode, the beacon needs three values to start: an API key, a project ID, and the Fallow Cloud endpoint. If the API key or endpoint is missing or empty, the beacon doesn't start and reports `transport-misconfigured` to `onRuntimeMismatch` (or logs it with `console.error` if you didn't pass that callback).
+In HTTP mode, the beacon needs an API key and a project ID to start. Node.js and Cloudflare Workers default `endpoint` to `https://api.fallow.cloud`, while browser beacons also require `endpoint`. If a required field is missing or empty, the beacon does not start and reports `transport-misconfigured` to `onRuntimeMismatch` (or logs it with `console.error` when you pass no callback).
 
 ## Browser setup
 
@@ -32,6 +32,7 @@ const beacon = createBrowserBeacon({
   projectId: "your-org/your-repo",
   commitSha: import.meta.env.VITE_GIT_SHA,
   coverageOrigin: "production",
+  runtimeSurface: "browser",
 });
 
 beacon.start();
@@ -69,6 +70,7 @@ const beacon = createNodeBeacon({
   projectId: "your-org/your-repo",
   commitSha: process.env.GIT_SHA,
   coverageOrigin: "production",
+  runtimeSurface: "server",
 });
 
 beacon.start();
@@ -80,31 +82,43 @@ process.on("SIGTERM", async () => {
 });
 ```
 
-The Node beacon uses its first snapshot as an internal baseline without uploading it. Calling `flush()` before exit makes sure the final counts reach Fallow Cloud.
+The Node beacon uploads its first observation, including boot-time hits. `endpoint` defaults to `https://api.fallow.cloud` when omitted. Call `flush()` before exit so the final counts reach Fallow Cloud.
 
 If `globalThis.__coverage__` contains Istanbul counters, the Node beacon reads those automatically instead of V8 coverage; pass `coverageSource: "v8"` or `coverageSource: "istanbul"` to lock one in explicitly.
 
-Keep a full `fallow_live_k1_` key on the server only. Bun and Deno require build-time Istanbul instrumentation because their V8 coverage capture is unavailable or incomplete.
+Use a scoped server ingest key (`fallow_srv_k1_`) for server beacons instead of a full-access `fallow_live_k1_` key. A server ingest key authorizes `POST /v1/ingest` only, including server-bound signals, and must stay on the server. Bun and Deno require build-time Istanbul instrumentation because their V8 coverage capture is unavailable or incomplete.
 
 Both V8 coverage and Istanbul counters add per-request CPU cost. Check [Performance and overhead](/cloud/beacon-performance) for measured numbers across runtimes and modes.
 
 ## Cloudflare Workers setup
 
-On Cloudflare Workers, import `createCloudflareBeacon` from `@fallow-cli/beacon/cloudflare` and record requests inside `ctx.waitUntil`:
+On Cloudflare Workers, wrap your Worker entry with `withCloudflareCoverage` from `@fallow-cli/beacon/cloudflare` so the beacon binds to `env` once per isolate and flushes inside `ctx.waitUntil`:
 
 ```ts
-import { createCloudflareBeacon } from "@fallow-cli/beacon/cloudflare";
+import { withCloudflareCoverage } from "@fallow-cli/beacon/cloudflare";
 
-const beacon = createCloudflareBeacon({
-  oidcToken: env.FALLOW_OIDC,
-  endpoint: "https://api.fallow.cloud",
-  projectId: "your-org/your-repo",
-  commitSha: env.GIT_SHA,
-  coverageOrigin: "production",
-});
+interface Env {
+  FALLOW_OIDC?: { getToken(): Promise<string> };
+  GIT_SHA: string;
+}
+
+export default withCloudflareCoverage(
+  {
+    async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+      return handleRequest(request);
+    },
+  },
+  (env: Env) => ({
+    oidcToken: env.FALLOW_OIDC,
+    projectId: "your-org/your-repo",
+    commitSha: env.GIT_SHA,
+    runtimeSurface: "worker",
+    coverageOrigin: "production",
+  }),
+);
 ```
 
-Pass `oidcToken` as the keyless alternative to `apiKey` (the two options are mutually exclusive). See [Cloudflare Workers OIDC authentication](/cloud/cloudflare) for `oidc_tokens` bindings, dashboard linking, and `FallowCoverageRelay` setup.
+`endpoint` defaults to `https://api.fallow.cloud` when omitted. Pass `oidcToken` as the keyless alternative to `apiKey` (the two options are mutually exclusive). See [Cloudflare Workers OIDC authentication](/cloud/cloudflare) for Istanbul build instrumentation, `oidc_tokens` bindings, dashboard linking, and `FallowCoverageRelay` setup.
 
 ## Verify the first ingest
 
@@ -121,7 +135,7 @@ Ingest processing is asynchronous, so expect a brief delay between the `202` res
 If none of those signals show up, walk through this checklist in order:
 
 1. `endpoint` is exactly `https://api.fallow.cloud`.
-2. Browser code uses an ingest-only key (`fallow_pub_k1_`) and server code uses a full key (`fallow_live_k1_`).
+2. Browser code uses an ingest-only key (`fallow_pub_k1_`) and server code uses a server ingest key (`fallow_srv_k1_`) or a live key (`fallow_live_k1_`).
 3. The environment variable is actually populated in the production build or runtime process.
 4. `projectId` is stable and unique per repository or service.
 5. Browser bundles contain Istanbul counters, or Node launched with `NODE_V8_COVERAGE`.
