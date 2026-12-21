@@ -20,26 +20,27 @@ Setup takes six steps: connect Vercel, install the packages, instrument your bui
 
    ```bash
    npm install @fallow-cli/beacon @vercel/functions
-   npm install --save-dev oxc-coverage-instrument fallow
+   npm install --save-dev oxc-coverage-instrument@0.22.0 fallow
    ```
 
-3. Add the Babel plugin to `.babelrc.json` (merging with any existing Babel config and adjusting `include` to match your source folders):
+3. Add the Turbopack loader rule to `next.config`. This requires Next.js 16 with Turbopack (the default `next build`); building with `--webpack` ignores the rule and reports no coverage:
 
-   ```json
-   {
-     "presets": ["next/babel"],
-     "plugins": [
-       ["oxc-coverage-instrument/babel", {
-         "compat": null,
-         "include": ["app/**/*.{js,jsx,ts,tsx}", "src/**/*.{js,jsx,ts,tsx}", "lib/**/*.{js,ts}"]
-       }]
-     ]
-   }
+   ```js
+   export default {
+     turbopack: {
+       rules: {
+         "*.{js,jsx,ts,tsx}": {
+           condition: { all: ["node", "production", { not: "foreign" }] },
+           loaders: ["@fallow-cli/beacon/next-loader"],
+         },
+       },
+     },
+   };
    ```
 
-   Setting `compat: null` preserves inferred function names so runtime hits match the static CLI inventory (default Istanbul compatibility mode makes arrow functions anonymous).
+   The `node` condition restricts instrumentation to server code, so no source paths or function names reach `.next/static`. Remove `.babelrc.json` if you added one for Babel instrumentation.
 
-4. Register the beacon in your root `instrumentation.ts` (merged with any existing `register` logic; this keeps the default Turbopack build intact):
+4. Register the beacon and export `onRequestError` in your root `instrumentation.ts` (merged with any existing `register` logic):
 
    ```ts
    export const register = async (): Promise<void> => {
@@ -56,6 +57,8 @@ Setup takes six steps: connect Vercel, install the packages, instrument your bui
        endpoint: process.env.FALLOW_ENDPOINT ?? "https://api.fallow.cloud",
      });
    };
+
+   export { onRequestError } from "@fallow-cli/beacon/errors";
    ```
 
 5. Wrap your Vercel build command (for example, `next build`):
@@ -64,11 +67,11 @@ Setup takes six steps: connect Vercel, install the packages, instrument your bui
    fallow-vercel-build --project-id "$FALLOW_PROJECT_ID" -- next build
    ```
 
-   `fallow-vercel-build` runs your app build first, preserves build failures, and logs a warning if the inventory upload fails after a passing production build. It authenticates via Vercel OIDC using the Vercel deployment ID and `VERCEL_GIT_COMMIT_SHA`, so you don't need a separate GitHub Actions workflow. Note that OIDC verifies the Vercel project and environment, not the build artifacts or reported SHA itself.
+   `fallow-vercel-build` runs your app build first, preserves build failures, and logs a warning if an upload fails after a passing production build. It authenticates via Vercel OIDC using the Vercel deployment ID and `VERCEL_GIT_COMMIT_SHA`, uploads your static function inventory, and uploads server source maps under `.next/server` that reference project code automatically. Note that OIDC verifies the Vercel project and environment, not the build artifacts or reported SHA itself.
 
 6. Deploy to production, send traffic, and verify the project status under Settings.
 
-A few pilot limitations to keep in mind: shallow Git checkouts can leave churn unknown, observations flush after completed responses (so cancelled requests or hit deadlines can drop hits), and source-map harvesting isn't automatic yet.
+Keep two pilot limitations in mind: shallow Git checkouts can leave churn unknown, and observations flush after completed responses (so cancelled requests or hit deadlines can drop hits).
 
 Unlinking the project stops collection and tries to clean up integration-managed environment variables while preserving existing coverage history. Check the project status page if any variables need manual removal.
 
