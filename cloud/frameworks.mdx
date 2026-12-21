@@ -1,0 +1,696 @@
+---
+title: "Framework setup guides for the cloud beacon"
+sidebarTitle: "Framework guides"
+description: "Set up production coverage and route traffic for TanStack Start, Bun, Hono, Elysia, SvelteKit, Nuxt, Astro, Express, Fastify, NestJS and Koa."
+keywords: ["fallow beacon", "TanStack Start", "Bun", "Hono", "Elysia", "SvelteKit", "Nuxt", "Nitro", "Astro", "Express", "Fastify", "NestJS", "Koa", "fallowCoveragePlugin", "route traffic"]
+icon: "layer-group"
+---
+
+Each guide on this page sends two signals from your server to Fallow Cloud: the functions that ran, and the number of requests for each route pattern. The guides use `@fallow-cli/beacon` 0.16.0 or later.
+
+Do the [shared setup](#shared-setup) first, then go to the section of your framework.
+
+| Framework | Coverage source | Route traffic |
+|:--|:--|:--|
+| [TanStack Start](#tanstack-start) | `fallowCoveragePlugin` | `tanstackStartRoutes` |
+| [SvelteKit](#sveltekit) | `fallowCoveragePlugin` | `svelteKitRoutes` |
+| [Nuxt and Nitro](#nuxt) | `fallowCoveragePlugin` | `nitroRoutes` |
+| [Astro](#astro) | `fallowCoveragePlugin` | `trackRoute` in a middleware |
+| [Bun](#bun) with [Elysia](#elysia) | Istanbul preload | `elysiaRoutes` |
+| [Hono](#hono) on Node.js | V8 | `trackRoute` in a middleware, or `honoRoutes` on Hono 4 |
+| [Hono and Elysia on Cloudflare Workers](#cloudflare-workers) | `fallowCoveragePlugin` | Not covered |
+| [Express](#express), [Fastify](#fastify), [NestJS](#nestjs), [Koa](#koa) | V8 | `expressRoutes`, `fastifyRoutes`, `nestRoutes`, `koaRoutes` |
+
+These guides are for servers that keep running, except the Workers guide. For Next.js on Vercel, use [Next.js on Vercel](/cloud/vercel). For browser code, use the [browser setup](/cloud/beacon#browser-setup).
+
+## Shared setup
+
+1. In the Fallow dashboard, open **Settings > API keys** and create a server ingest key (`fallow_srv_k1_`). Limit the key to one repository.
+
+2. Set these variables in the runtime environment of your server. Do not set `FALLOW_INGEST_KEY` in the build environment, because some frameworks run server code during the build.
+
+   | Variable | Value |
+   |:--|:--|
+   | `FALLOW_INGEST_KEY` | The server ingest key. Never expose it to browser code. |
+   | `GIT_SHA` | The Git commit SHA of the deployed build. |
+
+3. Install the beacon:
+
+   ```bash
+   npm install @fallow-cli/beacon
+   ```
+
+4. Add this module to your server code. Each framework section says where to put it.
+
+   ```ts fallow.ts
+   import { createNodeBeacon } from "@fallow-cli/beacon";
+   import { createRouteUsage } from "@fallow-cli/beacon/routes";
+
+   export const config = {
+     enabled: Boolean(process.env.FALLOW_INGEST_KEY),
+     apiKey: process.env.FALLOW_INGEST_KEY,
+     endpoint: "https://api.fallow.cloud",
+     projectId: "your-org/your-repo",
+     commitSha: process.env.GIT_SHA,
+     coverageOrigin: "production",
+     runtimeSurface: "server",
+   } as const;
+
+   export const beacon = createNodeBeacon(config);
+   export const routes = createRouteUsage(config);
+
+   export const startFallow = (): void => {
+     beacon.start();
+     routes.start();
+   };
+
+   export const stopFallow = async (): Promise<void> => {
+     await Promise.all([beacon.flush(), routes.flush()]);
+     routes.stop();
+     await beacon.stop();
+   };
+   ```
+
+`createRouteUsage` has no default `endpoint`, so keep that field. `runtimeSurface` names the deployed runtime. When one repository deploys more than one server, give each server its own name, for example `api` and `web`.
+
+Fallow Cloud records the route traffic of a `fallow_pub_k1_` key as browser traffic and drops its CPU profiles. A server needs a `fallow_srv_k1_` key for these signals.
+
+## Build plugin
+
+TanStack Start, SvelteKit, Nuxt and Astro bundle the server code. For these frameworks, `fallowCoveragePlugin` adds Istanbul counters to the source files during the build. Install the instrumenter:
+
+```bash
+npm install --save-dev oxc-coverage-instrument@0.22.0
+```
+
+Set `FALLOW_SERVER_COVERAGE=true` in the environment of the production build. The configs below add no counters without it.
+
+Four rules apply to each config:
+
+- **Root.** `root` is the repository root, and each reported path is relative to it. The examples use the directory of the config file. In a monorepo, pass the path of the repository root.
+- **Server only.** The configs instrument the server build, so no counters reach the browser bundle.
+- **Source maps.** The framework changes the code before the plugin reads it. The plugin uses `getCombinedSourcemap()` to find the original lines and columns. Keep the source map option in each config: without it, the positions are those of the transformed code.
+- **File types.** The plugin removes query strings such as `?tsr-split=component` from the file path. It instruments JavaScript and TypeScript files only. It does not instrument functions inside `.svelte`, `.vue` and `.astro` files. Functions that these files import from `.ts` and `.js` files do count.
+
+The paths match the static inventory, so run `fallow coverage upload-inventory` without `--path-prefix`.
+
+## TanStack Start
+
+1. Add the plugin to `vite.config.ts`. This example uses the `nitro` plugin, which controls the server source maps:
+
+   ```ts vite.config.ts
+   import { fallowCoveragePlugin } from "@fallow-cli/beacon/coverage-plugin";
+   import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+   import viteReact from "@vitejs/plugin-react";
+   import { nitro } from "nitro/vite";
+   import { defineConfig } from "vite";
+
+   export default defineConfig({
+     plugins: [
+       nitro({ sourcemap: true }),
+       tanstackStart(),
+       viteReact(),
+       fallowCoveragePlugin({
+         root: import.meta.dirname,
+         environments: ["ssr"],
+         enabled: process.env.FALLOW_SERVER_COVERAGE === "true",
+       }),
+     ],
+   });
+   ```
+
+   Without the `nitro` plugin, set `environments: { ssr: { build: { sourcemap: true } } }` in the Vite config instead.
+
+2. Save the [shared module](#shared-setup) as `src/fallow.server.ts`. Add these lines at the end:
+
+   ```ts src/fallow.server.ts
+   startFallow();
+   process.once("SIGTERM", () => void stopFallow());
+   ```
+
+3. Add the route middleware to `src/start.ts`:
+
+   ```ts src/start.ts
+   import { tanstackStartRoutes } from "@fallow-cli/beacon/routes";
+   import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/react-start";
+   import { routes } from "./fallow.server";
+   import { getRouter } from "./router";
+
+   const fallowMiddleware = createMiddleware().server(
+     tanstackStartRoutes(routes, {
+       resolveRoute: ({ pathname }) => {
+         if (pathname === undefined) return null;
+         const [, , route] = getRouter().getMatchedRoutes(pathname);
+         return route?.fullPath;
+       },
+     }),
+   );
+
+   const csrfMiddleware = createCsrfMiddleware({
+     filter: (ctx) => ctx.handlerType === "serverFn",
+   });
+
+   export const startInstance = createStart(() => ({
+     requestMiddleware: [fallowMiddleware, csrfMiddleware],
+   }));
+   ```
+
+<Warning>
+  Keep `csrfMiddleware` in the list. TanStack Start adds its default CSRF check for server functions only when the app has no `src/start.ts`.
+</Warning>
+
+Keep `resolveRoute` too. TanStack Start gives a request middleware the path name but not the matched route, so without `resolveRoute` the counter skips each request.
+
+The server loads `src/start.ts` with the first request, and the beacon starts then.
+
+## SvelteKit
+
+This guide uses `@sveltejs/adapter-node`. It works with SvelteKit 2 and 3.
+
+1. Add the plugin and the source map option to `vite.config.ts`. Keep your current `sveltekit()` options:
+
+   ```ts vite.config.ts
+   import { fallowCoveragePlugin } from "@fallow-cli/beacon/coverage-plugin";
+   import { sveltekit } from "@sveltejs/kit/vite";
+   import { defineConfig } from "vite";
+
+   export default defineConfig({
+     environments: { ssr: { build: { sourcemap: true } } },
+     plugins: [
+       sveltekit(),
+       fallowCoveragePlugin({
+         root: import.meta.dirname,
+         exclude: [/(?:^|\/)\.svelte-kit\//],
+         environments: ["ssr"],
+         enabled: process.env.FALLOW_SERVER_COVERAGE === "true",
+       }),
+     ],
+   });
+   ```
+
+2. Save the [shared module](#shared-setup) as `src/lib/server/fallow.ts`.
+
+3. Start the beacon and count the routes in `src/hooks.server.ts`:
+
+   ```ts src/hooks.server.ts
+   import { svelteKitRoutes } from "@fallow-cli/beacon/routes";
+   import { routes, startFallow, stopFallow } from "./lib/server/fallow";
+
+   export const init = (): void => {
+     startFallow();
+     process.once("sveltekit:shutdown", () => void stopFallow());
+   };
+
+   export const handle = svelteKitRoutes(routes);
+   ```
+
+If you have a `handle` hook, combine both with `sequence(svelteKitRoutes(routes), yourHandle)` from `@sveltejs/kit/hooks`.
+
+## Nuxt and Nitro {#nuxt}
+
+This guide is for Nuxt 4, which uses Nitro 2.
+
+1. Add the plugin to `nuxt.config.ts`. Vite builds the `app/` directory and Nitro builds the `server/` directory, so both need the plugin:
+
+   ```ts nuxt.config.ts
+   import { fallowCoveragePlugin } from "@fallow-cli/beacon/coverage-plugin";
+
+   const coverage = fallowCoveragePlugin({
+     root: import.meta.dirname,
+     exclude: [/(?:^|\/)\.nuxt\//],
+     excludeEnvironments: ["client"],
+     enabled: process.env.FALLOW_SERVER_COVERAGE === "true",
+   });
+
+   export default defineNuxtConfig({
+     sourcemap: { server: true },
+     vite: { plugins: [coverage] },
+     nitro: { rollupConfig: { plugins: [coverage] } },
+   });
+   ```
+
+2. Save the [shared module](#shared-setup) as `server/utils/fallow.ts`.
+
+3. Add a Nitro plugin:
+
+   ```ts server/plugins/fallow.ts
+   import { nitroRoutes } from "@fallow-cli/beacon/routes";
+   import { routes, startFallow, stopFallow } from "../utils/fallow";
+
+   export default defineNitroPlugin((nitroApp) => {
+     startFallow();
+     nitroApp.hooks.hook("afterResponse", nitroRoutes(routes));
+     nitroApp.hooks.hook("close", stopFallow);
+   });
+   ```
+
+Each file in `server/api/` and `server/routes/` has its own route pattern. Nitro serves all Vue pages from one handler, so page requests count together as `/**`.
+
+## Astro
+
+This guide uses `@astrojs/node` in `standalone` mode. The beacon has no Astro hook, so a middleware calls `trackRoute` with the route pattern.
+
+1. Add the plugin and the source map option to `astro.config.mjs`:
+
+   ```js astro.config.mjs
+   import node from "@astrojs/node";
+   import { fallowCoveragePlugin } from "@fallow-cli/beacon/coverage-plugin";
+   import { defineConfig } from "astro/config";
+
+   export default defineConfig({
+     output: "server",
+     adapter: node({ mode: "standalone" }),
+     vite: {
+       build: { sourcemap: "hidden" },
+       plugins: [
+         fallowCoveragePlugin({
+           root: import.meta.dirname,
+           environments: ["ssr"],
+           enabled: process.env.FALLOW_SERVER_COVERAGE === "true",
+         }),
+       ],
+     },
+   });
+   ```
+
+   Astro also writes source maps for the browser bundle with this option. Delete the `.map` files in `dist/client` before you deploy if you do not want to publish them.
+
+2. Save the [shared module](#shared-setup) as `src/lib/fallow.ts`.
+
+3. Add the middleware:
+
+   ```ts src/middleware.ts
+   import { defineMiddleware } from "astro:middleware";
+   import { routes, startFallow, stopFallow } from "./lib/fallow";
+
+   startFallow();
+   process.once("SIGTERM", async () => {
+     await stopFallow();
+     process.exit(0);
+   });
+
+   export const onRequest = defineMiddleware(async (context, next) => {
+     const response = await next();
+     if (context.routePattern !== "/404") {
+       routes.trackRoute(context.routePattern, context.request.method, response.status);
+     }
+     return response;
+   });
+   ```
+
+## Bun
+
+Bun has no V8 coverage capture. A preload script adds Istanbul counters to each TypeScript file when Bun loads it.
+
+1. Install the instrumenter as a production dependency, because the preload runs in production:
+
+   ```bash
+   bun add @fallow-cli/beacon oxc-coverage-instrument@0.22.0
+   ```
+
+2. Add the preload script:
+
+   ```ts scripts/bun-preload-coverage.ts
+   import { relative } from "node:path";
+   import { plugin } from "bun";
+   import { instrument } from "oxc-coverage-instrument";
+
+   const root = process.cwd();
+   const skip = /[\\/]node_modules[\\/]|\.d\.ts$|\.(?:test|spec)\.tsx?$/;
+
+   if (process.env.FALLOW_SERVER_COVERAGE === "true") {
+     plugin({
+       name: "fallow-coverage",
+       setup(build) {
+         build.onLoad({ filter: /\.tsx?$/ }, async ({ path }) => {
+           const source = await Bun.file(path).text();
+           const loader = path.endsWith(".tsx") ? "tsx" : "ts";
+           if (skip.test(path)) return { loader, contents: source };
+           const { code } = instrument(source, relative(root, path), {
+             nameCallbackArguments: true,
+           });
+           return { loader, contents: code };
+         });
+       },
+     });
+   }
+   ```
+
+   The script reports paths relative to the working directory. When you start Bun from another directory than the repository root, change `root`.
+
+3. Save the [shared module](#shared-setup) as `src/fallow.ts`. `createNodeBeacon` finds the counters without more configuration.
+
+4. Call `startFallow()` after your modules load, and `stopFallow()` on `SIGTERM`. The [Elysia](#elysia) example shows both calls.
+
+5. Start the server with the preload:
+
+   ```bash
+   FALLOW_SERVER_COVERAGE=true bun --preload ./scripts/bun-preload-coverage.ts src/index.ts
+   ```
+
+## Elysia
+
+On Bun, do the [Bun](#bun) steps first. Then add the route hook before your routes:
+
+```ts src/index.ts
+import { elysiaRoutes } from "@fallow-cli/beacon/routes";
+import { Elysia } from "elysia";
+import { routes, startFallow, stopFallow } from "./fallow";
+
+const app = new Elysia()
+  .onAfterResponse({ as: "global" }, elysiaRoutes(routes))
+  .get("/api/orders/:id", ({ params }) => ({ id: params.id }))
+  .listen(3000);
+
+startFallow();
+
+process.on("SIGTERM", async () => {
+  await app.stop();
+  await stopFallow();
+  process.exit(0);
+});
+```
+
+## Hono
+
+This example runs Hono on Node.js. It works with Hono 4.8 or later and with Hono 5. Save the [shared module](#shared-setup) as `src/fallow.ts`, then add the middleware before your routes:
+
+```ts src/index.ts
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { matchedRoutes } from "hono/route";
+import { routes, startFallow, stopFallow } from "./fallow";
+
+const app = new Hono();
+app.use(async (c, next) => {
+  await next();
+  const route = matchedRoutes(c).findLast(({ handler }) => handler.length < 2);
+  routes.trackRoute(route?.path, c.req.method, c.res.status);
+});
+app.get("/api/orders/:id", (c) => c.json({ id: c.req.param("id") }));
+
+const server = serve({ fetch: app.fetch, port: 3000 }, () => startFallow());
+
+process.on("SIGTERM", () => {
+  server.close(async () => {
+    await stopFallow();
+    process.exit(0);
+  });
+});
+```
+
+The middleware skips handlers with two parameters, because Hono lists middleware and route handlers together.
+
+Start the server with [V8 coverage](#node-frameworks). On Bun, use the [Bun](#bun) preload instead.
+
+### The `honoRoutes` helper {#hono-routes}
+
+On Hono 4, the `honoRoutes` helper can replace the middleware. TypeScript needs a cast:
+
+```ts src/index.ts
+import { honoRoutes } from "@fallow-cli/beacon/routes";
+import type { MiddlewareHandler } from "hono";
+
+app.use(honoRoutes(routes) as MiddlewareHandler);
+```
+
+The helper counts requests without a matching route as `/*`. It counts nothing on Hono 5, because it reads `c.req.matchedRoutes`, which Hono 5 does not have.
+
+## Hono and Elysia on Cloudflare Workers {#cloudflare-workers}
+
+On Workers, `withCloudflareCoverage` replaces the shared module. It sends function coverage only.
+
+1. Do the steps in [Cloudflare Workers OIDC authentication](/cloud/cloudflare#setup) to link the Worker and add the `FALLOW_OIDC` binding.
+
+2. Install `@fallow-cli/beacon` and the [instrumenter](#build-plugin), then add the plugin to `vite.config.ts`:
+
+   ```ts vite.config.ts
+   import { cloudflare } from "@cloudflare/vite-plugin";
+   import { fallowCoveragePlugin } from "@fallow-cli/beacon/coverage-plugin";
+   import { defineConfig } from "vite";
+
+   export default defineConfig({
+     build: { sourcemap: true },
+     plugins: [
+       cloudflare(),
+       fallowCoveragePlugin({
+         root: import.meta.dirname,
+         excludeEnvironments: ["client"],
+         enabled: process.env.FALLOW_SERVER_COVERAGE === "true",
+       }),
+     ],
+   });
+   ```
+
+3. Wrap the Worker entry. For Hono:
+
+   ```ts src/index.ts
+   import { withCloudflareCoverage } from "@fallow-cli/beacon/cloudflare";
+   import { Hono } from "hono";
+
+   interface Env {
+     FALLOW_OIDC?: { getToken(): Promise<string> };
+     GIT_SHA: string;
+   }
+
+   const app = new Hono<{ Bindings: Env }>();
+   app.get("/api/orders/:id", (c) => c.json({ id: c.req.param("id") }));
+
+   export default withCloudflareCoverage(
+     {
+       fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
+     },
+     (env: Env) => ({
+       oidcToken: env.FALLOW_OIDC,
+       projectId: "your-org/your-repo",
+       commitSha: env.GIT_SHA,
+       coverageOrigin: "production",
+       runtimeSurface: "worker",
+     }),
+   );
+   ```
+
+   For Elysia, create the app with its Workers adapter. Pass `handler` as the first argument of `withCloudflareCoverage` and keep the second argument:
+
+   ```ts src/index.ts
+   import { Elysia } from "elysia";
+   import { CloudflareAdapter } from "elysia/adapter/cloudflare-worker";
+
+   const app = new Elysia({ adapter: CloudflareAdapter })
+     .get("/api/orders/:id", ({ params }) => ({ id: params.id }))
+     .compile();
+
+   const handler = {
+     fetch: (request: Request, _env: Env, _ctx: ExecutionContext) => app.fetch(request),
+   };
+   ```
+
+For a Worker with high traffic, add the [relay](/cloud/cloudflare#relay-mode-with-fallowcoveragerelay).
+
+## Node.js frameworks {#node-frameworks}
+
+Express, Fastify, NestJS and Koa need no build change. Save the [shared module](#shared-setup) as `src/fallow.ts`, add the code of your framework, and start Node.js with V8 coverage on:
+
+```bash
+NODE_V8_COVERAGE=./.fallow-v8 node dist/index.js
+```
+
+Use a directory that no other tool writes to, because the beacon deletes old reports in it.
+
+If `dist/` holds compiled TypeScript, upload its source maps from CI with [`fallow coverage upload-source-maps`](/cli/coverage). V8 reports absolute paths, so also pass the [path prefix](/cli/coverage#path-prefix) of your deployment to `fallow coverage upload-inventory`.
+
+### Express
+
+Add the middleware before your routes:
+
+```ts src/index.ts
+import { expressRoutes } from "@fallow-cli/beacon/routes";
+import express from "express";
+import { routes, startFallow, stopFallow } from "./fallow";
+
+const app = express();
+app.use(expressRoutes(routes));
+app.get("/api/orders/:id", (req, res) => {
+  res.json({ id: req.params.id });
+});
+
+const server = app.listen(3000, () => startFallow());
+
+process.on("SIGTERM", () => {
+  server.close(async () => {
+    await stopFallow();
+    process.exit(0);
+  });
+});
+```
+
+### Fastify
+
+```ts src/index.ts
+import { fastifyRoutes } from "@fallow-cli/beacon/routes";
+import Fastify from "fastify";
+import { routes, startFallow, stopFallow } from "./fallow";
+
+const app = Fastify();
+app.addHook("onResponse", fastifyRoutes(routes));
+app.addHook("onClose", stopFallow);
+app.get<{ Params: { id: string } }>("/api/orders/:id", async (request) => ({
+  id: request.params.id,
+}));
+
+await app.listen({ port: 3000 });
+startFallow();
+
+process.on("SIGTERM", () => void app.close());
+```
+
+### NestJS
+
+Add the middleware and the shutdown hook to your root module:
+
+```ts src/app.module.ts
+import { nestRoutes } from "@fallow-cli/beacon/routes";
+import {
+  Module,
+  type MiddlewareConsumer,
+  type NestModule,
+  type OnApplicationShutdown,
+} from "@nestjs/common";
+import { routes, stopFallow } from "./fallow";
+
+@Module({})
+export class AppModule implements NestModule, OnApplicationShutdown {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(nestRoutes(routes)).forRoutes("*");
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await stopFallow();
+  }
+}
+```
+
+Turn on the shutdown hooks and start the beacon in `src/main.ts`:
+
+```ts src/main.ts
+import { NestFactory } from "@nestjs/core";
+import { AppModule } from "./app.module";
+import { startFallow } from "./fallow";
+
+const app = await NestFactory.create(AppModule);
+app.enableShutdownHooks();
+await app.listen(3000);
+startFallow();
+```
+
+`nestRoutes` is for the Express adapter. With the Fastify adapter, remove `configure` and add this line before `app.listen`:
+
+```ts src/main.ts
+app.getHttpAdapter().getInstance().addHook("onResponse", fastifyRoutes(routes));
+```
+
+### Koa
+
+Add the middleware before the router:
+
+```ts src/index.ts
+import { koaRoutes } from "@fallow-cli/beacon/routes";
+import Router from "@koa/router";
+import Koa from "koa";
+import { routes, startFallow, stopFallow } from "./fallow";
+
+const app = new Koa();
+const router = new Router();
+router.get("/api/orders/:id", (ctx) => {
+  ctx.body = { id: ctx.params.id };
+});
+
+app.use(koaRoutes(routes));
+app.use(router.routes());
+
+const server = app.listen(3000, startFallow);
+
+process.on("SIGTERM", () => {
+  server.close(async () => {
+    await stopFallow();
+    process.exit(0);
+  });
+});
+```
+
+## CPU profiles for Hono and Elysia {#cpu-profiles}
+
+`createCpuProfiler` takes a short CPU profile at intervals and sends the CPU time of each function. `createCpuRoutes` adds the CPU samples of each route pattern to the payload.
+
+Two limits apply to the split per route:
+
+- Fallow Cloud stores the CPU time per function and ignores the split per route.
+- The split needs Node.js. On Bun, the profiler reports `cpu-routes-unavailable` and sends the CPU time per function only.
+
+<Warning>
+  Do not run the profiler together with V8 coverage when you need call counts. After the first profile, V8 reports only that a function ran, not how many times. Istanbul counters keep their counts.
+</Warning>
+
+`honoCpuRoutes` supports Hono 4 only. Add the profiler to the [Hono](#hono) example, before the other middleware:
+
+```ts src/index.ts
+import { createCpuRoutes, honoCpuRoutes } from "@fallow-cli/beacon/cpu-routes";
+import { createCpuProfiler } from "@fallow-cli/beacon/profiler";
+import type { MiddlewareHandler } from "hono";
+import { config } from "./fallow";
+
+const cpuRoutes = createCpuRoutes();
+const profiler = createCpuProfiler({ ...config, cpuRoutes });
+
+app.use(honoCpuRoutes(cpuRoutes) as MiddlewareHandler);
+profiler.start();
+```
+
+Elysia hooks do not wrap the handler, so `elysiaCpuRoutes` has two parts. `wrapFetch` opens the scope of a request, and `onRoute` names its route:
+
+```ts src/index.ts
+import { createCpuRoutes, elysiaCpuRoutes } from "@fallow-cli/beacon/cpu-routes";
+import { createCpuProfiler } from "@fallow-cli/beacon/profiler";
+import { node } from "@elysiajs/node";
+import { serve } from "@hono/node-server";
+import { Elysia } from "elysia";
+import { config } from "./fallow";
+
+const cpuRoutes = createCpuRoutes();
+const cpu = elysiaCpuRoutes(cpuRoutes);
+const profiler = createCpuProfiler({ ...config, cpuRoutes });
+
+const app = new Elysia({ adapter: node() })
+  .onAfterResponse({ as: "global" }, cpu.onRoute)
+  .get("/api/orders/:id", ({ params }) => ({ id: params.id }));
+
+serve({ fetch: cpu.wrapFetch(app.fetch), port: 3000 });
+profiler.start();
+```
+
+Add `await profiler.stop()` before `await stopFallow()` in your shutdown handler.
+
+## Check the result
+
+1. Deploy, then send requests to at least one route.
+2. Stop one instance, or wait for the next upload. The route counter sends every 30 seconds and the beacon every 60 seconds.
+3. Do the checks in [Verify the first ingest](/cloud/beacon#verify-the-first-ingest).
+
+If no function data arrives, look for a line that starts with `@fallow-cli/beacon:` in the server log. The message `Neither globalThis.__coverage__ nor NODE_V8_COVERAGE is available` means that the build has no counters and V8 coverage is off. For a build with the plugin, make sure that `FALLOW_SERVER_COVERAGE` was `true` during the build.
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="Cloud beacon setup" icon="tower-broadcast" href="/cloud/beacon">
+    Keys, first ingest checks, quota behavior and privacy.
+  </Card>
+  <Card title="Performance and overhead" icon="gauge" href="/cloud/beacon-performance">
+    Measured cost of V8 coverage and Istanbul counters.
+  </Card>
+  <Card title="Cloudflare Workers" icon="cloud" href="/cloud/cloudflare">
+    Keyless OIDC authentication and the relay for Workers.
+  </Card>
+  <Card title="fallow coverage" icon="terminal" href="/cli/coverage">
+    Upload the static inventory and source maps from CI.
+  </Card>
+</CardGroup>
