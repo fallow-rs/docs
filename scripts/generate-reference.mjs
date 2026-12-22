@@ -20,7 +20,7 @@ export const CONFIG_CONTRACT = "contracts/config-schema.json";
 const CONTRACT_README = "contracts/README.md";
 const INBOUND_FILE = "scripts/inbound-links.json";
 export const ANCHOR_FILE = "scripts/rule-anchors.json";
-const DESCRIPTION_LIMIT = 160;
+const DESCRIPTION_LIMIT = 155;
 export const RULE_LINE_BUDGET = 80;
 export const PAGE_CHARACTER_LIMIT = 50_000;
 // Room for the frontmatter and the intro of a config page.
@@ -1070,7 +1070,7 @@ const article = (word) => (/^[aeiou]/iu.test(word) ? "an" : "a");
  */
 export const ruleDescription = (issue) => {
   const command = issue.command ? ` from fallow ${issue.command}` : "";
-  return cutAtWord(`What ${article(issue.id)} ${issue.id} finding${command} means, why it matters, and how to fix it.`, DESCRIPTION_LIMIT);
+  return cutAtWord(`Learn what ${article(issue.id)} ${issue.id} finding${command} means, why it matters, and how to fix it, with an example.`, DESCRIPTION_LIMIT);
 };
 
 const yamlString = (value) => JSON.stringify(value);
@@ -1940,7 +1940,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, additional = []
     files.set(
       "reference/config.mdx",
       generatedPage(
-        { title: "Config file", description: "Top-level keys of the fallow config file, with types and links to detailed reference pages.", keywords: CONFIG_KEYWORDS, icon: "gear" },
+        { title: "Config file", description: "Look up the top-level keys of the fallow config file, with their types and links to the detailed reference pages.", keywords: CONFIG_KEYWORDS, icon: "gear" },
         "config-index",
         "",
         renderConfigIndex(schema, config.pages),
@@ -1952,7 +1952,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, additional = []
         generatedPage(
           {
             title: `Config: ${page.title.toLowerCase()}`,
-            description: `Fallow config keys for ${page.title.toLowerCase()}, including types, defaults, allowed values, and descriptions.`,
+            description: `Look up the fallow config keys for ${page.title.toLowerCase()}, with types, default values, allowed values, and descriptions.`,
             keywords: [...CONFIG_KEYWORDS, ...page.keys.slice(0, 6)],
             icon: "gear",
           },
@@ -1972,7 +1972,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, additional = []
     files.set(
       "reference/config.mdx",
       generatedPage(
-        { title: "Config file", description: "All keys of the fallow config file, with types, defaults, allowed values, and descriptions.", keywords: CONFIG_KEYWORDS, icon: "gear" },
+        { title: "Config file", description: "Look up all keys of the fallow config file, with types, default values, allowed values, and descriptions.", keywords: CONFIG_KEYWORDS, icon: "gear" },
         "config",
         "",
         `${CONFIG_INTRO}\n\n${config.pages[0].body}`,
@@ -1982,7 +1982,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, additional = []
   files.set(
     "reference/exit-codes.mdx",
     generatedPage(
-      { title: "Exit codes", description: "Shared and command-specific exit codes returned by fallow commands.", keywords: ["exit code", "exit status", "fallow exit codes", "ci gate"], icon: "door-open" },
+      { title: "Exit codes", description: "Look up the exit codes that all fallow commands share and the exit codes that are specific to one command.", keywords: ["exit code", "exit status", "fallow exit codes", "ci gate"], icon: "door-open" },
       "exit-codes",
       "",
       renderExitCodes(contract),
@@ -1992,7 +1992,7 @@ export const buildGeneratedFiles = ({ contract, schema, inbound, additional = []
     "reference/issue-types.mdx",
     generatedPage(
       ruleVersion(contract) === "2"
-        ? { title: "Rules", description: "Each rule with its command, default severity, and rule page.", keywords: ["rules", "fallow rules", "findings"], icon: "list-check" }
+        ? { title: "Rules", description: "Find each fallow rule by category, with the command that reports it, its default severity, and a link to its rule page.", keywords: ["rules", "fallow rules", "findings"], icon: "list-check" }
         : { title: "Issue types", description: "Every issue type fallow reports, grouped by category with its command, default severity, and rule page.", keywords: ["issue types", "rules", "fallow rules", "findings"], icon: "list-check" },
       "issue-types",
       "",
