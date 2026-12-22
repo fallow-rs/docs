@@ -17,7 +17,7 @@ Do the [shared setup](#shared-setup) first, then go to the section of your frame
 | [Nuxt and Nitro](#nuxt) | `fallowCoveragePlugin` | `nitroRoutes` |
 | [Astro](#astro) | `fallowCoveragePlugin` | `trackRoute` in a middleware |
 | [Bun](#bun) with [Elysia](#elysia) | Istanbul preload | `elysiaRoutes` |
-| [Hono](#hono) on Node.js | V8 | `trackRoute` in a middleware, or `honoRoutes` on Hono 4 |
+| [Hono](#hono) on Node.js | V8 | `honoRoutes` |
 | [Hono and Elysia on Cloudflare Workers](#cloudflare-workers) | `fallowCoveragePlugin` | Not covered |
 | [Express](#express), [Fastify](#fastify), [NestJS](#nestjs), [Koa](#koa) | V8 | `expressRoutes`, `fastifyRoutes`, `nestRoutes`, `koaRoutes` |
 
@@ -89,7 +89,7 @@ Four rules apply to each config:
 
 - **Root.** `root` is the repository root, and each reported path is relative to it. The examples use the directory of the config file. In a monorepo, pass the path of the repository root.
 - **Server only.** The configs instrument the server build, so no counters reach the browser bundle.
-- **Source maps.** The framework changes the code before the plugin reads it. The plugin uses `getCombinedSourcemap()` to find the original lines and columns. Keep the source map option in each config: without it, the positions are those of the transformed code.
+- **Source maps.** The framework changes the code before the plugin reads it. The plugin uses `getCombinedSourcemap()` to find the original lines and columns. Keep the source map option in each config: without it, the positions are those of the transformed code, and the build shows a warning.
 - **File types.** The plugin removes query strings such as `?tsr-split=component` from the file path. It instruments JavaScript and TypeScript files only. It does not instrument functions inside `.svelte`, `.vue` and `.astro` files. Functions that these files import from `.ts` and `.js` files do count.
 
 The paths match the static inventory, so run `fallow coverage upload-inventory` without `--path-prefix`.
@@ -373,20 +373,16 @@ process.on("SIGTERM", async () => {
 
 ## Hono
 
-This example runs Hono on Node.js. It works with Hono 4.8 or later and with Hono 5. Save the [shared module](#shared-setup) as `src/fallow.ts`, then add the middleware before your routes:
+This example runs Hono on Node.js. It works with Hono 4 and Hono 5, and needs `@fallow-cli/beacon` later than 0.16.0. Save the [shared module](#shared-setup) as `src/fallow.ts`, then add the middleware before your routes:
 
 ```ts src/index.ts
 import { serve } from "@hono/node-server";
+import { honoRoutes } from "@fallow-cli/beacon/routes";
 import { Hono } from "hono";
-import { matchedRoutes } from "hono/route";
 import { routes, startFallow, stopFallow } from "./fallow";
 
 const app = new Hono();
-app.use(async (c, next) => {
-  await next();
-  const route = matchedRoutes(c).findLast(({ handler }) => handler.length < 2);
-  routes.trackRoute(route?.path, c.req.method, c.res.status);
-});
+app.use(honoRoutes(routes));
 app.get("/api/orders/:id", (c) => c.json({ id: c.req.param("id") }));
 
 const server = serve({ fetch: app.fetch, port: 3000 }, () => startFallow());
@@ -399,22 +395,9 @@ process.on("SIGTERM", () => {
 });
 ```
 
-The middleware skips handlers with two parameters, because Hono lists middleware and route handlers together.
+`honoRoutes` does not count a request that matches only middleware, such as a 404. Hono lists `app.use` and `app.all` in the same way, so an `app.all` handler that declares `next` does not count either.
 
 Start the server with [V8 coverage](#node-frameworks). On Bun, use the [Bun](#bun) preload instead.
-
-### The `honoRoutes` helper {#hono-routes}
-
-On Hono 4, the `honoRoutes` helper can replace the middleware. TypeScript needs a cast:
-
-```ts src/index.ts
-import { honoRoutes } from "@fallow-cli/beacon/routes";
-import type { MiddlewareHandler } from "hono";
-
-app.use(honoRoutes(routes) as MiddlewareHandler);
-```
-
-The helper counts requests without a matching route as `/*`. It counts nothing on Hono 5, because it reads `c.req.matchedRoutes`, which Hono 5 does not have.
 
 ## Hono and Elysia on Cloudflare Workers {#cloudflare-workers}
 
@@ -627,22 +610,21 @@ Two limits apply to the split per route:
 - Fallow Cloud stores the CPU time per function and ignores the split per route.
 - The split needs Node.js. On Bun, the profiler reports `cpu-routes-unavailable` and sends the CPU time per function only.
 
-<Warning>
-  Do not run the profiler together with V8 coverage when you need call counts. After the first profile, V8 reports only that a function ran, not how many times. Istanbul counters keep their counts.
-</Warning>
+<Note>
+  Next to V8 coverage, use `@fallow-cli/beacon` later than 0.16.0. In 0.16.0, V8 loses the call counts when the profiler stops, and then reports only that a function ran.
+</Note>
 
-`honoCpuRoutes` supports Hono 4 only. Add the profiler to the [Hono](#hono) example, before the other middleware:
+Add the profiler to the [Hono](#hono) example, before the other middleware:
 
 ```ts src/index.ts
 import { createCpuRoutes, honoCpuRoutes } from "@fallow-cli/beacon/cpu-routes";
 import { createCpuProfiler } from "@fallow-cli/beacon/profiler";
-import type { MiddlewareHandler } from "hono";
 import { config } from "./fallow";
 
 const cpuRoutes = createCpuRoutes();
 const profiler = createCpuProfiler({ ...config, cpuRoutes });
 
-app.use(honoCpuRoutes(cpuRoutes) as MiddlewareHandler);
+app.use(honoCpuRoutes(cpuRoutes));
 profiler.start();
 ```
 
