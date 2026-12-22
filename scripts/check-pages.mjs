@@ -46,7 +46,9 @@ export const RULES = [
 ];
 
 export const CHARACTER_LIMIT = 50_000;
-const DESCRIPTION_LIMIT = 160;
+/** Search engines show a description of this length without a short-description warning or a cut. */
+const DESCRIPTION_MINIMUM = 100;
+const DESCRIPTION_LIMIT = 155;
 const ENDING_LINK_LIMIT = 3;
 const MOVED_HOP_LIMIT = 10;
 
@@ -413,6 +415,9 @@ export const checkFrontmatter = (path, text) => {
   const title = fields.get("title");
   if (description !== undefined && description.value.length > DESCRIPTION_LIMIT) {
     found.push(violation("frontmatter", path, description.line, `The description has ${description.value.length} characters. The limit is ${DESCRIPTION_LIMIT}.`));
+  }
+  if (description !== undefined && description.value !== "" && description.value.length < DESCRIPTION_MINIMUM) {
+    found.push(violation("frontmatter", path, description.line, `The description has ${description.value.length} characters. The minimum is ${DESCRIPTION_MINIMUM}.`));
   }
   if (description !== undefined && title !== undefined && description.value.trim().toLowerCase() === title.value.trim().toLowerCase()) {
     found.push(violation("frontmatter", path, description.line, "The description repeats the title. Say what the reader gets from the page."));

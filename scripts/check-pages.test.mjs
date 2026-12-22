@@ -31,7 +31,8 @@ import {
   summarize,
 } from "./check-pages.mjs";
 
-const FRONTMATTER = '---\ntitle: "Page"\ndescription: "What the reader gets."\n---\n';
+const DESCRIPTION = "What the reader gets from the page, in one sentence that a search engine shows as a complete result snippet.";
+const FRONTMATTER = `---\ntitle: "Page"\ndescription: "${DESCRIPTION}"\n---\n`;
 const EM_DASH = String.fromCodePoint(0x2014);
 
 const page = (body) => `${FRONTMATTER}\n${body}\n`;
@@ -266,23 +267,26 @@ const frontmatter = (text) => checkFrontmatter("guides/task.mdx", text).map((ent
 
 test("frontmatter accepts the allowed keys", () => {
   assert.deepEqual(
-    frontmatter('---\ntitle: "A"\nsidebarTitle: "B"\ndescription: \'It\'\'s fine.\'\nkeywords: ["a", "b"]\nicon: "x"\nmode: "wide"\n---\nBody'),
+    frontmatter(`---\ntitle: "A"\nsidebarTitle: "B"\ndescription: 'It''s fine. ${DESCRIPTION}'\nkeywords: ["a", "b"]\nicon: "x"\nmode: "wide"\n---\nBody`),
     [],
   );
 });
 
-test("frontmatter reports a missing field, an unknown key, a long description and a repeated title", () => {
+test("frontmatter reports a missing field, an unknown key, a short or long description and a repeated title", () => {
   assert.deepEqual(frontmatter("No frontmatter"), ["The page has no frontmatter. Add a title and a description."]);
   assert.deepEqual(frontmatter('---\ntitle: "A"\ntype: "guide"\n---\n'), [
     "The frontmatter has no description.",
     'The site does not accept the frontmatter key "type". Allowed keys: title, description, keywords, icon, sidebarTitle, mode.',
   ]);
-  assert.match(frontmatter(`---\ntitle: "A"\ndescription: "${"x".repeat(161)}"\n---\n`)[0], /161 characters/u);
-  assert.match(frontmatter('---\ntitle: "First run"\ndescription: "First run"\n---\n')[0], /repeats the title/u);
+  assert.match(frontmatter(`---\ntitle: "A"\ndescription: "${"x".repeat(156)}"\n---\n`)[0], /156 characters\. The limit is 155/u);
+  assert.match(frontmatter(`---\ntitle: "A"\ndescription: "${"x".repeat(99)}"\n---\n`)[0], /99 characters\. The minimum is 100/u);
+  assert.match(frontmatter(`---\ntitle: "${DESCRIPTION}"\ndescription: "${DESCRIPTION}"\n---\n`)[0], /repeats the title/u);
 });
 
-test("frontmatter ignores nested YAML lines and a description of exactly 160 characters", () => {
-  assert.deepEqual(frontmatter(`---\ntitle: "A"\ndescription: "${"x".repeat(160)}"\nkeywords:\n  - unknown: value\n---\n`), []);
+test("frontmatter ignores nested YAML lines and descriptions of exactly 100 and 155 characters", () => {
+  for (const length of [100, 155]) {
+    assert.deepEqual(frontmatter(`---\ntitle: "A"\ndescription: "${"x".repeat(length)}"\nkeywords:\n  - unknown: value\n---\n`), []);
+  }
 });
 
 // ---------------------------------------------------------------------------

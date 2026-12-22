@@ -11,7 +11,7 @@ The site shows the `description` as the first paragraph below the title,
 and the one-line page index for agents (`llms.txt`) uses it. Write it as one
 plain sentence that says what the reader gets. It names the command or the
 concept, makes sense without the page, and does not start with a page type
-or with "This page". Each description is unique and has at most 160
+or with "This page". Each description is unique and has 100 to 155
 characters.
 
 `npm run check` runs `scripts/check-pages.mjs`, which checks the rules in this
@@ -65,7 +65,7 @@ methods, and a limit or an edge case that the first run does not hit.
 ```mdx
 ---
 title: "Fix your first findings"
-description: "Pick one finding from the report, check it, remove it, and run fallow again."
+description: "Pick one finding from the fallow report, check that nothing uses the code, remove the code, and run fallow again."
 icon: "broom"
 ---
 
@@ -202,7 +202,7 @@ it), and a list of all options.
 ```mdx
 ---
 title: "Set a baseline"
-description: "Save the current findings, so that fallow fails a run only on new findings."
+description: "Save the current findings of your project in a baseline file, so that fallow fails a run only on new findings."
 icon: "flag"
 ---
 
@@ -263,7 +263,7 @@ No other page in `cli/` may use this order.
 ```mdx
 ---
 title: "fallow duplication"
-description: "Find the options, output fields and exit codes of fallow duplication."
+description: "Find the options, output fields, and exit codes of the fallow duplication command, with an example for each task."
 icon: "clone"
 ---
 
@@ -319,7 +319,7 @@ concept (link to it), and the options of the command.
 ```mdx
 ---
 title: "Unused files"
-description: "What an unused-file finding of fallow dead-code means, why it matters and how to fix it."
+description: "Learn what an unused-file finding from fallow dead-code means, why it matters, and how to fix it, with an example."
 keywords: ["unused-file", "fallow/unused-file", "unused-files"]
 icon: "skull-crossbones"
 ---
@@ -521,7 +521,7 @@ whole lines. Do not edit, merge or invent a line.
 | `page-size` | The line budget of the page type, and 50,000 characters for each page. |
 | `history-text` | No version history or roadmap wording outside code. The check skips generated blocks: the text in a block comes from the tool, so fix the wording in the tool. |
 | `hidden-content` | No `Warning`, `Note`, `Info` or requirement inside an `Accordion` or a `Tab`. |
-| `frontmatter` | `title` and `description` exist, the page uses only the allowed keys, and the description has at most 160 characters and differs from the title. |
+| `frontmatter` | `title` and `description` exist, the page uses only the allowed keys, and the description has 100 to 155 characters and differs from the title. |
 | `components` | Only the components that the site renders. |
 | `ending` | No card grid after the last H2, and at most 3 links under "Next", "Reference" or "Related". Tutorial, concept, analysis, guide and rule pages only. |
 | `em-dash` | No em dash outside code. |

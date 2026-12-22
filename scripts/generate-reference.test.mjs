@@ -184,17 +184,17 @@ test("cuts a description at a word boundary", () => {
   assert.equal(cutAtWord("one two three", 9), "one two");
   assert.equal(cutAtWord("short", 9), "short");
   const long = ruleDescription({ id: "x".repeat(200), command: "dead-code" });
-  assert.ok(long.length <= 160);
+  assert.ok(long.length <= 155);
 });
 
 test("gives each rule page a plain description that names the issue type and its command, not the summary", () => {
   const unused = { id: "unused-file", command: "dead-code", explanation: { summary: "File is not reachable from any entry point" } };
-  assert.equal(ruleDescription(unused), "What an unused-file finding from fallow dead-code means, why it matters, and how to fix it.");
-  assert.equal(ruleDescription({ id: "high-crap-score" }), "What a high-crap-score finding means, why it matters, and how to fix it.");
+  assert.equal(ruleDescription(unused), "Learn what an unused-file finding from fallow dead-code means, why it matters, and how to fix it, with an example.");
+  assert.equal(ruleDescription({ id: "high-crap-score" }), "Learn what a high-crap-score finding means, why it matters, and how to fix it, with an example.");
   const descriptions = CONTRACT.rules.map((issue) => ruleDescription(issue));
   assert.equal(new Set(descriptions).size, descriptions.length);
   for (const [index, description] of descriptions.entries()) {
-    assert.ok(description.length <= 160, description);
+    assert.ok(description.length <= 155, description);
     assert.ok(!description.startsWith("Reference:"), description);
     assert.notEqual(description, CONTRACT.rules[index].explanation?.summary);
   }
@@ -431,7 +431,7 @@ test("generates one rule page for each issue type, within the line budget", () =
   for (const issue of CONTRACT.rules) {
     const text = generated.files.get(`rules/${issue.id}.mdx`);
     const description = text.match(/^description: (.*)$/mu)[1];
-    assert.ok(JSON.parse(description).length <= 160, issue.id);
+    assert.ok(JSON.parse(description).length <= 155, issue.id);
     assert.ok(countLinesOutsideCode(text) <= RULE_LINE_BUDGET, issue.id);
   }
 });
