@@ -103,7 +103,69 @@ fallow config show --resolved --for audit --base main
 - `--only-analyses` and `--skip-analyses` apply only to `--for combined` and `--for audit`. Passing them with another `--for` command exits with code `2`.
 - An unresolvable config file exits with code `2` and a structured error.
 
-Without `--resolved`, `fallow config show` prints the resolved config file JSON.
+### Check the severity of each rule {#severity-of-a-run}
+
+The [severity](/concepts/findings#rules-and-severities) in a run can differ from the severity in your config file. For example, [production mode](/concepts/production-mode) turns off `unused-dev-dependency`, and [type-aware analysis](/analysis/type-aware) turns on `private-type-leak`. The `rules` object of `fallow config show --resolved` has an entry for each rule that has a severity in a run:
+
+```bash
+fallow config show --resolved --for dead-code | jq '.rules'
+```
+
+```json
+{
+  "circular-dependency": { "severity": "off", "configured_severity": "error", "reason": "not-in-run" },
+  "private-type-leak": { "severity": "warn", "configured_severity": "off", "reason": "type-aware" },
+  "unused-class-member": {
+    "severity": "warn",
+    "configured_severity": "warn",
+    "exceptions": [{ "when": "type-aware-confirmed", "severity": "error" }]
+  },
+  "unused-dev-dependency": { "severity": "off", "configured_severity": "warn", "reason": "production" },
+  ...
+}
+```
+
+- `severity` is the severity in the run that `--for` names, with the flags and environment variables of this call. It is `off` when the rule reports nothing in that run.
+- `configured_severity` is the severity in your config file, or the default of the rule. A security rule that the config does not set shows `off`, because only `fallow security` has a default for it.
+- `reason` is present when the two severities differ.
+- `exceptions` lists the [findings](/concepts/findings) that can get another severity.
+
+| `reason` | Meaning |
+|:--|:--|
+| `type-aware` | Type-aware analysis turns the rule on, because the config does not set it. |
+| `production` | The rule does not run in production mode. |
+| `requires-production` | The rule runs only in production mode. |
+| `not-configured` | The config has no setting that lets the rule report. For example, `long-file` needs `health.maxFileLines`. |
+| `not-in-run` | The command and its selected analyses do not report the rule. |
+| `introduced-clone-group` | `fallow audit` uses the severity of `introduced-clone-group` instead of `code-duplication`. |
+
+| `when` | Findings that get the severity of the entry |
+|:--|:--|
+| `type-aware-confirmed` | Type-aware analysis confirms the finding. |
+| `no-type-aware-companion` | All findings of the rule, when type-aware analysis is on and fallow does not find the companion. |
+| `banned-dependency` | A `policy-violation` finding of a `bannedDependencies` entry. The default of an entry is `error`. |
+| `rule-pack-severity` | A `policy-violation` finding of a rule pack rule that sets this severity. |
+| `stricter-base-config` | A `weakened-test` finding for a config change that weakens the rule. The entry has no `severity`, because the base config gives it. |
+| `test-file` | A complexity finding in a test file, unless `audit.gateTestFiles` is on. |
+| `estimated-coverage` | A `high-crap-score` finding with estimated coverage and no other exceeded limit, with the `new-only` gate. |
+
+A later version can add values to `reason` and `when`, so accept values that you do not know.
+
+The `rules` object does not include:
+
+- **Overrides:** a matching [`overrides`](/configuration/rules#overrides) entry can change the severity for a file.
+- **Other flags:** `config show` does not accept each flag of an analysis command. `--fail-on-findings`, `--gate` and `--css` can change a severity or turn on a rule.
+- **Clone groups that do not gate:** when `introduced-clone-group` is `off`, `fallow audit` still lists [clone groups](/analysis/duplication), but they do not affect the [verdict](/concepts/changed-code).
+
+### Read the note about severities
+
+Without `--resolved`, `fallow config show` prints the resolved config file JSON. When a run with only this config can use another severity for a rule, fallow also prints a note to stderr:
+
+```text
+note: a run with only this config can use another severity for private-type-leak. See `fallow config show --resolved`.
+```
+
+The note does not take environment variables into account. `--quiet` hides it.
 
 ## Exit codes
 
@@ -126,6 +188,9 @@ cd packages/app && fallow config show --path
 
 # Print the duplication settings that apply
 fallow config show | jq '.duplication'
+
+# List the rules whose severity in an audit differs from the config
+fallow config show --resolved --for audit | jq '.rules | map_values(select(.reason))'
 
 # Print the config of another file
 fallow --config ./configs/fallow.json config
