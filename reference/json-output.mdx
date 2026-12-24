@@ -131,7 +131,7 @@ Some diagnostic kinds include additional fields:
 | `build-output-entry-unmapped` | A build output entry in `package.json` maps to no analyzed source file, so fallow can report its real source file as unused. `field` is the `package.json` field (`main`, `module`, `source`, `browser`, `bin` or `exports`) and `entry` is the target as written. Fallow records it only for a package with unused files and only when the config has no `entry` pattern. Findings and exit codes do not change. |
 | `unknown-security-category` | `security.categories` contains an unrecognized category. `id` is the unknown category name. |
 
-In human-readable output, inert flags, ignored environment variables, and near-miss config file names appear as a single `Note:` line, suppressed by `--quiet`. `fallow audit --format json` includes a top-level `workspace_diagnostics` array when any notice is present. MCP tools return these notices in `warnings`, and the language server writes them to its log. To inspect every effective setting and where it came from, run [`fallow config show --resolved`](/cli/config-show#show-the-settings-of-a-run).
+In human-readable output, inert flags, ignored environment variables, and near-miss config file names appear as a single `Note:` line, suppressed by `--quiet`. `fallow audit --format json` includes a top-level `workspace_diagnostics` array when any notice is present, or when the duplication or health analysis has a diagnostic that `dead_code.workspace_diagnostics` does not hold. An example is a source file that the health analysis cannot parse with `--production-dead-code`. When the top-level array is present, it is the complete list of the run and repeats the entries of `dead_code.workspace_diagnostics`. `no-source-files-analyzed` is in the top-level array only when every analysis that ran had no source file, also in the report of `fallow` without a subcommand. When only the dead-code analysis had none, the kind is in `dead_code.workspace_diagnostics` only. When the top-level array is absent, `dead_code.workspace_diagnostics` is the complete list. MCP tools return the notices in `warnings`, and the language server writes them to its log. To inspect every effective setting and where it came from, run [`fallow config show --resolved`](/cli/config-show#show-the-settings-of-a-run).
 
 ## Errors {#errors}
 
@@ -179,11 +179,12 @@ If a command fails with `--format json`, stdout contains an error object and the
 | `list-boundaries` | `fallow project boundaries`. See [Project information](#list). |
 | `list-workspaces` | `fallow project workspaces` |
 | `explain` | `fallow explain <rule>`. See [Explain](#explain). |
-| `inspect_target` | `fallow inspect` |
+| `inspect-target` | `fallow inspect` |
 | `trace` | `fallow trace`, `fallow dead-code --trace`, and other trace options |
 | `trace-error` | `fallow trace error` |
 | `impact`, `impact-cross-repo` | `fallow project impact`, `fallow project impact --all` |
 | `decision-surface` | `fallow audit --decisions` |
+| `code-execute` | MCP tool [`code_execute`](/integrations/mcp#error-handling) |
 | `suppression-inventory` | `fallow project suppressions` |
 | `doctor` | `fallow doctor` |
 | `type-aware-status` | `fallow setup type-aware status` |
@@ -203,9 +204,9 @@ If a command fails with `--format json`, stdout contains an error object and the
 | `total_findings` | Total number of findings. |
 | `findings` | One entry per finding, in the [shared shape](#actions). |
 | `entry_points` | Count of entry points grouped by discovery source. |
-| `summary` | `by_rule`, `total_findings`, and one count per issue type under a plural key, such as `unused_exports`. |
+| `summary` | `by_rule`, `total_findings`, and one count per issue type under a plural key, such as `unused_exports`. It has no counts for cycles, boundaries and policy. Read them from [`fallow architecture`](#architecture). |
 | `cascade_hidden` | Count of findings inside unused files omitted from the report. Omitted when 0. With `--group-by`, this field appears only at the root, not per group. SARIF reports the same count in `runs[0].properties.cascadeHidden`. See [`showCascade`](/reference/config-rules#showcascade). |
-| `baseline`, `baseline_deltas`, `baseline_staleness` | Present only when running with `--baseline`. `baseline_staleness` reports how well the baseline still matches the project, sharing fields across dead code, duplication, and health. See [Baseline staleness](/cli/config-baselines#baseline-staleness). |
+| `baseline`, `baseline_staleness` | Present only when running with `--baseline`. `baseline_staleness` reports how well the baseline still matches the project, sharing fields across dead code, duplication, and health. See [Baseline staleness](/cli/config-baselines#baseline-staleness). |
 
 A `stale-suppression` finding describes the comment or tag in `details.origin`. `details.origin.kind_known: false` indicates an unrecognized rule code.
 
@@ -388,7 +389,7 @@ With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` has one en
     "total_findings": 3
   },
   "health_score": {
-    "formula_version": 4,
+    "formula_version": 5,
     "score": 59.9,
     "grade": "C",
   "gate_outcomes": {
@@ -436,10 +437,18 @@ With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` has one en
 | `duplication` | Duplication results, using the [Duplication](#dupes) shape with its own `schema_version`. |
 | `health` | Health results, using the [Health](#health) shape with its own `schema_version`. |
 | `summary` | `by_rule` and `total_findings` across all sections. |
-| `skipped` | Analyses skipped during the run, with the reason for each. |
+| `skipped` | One entry for each analysis that did not run. See [Absent sections](#absent-sections). |
 | `gate_outcomes` | Combined gates from all enabled sections. |
 
 Each section has its own `findings` array. The root has no `findings` array.
+
+### Absent sections {#absent-sections}
+
+A combined report and an audit report have a section only for an analysis that ran. A section with zero counts ran and found nothing. `skipped` names each analysis that the selection or the config left out: `dead-code`, `architecture`, `duplication`, or `health`. The `reason` is `not-requested` for `--only-analyses` and `--skip-analyses`, or `off-by-config` with the `config_key`. Fallow omits `skipped` when it has no entry.
+
+Read `skipped` before you read a section. Do not read an absent section as zero findings.
+
+Dead code and architecture share one analysis. In a combined run without the dead-code report, `architecture` holds the shared data, such as `baseline`, `regression`, and `production`. The staleness data is in `baseline_staleness.architecture`.
 
 ```json
 {
@@ -492,6 +501,7 @@ Each section has its own `findings` array. The root has no `findings` array.
 | `summary` | Finding counts for each analysis, plus `by_rule` and `total_findings`. |
 | `attribution` | Breakdown of introduced versus inherited findings per analysis. |
 | `dead_code`, `architecture`, `duplication`, `health` | Per-analysis findings within the changed files. Each section has its own `schema_version`: the version of the [Dead code](#dead-code), [Architecture](#architecture), [Duplication](#dupes) or [Health](#health) envelope. |
+| `skipped` | One entry for each analysis that the selection or the config left out. See [Absent sections](#absent-sections). An audit without changed files has no section, and `changed_files_count` is `0`. The review brief has no `skipped`. |
 | `diff_risk` | Findings about the diff itself, such as weakened tests. Omitted if empty. |
 | `policy_changes` | Changes of gate settings, sealed config sources and policies between the base and the head config. See [Policy changes](#policy-changes). Omitted if empty. |
 | `workspace_changes` | New workspace packages in `workspace_package_added`, and new internal workspace dependencies in `workspace_dependency_added`. Each entry is a `<manifest>::<name>` key. A dependency is internal when its range uses the `workspace:` protocol or names a workspace package. The object is advisory and does not change the verdict or the exit code. Omitted if empty. |
@@ -578,12 +588,12 @@ The `details` of a `boundary-violation` finding include `from_path`, `to_path`, 
   "version": "3.59.1",
   "elapsed_ms": 26,
   "total_findings": 2,
-  "exit_code": 0,
+  "exit_code": 1,
   "findings": [
     {
       "rule": "boundary-violation",
       "finding_id": "dc1:boundary-violation:48f7879d0efd6aba",
-      "severity": "warn",
+      "severity": "error",
       "location": {
         "path": "src/reports/invoice.ts",
         "line": 1,
@@ -611,7 +621,7 @@ The `details` of a `boundary-violation` finding include `from_path`, `to_path`, 
         "import_specifier": "src/services/orders.ts",
         "line": 1,
         "col": 14,
-        "effective_severity": "warn"
+        "effective_severity": "error"
       }
     },
 ```

@@ -4,6 +4,6 @@ The `explain-pages.json` file lists additional pages for report IDs and older li
 
 The reference pages use these files. `fallow schema --cli-reference --pretty` writes `cli-reference.json` with the commands, options, exit codes, environment variables, rules, MCP tools and resources. `fallow schema config` writes the config schema to `config-schema.json`.
 
-The files come from a build of the v4 branch of fallow, with the version 3.59.1. This build can include unreleased changes. Do not edit the files by hand.
+The files come from a build of the v4 branch of fallow, with the version 4.0.0. This build can include unreleased changes. Do not edit the files by hand.
 
 To refresh them, run `node scripts/generate-reference.mjs --update-contracts <path>`. The path is a `fallow` binary or a fallow checkout. Add `--main-build` when the binary is a build of a branch and not a release. Then run `npm run docs:reference:write`.

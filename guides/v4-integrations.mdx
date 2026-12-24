@@ -10,15 +10,41 @@ Use this page after you update the commands and rule codes in [Migrate to v4](/g
 
 Run [`fallow migrate v4`](/cli/migrate#v4) and review the diff. It lists the files that need manual changes.
 
+### Package versions {#package-versions}
+
+If the project has [`fallow-type-aware`](/analysis/type-aware), update it together with `fallow`. Both packages must have the same version. Fallow does not start a `fallow-type-aware` of another version.
+
+```bash
+npm install --save-dev fallow@4 fallow-type-aware@4
+```
+
+With pnpm, the `minimumReleaseAge` setting refuses a release until it has the age in that setting, in minutes. To install a new fallow release before that time, add the packages to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`:
+
+```yaml pnpm-workspace.yaml
+minimumReleaseAgeExclude:
+  - fallow
+  - fallow-type-aware
+  - "@fallow-cli/*"
+```
+
 ## Steps
 
 ### 1. Convert the baselines {#baselines}
 
-A v4 [baseline](/concepts/changed-code) file has one section for each analysis. Fallow exits with code 2 on a v3 baseline file. `fallow migrate v4 --write` converts the files that your [config file](/configuration/overview) names. It lists a file that only a command option names. Set the path of that file in `baselines` before the migration, or save the baseline again with v4.
+A v4 [baseline](/concepts/changed-code) file has one section for each analysis. Fallow exits with code 2 on a v3 baseline file. `fallow migrate v4 --write` converts the files that your [config file](/configuration/overview) names. These files need a step from you. Fallow prints the command for each one.
+
+| File | Step |
+|:--|:--|
+| A baseline that only a command option names | Run `fallow migrate v4 --baseline <path> --write`. |
+| A v3 health baseline without function names | Run `fallow health --save-baseline <path>`. |
+| A v3 dead-code baseline with incomplete entries, for example without the source file | Move the file out of the project. Then run `fallow dead-code --save-baseline <path>`. |
+| A second config file that only a script or CI job names | Run `fallow migrate v4 --config <path> --write`. |
+
+A new baseline accepts all current [findings](/concepts/findings), so review them before you save it.
 
 | v3 | v4 |
 |:--|:--|
-| `baselines.deadCode` or `audit.deadCodeBaseline` | `baselines.dead_code` |
+| `audit.deadCodeBaseline` (or `baselines.dead_code` from `3.59.1` migration) | `baselines.deadCode` |
 | `audit.healthBaseline` | `baselines.health` |
 | `audit.dupesBaseline` | `baselines.duplication` |
 | `fallow --health-baseline FILE` | `baselines.health`, or `fallow health --baseline FILE` |
@@ -50,7 +76,31 @@ See the [GitHub Action](/integrations/ci-github#prepare-for-v4) and the [GitLab 
 These runs can fail in v4 where v3 passed:
 
 - Bare `fallow` applies its gates in each output format. Pass `--no-findings-gate` to keep exit code 0 on findings in JSON.
+- `fallow audit --fail-on-issues` ignored warnings in v3. The migration changes the option to `--fail-on-findings`, which also fails on warnings. Remove the option to let warnings pass.
+- V4 finds more uses than v3, so some suppression comments are no longer necessary. With `--ci`, or with the [`stale-suppression`](/rules/stale-suppression) rule set to `error`, remove these comments.
 - Options such as `--score`, `--hotspots`, and `--format badge` do not turn off the findings gate of `fallow health`. `--min-score` adds a gate and keeps the findings gate.
+- `duplication.minTokens: 0` and `--min-tokens 0` exit with code 2. In v3, this value found no clones, so the gate always passed. To turn duplication off, set `code-duplication` to `off`.
+- `fallow health --since` exits with code 2 for an invalid value, such as `abc` or `2025-13-45`.
+- If fallow cannot write the file of `--sarif-file`, the run exits with code 2.
+
+#### Complexity values {#complexity-values}
+
+Some functions get another complexity value in v4, although the code did not change:
+
+| Expression | Metric | v3 adds | v4 adds |
+|:--|:--|:--|:--|
+| `a?.b.c` | cyclomatic | 0 | 1 |
+| `a?.b?.c?.d?.e` | cyclomatic | 1 | 4 |
+| `a && !(b && c)` | cognitive | 1 | 2 |
+| `a && b && (c && d)` | cognitive | 2 | 1 |
+
+The [CRAP](/analysis/health) score rises with the cyclomatic value, and the [health score](/analysis/health) can go down. Compare your `health` limits and `--min-score` with a new run. A class method or field below a decorator with a function or an object keeps its name in v4. If your health baseline has function names, review the new findings and save it again.
+
+#### Counts of architecture rules {#architecture-counts}
+
+The `dead-code` report has no counts for cycles, boundaries, and policy. A script that reads `summary.circular_dependencies` from it gets no value, and in `jq`, `null > 0` is false. Read these counts from `fallow architecture`, or from the `architecture` section of the bare run.
+
+A bare run or an audit has a section only for an analysis that ran. If your script reads a section, read [`skipped`](/reference/json-output#absent-sections) first. An absent section does not mean zero findings.
 
 ### 3. Update MCP and Node calls {#mcp-and-node}
 
@@ -63,15 +113,55 @@ The v4 [MCP server](/integrations/mcp#tools) has fewer tools, and `kind` selects
 | `fail_on_warnings` (MCP) | `fail_on_findings` |
 | `issue_type` on `explain` (MCP) | `rule` |
 | `save_baseline`, `save_regression_baseline`, `save_snapshot` (MCP) | Use the CLI. |
+| `schema_version: "mcp-code-execute/v1"` in a `code_execute` response (MCP) | `kind: "code-execute"` and `schema_version: 1` |
 | `failOnWarnings` (Node) | `failOnFindings` |
 
-See [Node.js bindings](/integrations/node-bindings#functions) for the v4 functions.
+See [Node.js bindings](/integrations/node-bindings#functions) for the v4 functions. Both interfaces [reject an option](/integrations/node-bindings#rejected-options) that the report does not use.
 
 For the agent setup, replace `--harness cursor` with `--harness grok`. This value selects Grok Build (formerly Cursor).
 
 ### 4. Update the VS Code extension binaries {#vscode}
 
 The v4 [VS Code extension](/integrations/vscode#binary-resolution) requires both `fallow` and `fallow-lsp` `4.0.0` or later. Version `3.59` aliases and `4.0.0` prereleases are below the minimum. Update project installs with `npm install -D fallow@latest` or update custom binaries at `fallow.lspPath`, then reload the VS Code window.
+
+## Migrate with v3.59 first {#from-v3-59}
+
+Use this route when scripts or CI must change before you switch to v4. Version 3.59 accepts the new command paths.
+
+1. Upgrade to v3.59.1 and run `fallow migrate v4 --write`.
+2. Upgrade to v4 and run `fallow migrate v4 --write` one more time. This run changes `baselines.dead_code` to `baselines.deadCode`, replaces `health.ownership.emailMode: "hash"` with `"anonymized"`, and updates v3 duplication mode names. It keeps your accepted findings.
+3. Run the commands that the second run prints. Version 3.59 does not migrate a second config file that only a script names.
+
+Version 3.59 can remove comments from `fallow.toml`. Review the diff before you commit it. A direct migration with v4 keeps the comments.
+
+### You migrated with v3.59 first {#v3-59-threshold}
+
+This section applies when you ran `fallow@3 migrate v4`, and your config has a duplication threshold.
+
+Version 3 skipped four test patterns in the duplication analysis. Version 4 skips all detected test files, for example the files in `tests/`. Version 3.59 cannot write the v4 setting for this, so your config does not say which files to analyze. The gate can then pass because it reads fewer files.
+
+1. Run `fallow migrate v4 --write` with v4. If it prints a required step for the duplication threshold, do steps 2 to 4. If it prints no such step, you are done.
+2. Choose one of these file sets:
+   - **The files of v3.** Copy the values from the step into the config. For a config without its own `ignore` list, these are the values:
+
+     ```json
+     {
+       "duplication": {
+         "ignoreSymlinks": false,
+         "tests": { "ignore": false },
+         "ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]
+       }
+     }
+     ```
+
+     Keep your other `duplication` values. The printed `ignore` list also contains your own patterns.
+   - **The files of v4.** Set only `duplication.tests.ignore` to `true`.
+3. If you use a duplication baseline and the file set changed, review the findings. Then save the baseline again with `fallow duplication --save-baseline <file>`. The new baseline accepts all current findings.
+4. Run `fallow migrate v4` again. It prints no step for the threshold.
+
+If your threshold is only in a script, for example `fallow dupes --threshold 5`, the migration prints the step for that script.
+
+If you did not migrate with v3.59 and the threshold is in the config, `fallow migrate v4 --write` writes these values for you.
 
 ## Check the result
 
