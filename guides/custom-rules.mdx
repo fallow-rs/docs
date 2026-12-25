@@ -1,0 +1,103 @@
+---
+title: "Write a custom rule"
+sidebarTitle: "Custom rules"
+description: "Write a rule in fallow.config.ts that queries the module graph of your project and reports its own findings."
+keywords: ["custom rules", "customRules", "defineRule", "ctx.graph", "ctx.facts", "policy-violation", "architecture rules"]
+icon: "ruler"
+---
+
+At the end of this guide, fallow reports each import that breaks a convention of your team. Write a custom rule when the convention depends on how files connect. For a fixed list of forbidden imports or calls, use a [rule pack](/cli/config-rule-pack): it runs no code.
+
+## Before you start
+
+- Set up a [TypeScript config](/guides/code-config) and allow it to run.
+- Choose the convention. This guide keeps other code out of `src/billing/internal.ts`.
+
+## Steps
+
+### 1. Define the rule
+
+```ts
+// fallow.config.ts
+import { defineConfig, defineRule } from "fallow/config";
+
+const billingInternals = defineRule({
+  namespace: "team",
+  id: "billing-internals",
+  severity: "error",
+  message: "Import from src/billing/index.ts.",
+  async check(ctx) {
+    const imports = await ctx.facts.imports({ exclude: ["src/billing/**"] });
+    for (const item of imports) {
+      if (item.resolvedPath === "src/billing/internal.ts") {
+        ctx.report({ path: item.path, line: item.line, col: item.col, matched: item.source });
+      }
+    }
+  },
+});
+
+export default defineConfig({
+  customRules: [billingInternals],
+});
+```
+
+`namespace` and `id` name the rule in the report. The `check` function queries the project and calls `ctx.report` for each problem. Paths are relative to the project root.
+
+### 2. Choose the query
+
+| Query | Result |
+|:--|:--|
+| `ctx.facts.imports(filter)` | Each import, with its file, line, specifier, imported names and resolved file. |
+| `ctx.facts.exports(filter)` | Each export, with its file, line and name. |
+| `ctx.graph.modules(filter)` | Each file, with its [workspace](/concepts/workspaces) and whether it is [reachable](/concepts/entry-points). |
+| `ctx.graph.importers(path)` | The files that import a file. |
+| `ctx.graph.imports(path)` | The files that a file imports. |
+| `ctx.graph.cycles(filter)` | The import cycles. |
+
+Filters take `files` and `exclude` globs. Your editor shows the other filter keys. `ctx.fs` and `ctx.env` do not work in `check`. Read those values in the config function and use them in the rule.
+
+### 3. Run the rule
+
+```bash
+npx fallow architecture --code-config allow
+```
+
+```text
+● Policy violations (1)
+  src/web/index.ts:1 ../billing/internal.js reported by `team/billing-internals`: Import from src/billing/index.ts.
+```
+
+A custom rule reports a [`policy-violation`](/rules/policy-violation) [finding](/concepts/findings). An `error` finding fails the run.
+
+### 4. Allow an exception
+
+Put a comment above the import and give the reason:
+
+```ts
+// fallow-ignore-next-line policy-violation:team/billing-internals -- migration script
+import { total } from "../billing/internal.js";
+```
+
+## Check the result
+
+Run the rule again. Fallow reports no finding for the import with the comment:
+
+```text
+✓ No findings found
+```
+
+Run `npx fallow guard src/web/index.ts --code-config allow` to list the rules that apply to one file.
+
+## If it fails
+
+| Problem | Cause | Fix |
+|:--|:--|:--|
+| The rule reports nothing. | The filter or the path does not match. | Compare your globs with `npx fallow project info --files`. |
+| Exit code 2 with `FALLOW_CODE_RULE_FAILED` | `check` threw an error, or reported a path outside the project. | Fix the error that the message shows. |
+| The run stops after 30 seconds. | The rules of one run took too long. | Use one query with a filter, not one query for each file. |
+
+## Related
+
+- Next: [Suppress a finding](/guides/suppress). Explains each kind of suppression comment.
+- [Rule packs](/cli/config-rule-pack): declarative rules without code.
+- [Boundaries](/configuration/boundaries): import rules between parts of your project.
