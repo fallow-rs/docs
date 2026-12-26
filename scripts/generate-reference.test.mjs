@@ -339,6 +339,13 @@ test("renders the options of a command: positionals, a pair row, help heading gr
   assert.deepEqual(findBareMdx(block), []);
 });
 
+test("shows the equals sign and brackets for an optional enum value", () => {
+  const fixture = structuredClone(FIXTURE);
+  const mode = fixture.commands[0].options.find((item) => item.long === "--mode");
+  mode.value_optional = true;
+  assert.ok(renderCliOptions(fixture, "demo").includes("`--mode[=<MODE>]`"));
+});
+
 test("renders the synopsis, the subcommands and the global options", () => {
   assert.equal(renderCliSynopsis(FIXTURE, "demo"), "```bash\nfallow demo [OPTIONS] <PATH>\n```");
   assert.equal(renderCliSubcommands(FIXTURE, "demo"), "| Subcommand | Description |\n|:--|:--|\n| [`run`](#run) | Run it. |");
@@ -800,6 +807,9 @@ test("a sentence that lists code names with a text in parentheses becomes a list
     { name: "`removed-tests`", text: "fewer test cases (in a file)" },
     { name: "`rule-severity`", text: "a less strict severity" },
   ]);
+  const optional = parseCodeList("Checks: `a` (one), `b` (two), or opt-in `c` (three).");
+  assert.deepEqual(optional?.items.at(-1), { name: "opt-in `c`", text: "three" });
+
   assert.equal(parseCodeList("The keys are: `a` (one) and `b` (two)."), null);
   assert.equal(parseCodeList("Use one of: `a` (one), `b` (two), `c` (three) and more text."), null);
 });

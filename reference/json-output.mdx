@@ -101,9 +101,23 @@ An `add-to-config` action resolves a finding by adding an entry to the config fi
 | `status` | `pass`, `warn`, `fail`, or `skipped`. |
 | `enforced` | `true` if a `fail` status causes exit code 1. |
 | `observed` | Measured value, if the gate checks a metric. |
+| `observed_adjustment` | For `mutation-min-score`, `reason: "unproven-kill"` and `count` tell you how many kills lack proof. Fallow excludes these kills from the gate score. |
 | `threshold`, `threshold_label` | Configured limit and human-readable threshold label. |
 
 A gate causes exit code 1 only when `status` is `fail` and `enforced` is `true`. The gates apply in each output format. Pass `--no-findings-gate` to report findings without a failed run: the failed gate then has `enforced: false`.
+
+### Unresolved type inputs {#type-inputs}
+
+In a [type-aware run](/analysis/type-aware), inspect `_meta.type_aware` for these optional fields.
+
+| Field | Meaning |
+|:--|:--|
+| `projects[].unresolved_requests` | `count` and `causes` summarize unresolved module requests. Each item in `samples` gives `file`, `specifier` and `cause`. |
+| `queries[].input_gaps[]` | Each `kind` and `count` identifies missing information that can affect this query. |
+
+The causes include `not-installed`, `not-built`, `no-declarations`, `not-a-module`, `not-found`, `virtual-module`, `out-of-scope` and `too-large`. A file above the 64 MiB read limit produces a diagnostic that names the file.
+
+A symbol query can report `unresolved-module-request`, `untyped-member-read` or `untyped-heritage`. A public API or type coupling query can report `untyped-public-signature`. The [completeness policy](/analysis/type-aware#fail-a-run) determines whether a gap changes the result.
 
 ### Workspace diagnostics {#workspace-diagnostics}
 
@@ -123,6 +137,7 @@ Some diagnostic kinds include additional fields:
 |:--|:--|
 | `production-excluded-file-imported` | In [production mode](/concepts/production-mode), a built-in production pattern excluded a source file that a production file imports. `pattern` is the verbatim built-in pattern, `file_count` is the total number of matching files, `files` lists the first five paths relative to the project root in path order, and `path` is the first file. Fallow emits one entry per pattern with `degrades_analysis: true`. |
 | `public-package-candidate` | A workspace package appears to be published (`package.json` is not `"private": true` and declares `exports`, `main`, or `module`), has findings on its entry exports or members, and is not listed in [`publicPackages`](/configuration/workspaces#public-packages). Includes `package` (package name), `findings` (count of those findings), and `path` (package directory). Informational only. |
+| `requested-rule-off` | When every rule for a requested health or security check is off, `rules` lists the disabled rules. The notice does not change the exit code. |
 | `inert-flag` | A CLI flag had no effect on this run. Includes `flag`, `analysis`, and `reason`. If a config key disabled the analysis, `key` specifies that key (for example, `duplication.enabled`). |
 | `env-value-ignored` | An environment variable (such as `FALLOW_PRODUCTION*`) had an invalid value and was ignored. Includes `name`; the value itself is never included. |
 | `config-file-shadowed` | Two config files exist in the same directory. `used` is the file fallow loaded and `ignored` is the other file. |
@@ -204,7 +219,7 @@ If a command fails with `--format json`, stdout contains an error object and the
 | `total_findings` | Total number of findings. |
 | `findings` | One entry per finding, in the [shared shape](#actions). |
 | `entry_points` | Count of entry points grouped by discovery source. |
-| `summary` | `by_rule`, `total_findings`, and one count per issue type under a plural key, such as `unused_exports`. It has no counts for cycles, boundaries and policy. Read them from [`fallow architecture`](#architecture). |
+| `summary` | `by_rule`, `total_findings`, and one count per issue type under a plural key. Examples include `test_only_files`, `unconsumed_workspace_exports`, `unused_package_imports` and `missing_package_targets`. It has no counts for cycles, boundaries and policy. Read them from [`fallow architecture`](#architecture). |
 | `cascade_hidden` | Count of findings inside unused files omitted from the report. Omitted when 0. With `--group-by`, this field appears only at the root, not per group. SARIF reports the same count in `runs[0].properties.cascadeHidden`. See [`showCascade`](/reference/config-rules#showcascade). |
 | `baseline`, `baseline_staleness` | Present only when running with `--baseline`. `baseline_staleness` reports how well the baseline still matches the project, sharing fields across dead code, duplication, and health. See [Baseline staleness](/cli/config-baselines#baseline-staleness). |
 
@@ -216,25 +231,51 @@ A `stale-suppression` finding describes the comment or tag in `details.origin`. 
   "protocol_version": 1,
   "schema_version": 1,
   "version": "4.0.1",
-  "elapsed_ms": 36,
+  "elapsed_ms": 463,
   "total_findings": 7,
   "gate_outcomes": {
     "error-severity-findings": {
       "status": "fail",
       "enforced": true,
-      "observed": 7.0,
+      "observed": 6.0,
       "threshold_label": "error"
     }
   },
   "next_steps": [
     {
       "id": "trace-unused-export",
-      "command": "fallow dead-code --trace src/lib/format.ts:formatPercent",
+      "command": "fallow dead-code --trace=src/lib/format.ts:formatPercent",
       "reason": "verify an export is truly unused before deleting"
-    },
+    }
   ],
   "exit_code": 1,
   "findings": [
+    {
+      "rule": "unused-file",
+      "finding_id": "dc1:unused-file:1e14e35000b4e376",
+      "severity": "warn",
+      "location": {
+        "path": "src/utils/legacy-currency.ts"
+      },
+      "actions": [
+        {
+          "type": "delete-file",
+          "auto_fixable": false,
+          "description": "Delete this file",
+          "note": "File deletion may remove runtime functionality not visible to static analysis"
+        },
+        {
+          "type": "suppress-file",
+          "auto_fixable": false,
+          "description": "Suppress with a file-level comment at the top of the file",
+          "comment": "// fallow-ignore-file unused-file"
+        }
+      ],
+      "details": {
+        "path": "src/utils/legacy-currency.ts",
+        "effective_severity": "warn"
+      }
+    },
     {
       "rule": "unused-export",
       "finding_id": "dc1:unused-export:b650995c7b5b87c1",
@@ -268,6 +309,41 @@ A `stale-suppression` finding describes the comment or tag in `details.origin`. 
         "effective_severity": "error"
       }
     },
+    {
+      "rule": "unused-export",
+      "finding_id": "dc1:unused-export:cb34b981f67f3b70",
+      "severity": "error",
+      "location": {
+        "path": "src/lib/index.ts",
+        "line": 1,
+        "col": 22
+      },
+      "actions": [
+        {
+          "type": "remove-export",
+          "auto_fixable": true,
+          "description": "Remove the unused export from the public API",
+          "note": "This finding originates from a re-export; verify it is not part of your public API before removing"
+        },
+        {
+          "type": "suppress-line",
+          "auto_fixable": false,
+          "description": "Suppress with an inline comment above the line",
+          "comment": "// fallow-ignore-next-line unused-export"
+        }
+      ],
+      "details": {
+        "path": "src/lib/index.ts",
+        "export_name": "formatPercent",
+        "is_type_only": false,
+        "line": 1,
+        "col": 22,
+        "span_start": 22,
+        "is_re_export": true,
+        "effective_severity": "error"
+      }
+    }
+  ],
   "type_aware": {
     "enabled": false,
     "version": null
@@ -428,6 +504,8 @@ With `--group-by`, `kind` changes to `dead-code-grouped` and `groups` has one en
 
 ## Combined run {#combined}
 
+With `--group-by`, the combined report records `grouped_by`. When [`fallow report`](/cli/report) reads that file, it retains the groups in the dead-code section of the Markdown report.
+
 `fallow --format json` combines dead code, architecture, duplication, and health results into a single envelope:
 
 | Field | Content |
@@ -456,12 +534,19 @@ Dead code and architecture share one analysis. In a combined run without the dea
   "protocol_version": 1,
   "schema_version": 1,
   "version": "4.0.1",
-  "elapsed_ms": 58,
+  "elapsed_ms": 548,
   "gate_outcomes": {
     "error-severity-findings": {
       "status": "fail",
       "enforced": true,
-      "observed": 7.0,
+      "observed": 6.0,
+      "threshold_label": "error"
+    },
+    "duplication-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0,
       "threshold_label": "error"
     },
     "health-findings": {
@@ -472,20 +557,35 @@ Dead code and architecture share one analysis. In a combined run without the dea
     }
   },
   "duplication": {
-    "schema_version": 1,
-    "findings": [
+    "schema_version": 1
+  },
   "health": {
-    "schema_version": 1,
-    "findings": [
+    "schema_version": 1
+  },
   "exit_code": 1,
   "dead_code": {
     "schema_version": 1,
-    "total_findings": 7,
-    "findings": [
+    "total_findings": 7
+  },
   "architecture": {
     "schema_version": 1,
-    "total_findings": 0,
-    "findings": [],
+    "total_findings": 0
+  },
+  "summary": {
+    "by_rule": {
+      "code-duplication": 1,
+      "high-cognitive-complexity": 1,
+      "high-crap-score": 1,
+      "high-cyclomatic-complexity": 1,
+      "unlisted-dependency": 1,
+      "unused-dependency": 1,
+      "unused-export": 3,
+      "unused-file": 1,
+      "unused-type": 1
+    },
+    "total_findings": 11
+  }
+}
 ```
 
 ## Audit {#audit}

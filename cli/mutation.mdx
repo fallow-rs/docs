@@ -132,7 +132,8 @@ Mutation tasks: 6 open (5 survived, 1 without coverage)
    tests: src/lib/pricing.test.ts
 ```
 
-- Source lines come from the current file; modified files mark tasks `stale` and omit code.
+- `covering_tests` lists `file` and `tests` in descending count order. Fallow omits the list if no test reached the mutant.
+- Run `recheck` from the project root to test that mutant again. A `stale` task omits the command and source lines.
 - `--format markdown` uses fenced code blocks. `--format json` emits `mutation-tasks`: `mutant_id`, `file`, `line`, `column`, `operator`, `function`, `status`, `original_lines`, `mutated_lines`, `covering_test_files`, and `equivalence_hint` when present.
 - JSON also includes `scope`: `kind` (`changed`, `all`, or `paths`), `base_ref` (for `changed`), and `files` (every file with mutant results, even without open tasks, distinguishing all-killed files from unmutated ones).
 - After `--record-args values`, tasks may include `witness` (`args`, `original`, `mutant`, `replay_command`). Asserting `original` for those args should kill the mutant. Markdown omits values.
@@ -285,7 +286,7 @@ This command has no options of its own.
 | `--survivor-causes` | Run the tests once more after the mutant runs, and give each survived mutant of a pure expression an advisory `cause`: no test took the other branch, the change never changed the value, or no assertion saw the changed value. The cause never changes the status or the score |
 | `--verdicts <PATH>` | A verdict document that marks mutants as equivalent. Equivalent mutants leave the score |
 | `--mutants <PATH>` | A JSON array of authored mutants: entries with `id`, `source`, `find`, `replace`, `intent` and `author`. Each edit runs in memory as a mutant with the operator `authored`. |
-| `--typecheck <MODE>` | Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. Values: `survivors`, `all`. |
+| `--typecheck[=<MODE>]` | Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. Values: `survivors`, `all`. |
 | `--kill-matrix` | Collect all killing tests and report redundant-test candidates for individual review. Run every covering test without stopping at a failure |
 | `--kill-matrix-for <TARGET>` | Check whether this test is redundant: a test file (each test in it) or a test id (`file::name`). Repeat the flag for more targets. |
 | `--kill-matrix-full` | With `--kill-matrix-for`: also run the other covering tests of a mutant that no target kills, and retry the survivors as in normal mode. Each mutant then gets a normal status, and the run has a score. |
@@ -311,7 +312,7 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 
 {/* generated:end */}
 
-`fallow mutation` also accepts these [global options](/cli/global-flags): `--root`, `--config`, `--format` (`human` and `json`), `--quiet`, `--no-cache`, `--changed-since`, `--diff-file`, `--diff-stdin`, and `--output-file`. `--workspace` and `--changed-workspaces` exit with code 2; pass a package directory as a positional path instead.
+The run accepts `human`, `json` and [`sarif`](/cli/report#mutation-results) output. Plans and subcommands reject SARIF. To select a package, pass its directory. The [global options](/cli/global-flags) `--workspace` and `--changed-workspaces` exit with code 2.
 
 ## Option details {#option-details}
 
@@ -470,14 +471,14 @@ Review each candidate. Two candidates that share the same kills protect each oth
 
 In both modes, remaining covering tests run after a target kills a mutant until the first failure. For deterministic tests, both modes produce identical `kills`, `unique_kills`, and `target_only_kills`.
 
-### Type check of survivors {#type-check-of-survivors}
+### Type checks before or after tests {#type-check-of-survivors}
 
-`--typecheck` (or `mutation.typecheck: true`) runs [type-aware analysis](/analysis/type-aware) on each survivor after tests finish, comparing type errors in the mutated file against the original file.
+Use `--typecheck` or `--typecheck=survivors` to check survivors after the tests. With `--typecheck=all`, fallow checks each covered mutant before its tests. Use `=` for an explicit mode. See [`mutation.typecheck`](/reference/config-health#mutation-typecheck).
 
 - A survivor that introduces a new type error becomes `compile_error` (with up to 8 codes in `type_error_codes`). It is excluded from the score while still counting as covered. Only the mutated file is checked.
 - Survivors that cannot be type-checked stay `survived`, with skip reasons `no-project`, `not-type-checked`, `source-changed`, `file-missing`, or `unsupported-file` (components).
 - If the type-aware program is unavailable, the run exits with code 2 and `FALLOW_MUTATION_TYPECHECK_UNAVAILABLE` before running tests. If type-checking fails after tests finish, completion becomes `partial` with `typecheck-failed`.
-- The `typecheck` object records `completed`, `survivors`, `checked`, `compile_errors`, `hinted`, and `skipped`.
+- See [type check results](/reference/mutation-output#precheck) for skipped tests and incomplete evidence.
 
 A survivor may also receive an advisory `equivalence_hint`. Its status stays `survived` and the score does not change. Because hints can be wrong, inspect the code before recording a [verdict](#verdicts-for-equivalent-mutants):
 
@@ -603,7 +604,7 @@ Every run writes its full JSON report to `.fallow/mutation/last-report.json`, ov
 
 ### Plan output {#plan-output}
 
-`--plan` lists every mutant with its location, function, operator, and ID without running any code. In JSON, the plan includes a `runner` object read from the installed Vitest's `package.json`:
+Use `--plan --skipped` to list [equivalent mutants](/reference/mutation-output#skipped-mutants). The `test-run` subcommand rejects `--plan` with exit code 2. A Vitest plan includes `runner`.
 
 ```json
 { "name": "vitest", "package": "vitest", "installed_version": "4.1.12", "supported_range": ">=4.1.0 <6.0.0", "supported": true, "message": null, "help": null }
@@ -621,7 +622,7 @@ Every run writes its full JSON report to `.fallow/mutation/last-report.json`, ov
 | `no_coverage` | No test reaches the mutant. | no | yes |
 | `runtime_error` | Runner failed for a reason outside the tests. | no | yes |
 | `flaky` | Retry produced a different result. | no | yes |
-| `compile_error` | Mutant survived tests but introduced a type error (set only with `--typecheck`). | no | yes |
+| `compile_error` | The change introduced a type error before or after tests. | no | yes |
 | `not_killed_by_target` | No target test in `--kill-matrix-for` killed the mutant. | no | yes |
 | `pending` | Mutant did not execute because a limit or time budget was reached first. | no | yes |
 | `equivalent` | Marked equivalent by a verdict document. | no | no |
@@ -668,7 +669,7 @@ Any `change` side containing project code uses a placeholder such as `<condition
 | `2` | Invalid input or execution error, such as a dirty worktree without `--allow-dirty`, an unsupported runner version, an invalid verdict document, or a `--resume` journal from different inputs. |
 | `128` + signal | Interrupted by a signal (`130` for SIGINT). Interrupting during mutant execution still prints results for completed mutants. |
 
-When `summary.score` or `summary.coverage` is `null`, its gate reports `skipped` and does not fail the run. A run with `no_coverage` mutants has `summary.score: null` and `summary.coverage: 0`, so a positive `--min-coverage` or `mutation.minCoverage` exits with code 1. If baseline failures leave no mutant with a test result, fallow exits with code 2 and `FALLOW_MUTATION_BASELINE_FAILED`. Other error codes appear in the sections above. See [Exit codes](/reference/exit-codes) for all shared exit codes.
+Without a measurement, a gate reports `skipped`. Mutants with `no_coverage` alone give zero coverage and fail a positive minimum. The score gate counts [unproven kills](/reference/mutation-output#kill-kinds) as survivors. If baseline failures leave no test result, fallow exits with code 2 and `FALLOW_MUTATION_BASELINE_FAILED`.
 
 ## Examples
 

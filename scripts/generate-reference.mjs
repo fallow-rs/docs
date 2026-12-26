@@ -565,7 +565,9 @@ export const describeArgument = (entry) => {
 };
 
 const optionLabel = (option, negation) => {
-  const value = option.value_name ? ` <${option.value_name}>` : "";
+  const optionalEnum = option.value_optional && option.possible_values?.length > 0;
+  const placeholder = option.value_name ? `<${option.value_name}>` : "";
+  const value = placeholder && (optionalEnum ? `[=${placeholder}]` : ` ${placeholder}`);
   const names = [option.short, option.long].filter(Boolean).join(", ");
   const labels = [cellCode(`${names}${value}`)];
   if (negation !== undefined) {
@@ -1171,7 +1173,7 @@ export const parseCodeList = (sentence) => {
   let rest = sentence.slice(colon + 1);
   for (;;) {
     rest = rest.replace(/^\s*(?:,\s*)?(?:(?:or|and)\s+)?/u, "");
-    const name = rest.match(/^`[^`]+`/u);
+    const name = rest.match(/^(?:opt-in )?`[^`]+`/u);
     if (name === null) {
       break;
     }
@@ -1747,7 +1749,7 @@ export const CONFIG_AREAS = [
   {
     slug: "dead-code",
     title: "Dead code and dependencies",
-    keys: ["testOnlyExports", "ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
+    keys: ["contractConsumers", "creditMergedNamespaces", "testOnlyExports", "ignoreFindings", "ignoreDependencies", "ignoreBinaries", "ignoreCommandEntries", "ignoreUnresolvedImports", "ignoreExports", "ignoreCatalogReferences", "ignoreDependencyOverrides", "ignoreExportsUsedInFile", "keepExportTags", "ignoreDecorators", "usedClassMembers", "unusedComponentProps", "effect", "sharedStateAllowlist", "fix"],
   },
   { slug: "rules", title: "Rules and overrides", keys: ["rules", "overrides", "showCascade"] },
   { slug: "gates", title: "Baselines, regression and audit", keys: ["baselines", "regression", "audit"] },
