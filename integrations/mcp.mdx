@@ -164,7 +164,8 @@ Fallow Cloud also has a separate hosted MCP server. It reads production telemetr
 - Read the report in `structuredContent` or the JSON text in `content`. A failed [gate](/concepts/findings#gates) can return a report with `exit_code: 1`.
 - For a tool error, check `isError` and read `message`, `exit_code`, and `code` when present. An analysis timeout returns `FALLOW_MCP_API_TIMEOUT`. A separate program can return `FALLOW_MCP_SUBPROCESS_TIMEOUT`.
 - The server limits each response to 1,000,000 bytes by default. Larger reports return `FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`, even for analyses in the server process. Use a filter from `narrow` to reduce the result.
-- The `max_output_bytes` parameter can only lower the limit. Set `FALLOW_MCP_MAX_OUTPUT_BYTES` to raise the limit. The maximum is 16,777,216 bytes (16 MiB).
+- The `max_output_bytes` parameter can only lower the limit. Set `FALLOW_MCP_MAX_OUTPUT_BYTES` to raise the limit. The general maximum is 16,777,216 bytes (16 MiB).
+- For `code_execute`, the same variable sets the default and maximum between 1,024 and 4,000,000 bytes. Without it, the limit is 1,000,000 bytes. Repeated calls in `fallow.all` report `output_bytes` even for cached results.
 - For large reports, the server requests an inline limit of 200,000 characters from Claude Code. The server still enforces the byte limit.
 - Only `fix_apply` changes source files. Always call `fix_preview` first. Both tools accept a `workspace` parameter with the same [workspace](/concepts/workspaces) selectors as [`--workspace`](/cli/fix#scope). When no workspace matches, the tool returns an error. Clients with form elicitation ask the user to confirm before the write (see [Fix confirmation](#fix-confirmation)).
 - A `code_execute` response has `kind: "code-execute"`, `protocol_version: 1`, and `schema_version: 1`, also when the snippet fails. A call with invalid arguments returns a tool error without these fields.
@@ -323,7 +324,7 @@ Use `no_baseline: true` with `analyze` or `audit` to ignore the configured basel
   Codex can decline to call the fallow `security` tool, also when the prompt asks for the tool directly. A refusal does not show that the project has no security findings. To get the report, run `fallow security --format json` in a terminal or in CI, or use an agent that calls the tool.
 </Note>
 
-For `mutation` with `kind: "plan"`, use the options for [`fallow mutation --plan`](/cli/mutation).
+For `mutation` with `kind: "plan"`, set `skipped: true` to list [equivalent mutants](/reference/mutation#skipped-equivalent-mutants). With `kind: "tasks"`, inspect [`covering_tests` and `recheck`](/cli/mutation#tasks).
 
 | Parameter | Content |
 |:--|:--|
@@ -340,6 +341,28 @@ For feature flags, call `analyze` with `kind: "flags"`.
 For `project` with `kind: "info"`, set `sections` to a list of `entry_points`, `files`, `plugins`, and `boundaries`. Set `production` to list the project in [production mode](/concepts/production-mode).
 
 For `inspect` with `kind: "query"`, pass 1 to 32 `{ op, params }` entries in `queries`. All entries run against one shared module graph over the warm parse store. Supported operations are `graph.modules`, `graph.importers`, `graph.imports`, `graph.cycles`, `graph.shortestPath`, `graph.impactClosure`, `graph.affectedWorkspaces`, `facts.imports`, `facts.exports`, `facts.callees`, `facts.dependencies`, and `facts.complexity`. Inside `code_execute`, one `fallow.inspect({ kind: "query", queries: [...] })` call spends one host-call slot and joins graph or fact results with `analyze`, `audit`, `security`, or `coverage`.
+
+For example, pass this request to `inspect` to find the callers of a file and the imports from one package.
+
+```json
+{
+  "kind": "query",
+  "queries": [
+    { "op": "graph.importers", "params": { "path": "src/cart.ts" } },
+    { "op": "facts.imports", "params": { "source": ["date-fns"] } }
+  ]
+}
+```
+
+Read `op` and `data` in each element of `results`. The first query returns paths. The second returns one row per statement with the imported names in `names`. For `facts.exports`, set `includeReExports: true` to include re-exports. A star export has `name: "*"`.
+
+| Operation | How to select files |
+|:--|:--|
+| `graph.modules`, `graph.importers`, `graph.imports` and `facts.*` | `files` and `exclude` use globs. Escape brackets in routes, for example `src/[[]id]/index.ts`. A workspace glob matches package names. |
+| `graph.cycles` | Every member must match `files`. |
+| `graph.importers` and `graph.imports` | `path` names one file. An unknown path gives `FALLOW_INVALID_QUERY`. |
+| `graph.shortestPath` | `from` and `to` are literal paths. Read `reachable`, `hops`, `path`, `edges` and `unresolved`. |
+| `graph.impactClosure` and `graph.affectedWorkspaces` | `files` contains literal paths. Both results list unknown paths in `unresolved`. |
 
 ### Runtime source-map confidence {#runtime-source-map-confidence}
 

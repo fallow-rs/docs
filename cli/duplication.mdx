@@ -47,6 +47,7 @@ fallow duplication [OPTIONS] [PATH]
 | `--cross-language` | Enable cross-language detection by stripping TypeScript type annotations to match TS and JS files |
 | `--ignore-imports`, `--no-ignore-imports` | Exclude imports, re-exports, and top-level static `require` bindings from clone detection (default). Pass `--no-ignore-imports` to include them |
 | `--ignore-symlinks`, `--no-ignore-symlinks` | Exclude files and directories reached through symlinks (default). Use `--no-ignore-symlinks` to include them with is_symlink set to true |
+| `--test-profile <TEST_PROFILE>` | Reporting and gating profile for test-only clone groups (`standard` or `report-only`). Use `report-only` to report test-harness clones in a non-gating `test_harness_profile` section without affecting production thresholds or failure gates |
 
 ### Output {#options-output}
 
@@ -80,6 +81,10 @@ Detection options and `--threshold` default to your [`duplication` config](/refe
 
 V4 rejects the v3 names `strict`, `mild`, `weak` and `semantic` with exit code 2. [Update duplication checks](/guides/v4-names#4-update-duplication-checks) gives the v4 name for each one.
 
+In `exact` mode, differences in `?.`, `!`, private names, JSX text or parentheses that change the evaluation order end a match. Check the threshold if a shorter match falls below `duplication.minTokens`.
+
+A change to either end of a match changes its fingerprint. Review new groups before you save a [baseline](/concepts/changed-code). If groups share a fingerprint but differ in syntax, fallow appends `-d` and eight hexadecimal digits.
+
 ### Normalization overrides {#normalization-overrides}
 
 Keys under `duplication.normalization` change one comparison rule of the selected mode. Unset keys inherit from the mode.
@@ -103,7 +108,7 @@ See the [configuration reference](/reference/config-duplication#duplication-norm
 
 - `--trace` accepts either a file line or a [handle](/analysis/duplication) (such as `fallow duplication --trace dup:1041f6d3f42424e8`), showing every instance, an extract-function suggestion, and the code fragment.
 - `--near` compares functions using `loose` normalization even when another `--mode` is set, reporting function pairs with at least 80 percent similarity and a `similar` percentage. Near matches are advisory. They do not count toward `stats`, `--threshold`, or the `duplication-findings` gate.
-- `--top` ranks clone groups by `token_count × instance_count` with up to a 15 percent boost for spread (largest directory distance between instances, or one step per 250 lines within the same file).
+- In modes that allow differences, `--top` puts groups with different raw tokens first. This includes `--near`, `structural`, `loose` and custom normalization. Within each set, fallow ranks groups by `token_count × instance_count`. The largest directory distance between instances increases the score by up to 15 percent. Within a file, 250 lines count as one step.
 - Combining `--top` with `--group-by` exits with code 2 because per-group stats require all clone groups.
 - Under `--group-by`, each clone group is assigned to the group containing the most instances (ties break alphabetically). In JSON, groups have `primary_owner` and instances have `owner`; SARIF adds `properties.group` and CodeClimate adds `group`. `compact` and `markdown` print a single ungrouped report with a note on stderr.
 - By default, fallow excludes files reached through symlinks, so file totals and `--threshold` percentages count real files only. With `--no-ignore-symlinks`, human output tags symlinked instances with `(symlink)` and JSON sets `is_symlink: true`.
@@ -168,6 +173,7 @@ With `--format json`, the output includes these top-level fields:
 | `elapsed_ms` | Run time in milliseconds. |
 | `findings` | Array of [findings](/concepts/findings). A clone group has `rule: "code-duplication"`, with `instances`, `token_count`, `line_count`, `fingerprint`, `spread`, `location`, and `suggested_name` in `details`. The array also holds `stale-suppression` and `invalid-suppression-marker` findings. |
 | `summary` | `total_findings`, and the count per rule in `by_rule`. |
+| `test_harness_profile` | With `--test-profile report-only`, this object contains `report_only: true`, `clone_groups`, `stats` and optional `near_clone_groups` and `mixed_test_files`. |
 | `near_clone_groups` | Advisory groups that `--near` finds. |
 | `clone_families` | Array of file sets sharing clone groups. |
 | `stats` | Totals across all compared code: files, lines, tokens, clone groups, clone families, instances, and `duplication_percentage` (unaffected by `--top`). `clone_groups_ignored` counts groups hidden by `duplication.ignoredClones`. |
@@ -194,6 +200,10 @@ Groups in `near_clone_groups` include `similarity` (lowest pairwise similarity i
 Each clone group has a `location`: `source`, `test` (every instance is in a test file) or `mixed` (instances in test files and in other files). SARIF output puts the value in `properties.location`. Human, markdown and compact output label the `test` and `mixed` groups. `stats.clone_groups_below_test_minimum` counts the `test` groups that [`duplication.tests.minTokens` or `duplication.tests.minLines`](/reference/config-duplication#duplication-tests) hid.
 
 Each `mirrored_directories` entry includes `dir_a`, `dir_b`, `shared_files` and `total_lines`. A file counts as a copy when duplicated code covers at least 80% of its code lines in both directories. Blank lines, comment-only lines and import lines are not code lines. A pair needs at least 3 such files. `shared_files` lists the names of these files, and `total_lines` gives the duplicated lines in them. A file that shares only some code with its namesake does not count. Run `fallow explain mirrored-directory` for the full check.
+
+A group with different raw tokens has `drifted: true`. Its `drift_score` is greater than 0 and at most 1. A higher score means a larger difference. Fallow omits both fields for identical copies. For a copied function, `end_line` includes the closing brace. That line counts toward `minLines` and `duplicated_lines`.
+
+Check `workspace_diagnostics` for `source-read-failure`, `source-parse-degraded` and `source-nesting-too-deep`. A clean duplication report alone does not prove that fallow compared every file.
 
 ### Shown versus measured {#shown-versus-measured}
 
