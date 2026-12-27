@@ -23,7 +23,42 @@ If `next.config.*` sets `pageExtensions`, fallow matches pages and routes with t
 
 If `next.config.*` sets `turbopack.resolveAlias` (or `experimental.turbo.resolveAlias` in Next.js 13 to 15), each local file target becomes an entry point. Turbopack loads this file for every import of the aliased module, also an import inside a dependency, so fallow treats all its exports as used. This applies to a string target, to each fallback in an array target, and to each target of a condition object such as `{ browser: "./src/shim.ts" }`. A target without an extension names the first file that exists, as an import does. A package target, such as `underscore: "lodash"`, counts as a used dependency.
 
+Fallow follows loaders in `turbopack.rules` and in the `module.rules` of a `webpack()` hook. It also checks MDX plugins, `adapterPath`, `instrumentationClientInject`, `instrumentationInject` and the request config in `createNextIntlPlugin`.
+
+## Route files {#route-files}
+
+- With the default flat routes in Remix 2 or React Router, fallow checks direct route files and nested `route.*` and `index.*` modules. Markdown and MDX routes count. A helper beside a route needs a reference.
+- Astro pages can use Markdown extensions. Without integrations, Astro skips names that start with `_`. Fallow can report these pages, JSX and TSX helpers and layouts that no page uses.
+- An Astro integration can register a page through `injectRoute`. Fallow reads `entrypoint` and recognizes `getStaticPaths`, `prerender` and `partial` on that page.
+- When fallow cannot determine the convention, it keeps the broader set of possible routes.
+
+## Tools that load files by name {#tool-configs}
+
+A config can supply the only reference to a file. Check these settings before you remove a dependency or add an exception.
+
+| Tool | What fallow reads |
+|:--|:--|
+| NestJS | Application entries, `entryFile` and `sourceRoot` in `nest-cli.json`. |
+| Drizzle and Kysely | Paths in the tool config, including `drizzle.config.json` and the Kysely `seedFolder`. |
+| AVA, Cucumber and Karma | Test patterns, support files and packages. Fallow also checks the default AVA test directories. |
+| Mocha | `spec`, `exclude`, `file`, `require`, `node-option`, `reporter` and `ui` in the config or `package.json`. YAML configs work too. |
+| dprint | Local plugins and shared configs in `plugins` and `extends`. |
+| PostCSS, Prettier and remark | Local plugin files, PostCSS parsers and syntax modules, and remark plugin names with the `remark-` prefix. |
+| Commitizen, commitlint, release-it and semantic-release | Adapters, plugins, presets and commands that hooks run. |
+| Bun, c8, Capacitor, CSpell, dependency-cruiser and GraphQL Codegen | Package names and local modules in tool settings. |
+| nodemon, PM2 and mise | Server commands, ecosystem scripts, hooks, file tasks and watch commands. |
+
+Fallow checks config names that the tool supports. Examples include `.biome.jsonc`, `.versionrc.mjs`, `.commitlintrc.mts`, `cypress.config.cts` and `Dangerfile.mts`. Other examples include `docusaurus.config.cts`, `forge.config.mjs`, `electron.vite.config.cjs` and `lint-staged.config.mts`.
+
+Fallow follows source files that `cp`, `cpy`, `cpx` and `copyfiles` copy for a later script. For example, `cp server.js build/` keeps `server.js` when the start script runs the copy.
+
+For Mintlify, a `docs.json` file can mark JavaScript files in a site directory as scripts. This applies only to directories without `package.json`. A nested workspace package needs its own references.
+
 ## Jest {#jest-configs}
+
+Fallow resolves `<rootDir>` in `testMatch`, including `--rootDir` in package scripts. It recognizes grouped patterns such as `*.(spec|test).ts` and `jest.config.mts` or `jest.config.cts` in a project directory.
+
+Jest and Vitest can name modules with `path.resolve`, `path.join` or `fileURLToPath(new URL(..., import.meta.url))`. In a nested Jest config, fallow resolves `__dirname` from the config directory and `process.cwd()` from the selected root. A `--rootDir` override also applies to snapshot serializers.
 
 The Jest plugin parses every Jest config in a package (`jest.config.*`, `jest-*.config.*`, and `jest.*.config.*`) and adds each config's test patterns. Any `--config` file passed to `jest` in a script also becomes an entry point.
 
@@ -40,6 +75,8 @@ Manual mocks live in `__mocks__/` directories, such as `src/lib/__mocks__/parse.
 Fallow can't follow mock calls whose module path comes from a variable. See [Fix a false positive](/guides/false-positives) for how to handle those.
 
 ## Nx {#nx-run-commands-targets}
+
+Fallow follows commands in targets with or without an executor. It uses the target directory or `cwd`. Module options include `webpackConfig`, `esbuildConfig`, `additionalEntryPoints`, `fileReplacements`, `polyfills` and `transformers`. Watch mode and the language server repeat the analysis after changes to `project.json` or `nx.json`.
 
 Fallow parses `command` and `commands` inside `nx:run-commands` targets (including `configurations`) just like npm scripts, expanding `{projectRoot}` and `{workspaceRoot}`. For example, `tsx scripts/seed.ts` marks `scripts/seed.ts` as an entry point.
 
@@ -62,6 +99,10 @@ Fallow treats every member of a class or enum as used when it's passed to reflec
 - An enum passed to `registerEnumType` from `@nestjs/graphql` or `type-graphql`.
 
 ## Angular {#angular}
+
+An Angular suffix such as `.service.ts` or `.component.ts` alone does not establish an [entry point](/concepts/entry-points). Fallow follows imports and the paths in `angular.json`, including `server` and `ssr.entry`.
+
+For Angular packages, fallow reads `schematics`, `ng-update.migrations` and `builders` from `package.json`. Each collection can name a `factory` or `implementation` module that the Angular CLI loads.
 
 The Angular plugin reads `styles`, `scripts`, `main`, and `polyfills` from build targets in `angular.json` as entry points. For ng-packagr libraries, `lib.entryFile` in `ng-package.json` or `ng-package.prod.json` (defaulting to `src/public_api.ts` relative to the config directory) becomes the public API entry point, and fallow reads secondary entry-point configs across the package subtree too. `@Component` `templateUrl` and `styleUrl` fields count as imports of those template and stylesheet files.
 
@@ -131,6 +172,8 @@ Nothing in your application imports an Alchemy stack file, so fallow treats thes
 Because stacks run at deploy time, stack files are support entries while the Worker code they import stays reachable in [production mode](/concepts/production-mode). Fallow also marks `@effect/platform-node` and `@effect/platform-bun` as used because the Alchemy CLI loads them via dynamic `import()`.
 
 ## Webpack {#webpack-config-directories}
+
+Fallow follows the local configs that a webpack config imports or merges. For webpack, Rspack and Rsbuild, a path relative to `__dirname` starts in the config directory.
 
 Beyond the root config, fallow reads webpack configs inside `config/`, `build/`, and `webpack/` whenever the file exports a webpack configuration (a config object, an array of configs, or a `webpack-merge` call). Under `build/`, fallow only reads `webpack.<target>.{ts,js,mjs,cjs}` so compiled build output isn't mistaken for config. Helper modules like `config/webpack.paths.js` that don't export a config stay flagged if nothing imports them.
 
@@ -246,6 +289,8 @@ For runtime-only remotes, `config` is the source file and `key` is the function 
 
 ### Convention directories {#nuxt-convention-directories}
 
+Each nested Nuxt app and local layer has its own aliases and source directory. Relative `imports.dirs` start at the source directory. Fallow also follows runtime paths that use `fileURLToPath(new URL(..., import.meta.url))`.
+
 Matching Nuxt's own scanner, fallow scans `plugins/`, `middleware/`, and `modules/` one level deep. `plugins/bar.ts` and `plugins/foo/index.ts` become entry points, while `plugins/foo/helper.ts` stays checked unless something imports it. Files explicitly listed under `plugins` in `nuxt.config` become entry points at any depth, and `modules/<name>/runtime/` files stay entry points because modules typically load them through `resolver.resolve()` paths fallow can't trace statically.
 
 String overrides for `dir.pages`, `dir.layouts`, `dir.middleware`, and `dir.plugins` in `nuxt.config` resolve relative to `srcDir`, while `dir.modules` resolves relative to the project root. The same rules apply under `app/` and inside local layers.
@@ -284,6 +329,8 @@ Fallow translates extglob groups (`@(..)`, `?(..)`, `+(..)`, `*(..)`, and `!(..)
 
 ## Vue and Svelte files {#vue-and-svelte-files}
 
+A Svelte project can load `svelte.config.*` without SvelteKit. The instance script and markup can use factories from the module script. Fallow counts class member reads through `$store` and `$derived`. For `duplicate-export`, it checks module exports and excludes instance props.
+
 Fallow understands `.vue` and `.svelte` blocks directly without needing a separate plugin. See [File types](/guides/file-types#vue-and-svelte) for the basics.
 
 - `<script src="./x.ts">` counts as an import in Vue, while in Svelte it's raw browser HTML and adds no import.
@@ -293,6 +340,12 @@ Fallow understands `.vue` and `.svelte` blocks directly without needing a separa
 - Svelte merges `<script module>` (or `<script context="module">`) with the instance script the same way: the instance script and markup can use module-script imports (including as `$name` stores), while the module script can't reference instance-script imports.
 
 ## CSS and Sass files {#css-and-sass-files}
+
+In Tailwind 4, use `@config` to load a JavaScript config. Fallow follows `@config` and `@reference` in stylesheets and component style blocks. A missing target gives `unresolved-import`. Fallow skips stylesheets that `ignorePatterns` excludes.
+
+If nothing loads `tailwind.config.*`, fallow can report the file as unused. Its `content` patterns and plugins then have no effect on dead code or CSS checks. Fallow keeps the config for Tailwind 3, an unknown version, `@nuxtjs/tailwindcss` or a reference from another tool or script.
+
+For Vite, fallow reads `loadPaths` for Sass and SCSS, and `includePaths` for the legacy Sass API. For Less it checks `css.preprocessorOptions.less.paths` and the working directory. Less tries `.less` and `.css`. A missing `(optional)` import gives no warning. Fallow skips paths with variable interpolation.
 
 - `@use "components/button"` resolves in order: `components/_button.scss`, `components/button/_index.scss`, then `components/button/index.scss`. Built-in Sass modules like `sass:math` are never flagged as unresolved.
 - When a bare `@use` or `@import` doesn't resolve relative to the current file, fallow checks project include paths (such as Angular's `stylePreprocessorOptions.includePaths`), then `node_modules`.
