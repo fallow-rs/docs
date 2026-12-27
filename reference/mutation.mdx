@@ -285,14 +285,14 @@ See [Statuses](/cli/mutation#statuses) for what each status means. This table sh
 | `not_killed_by_target` | no | yes | yes | result cache only |
 | `flaky` | no | yes | yes | no |
 | `runtime_error` | no | yes | no | no |
-| `compile_error` | no | yes | no | the `survived` result |
+| `compile_error` | no | yes | no | The `survived` result only if tests ran. |
 | `no_coverage` | no | yes | no | no |
 | `pending` | no | yes | no | no |
 | `equivalent` | no | no | no | a confirmed `survived` result only |
 | `pruned` | no | `ignored-static` | no | no |
 
 - "Test result" determines whether a run with baseline failures exits with code 2. See [Baseline failures](#baseline-failures).
-- Type checking and verdicts run after test execution, so a cached `survived` result is re-checked and re-evaluated against verdicts on the next run.
+- Fallow checks cached survivors again. With [`--typecheck=all`](/cli/mutation#type-check-of-survivors), a mutant can fail the type check before any test runs.
 - In the coverage formula, `covered` includes executed mutants with a covering test, covered `pending` mutants, and `ignored-static` mutants. Uncovered `pending` mutants become `no_coverage`.
 - A test covers a mutant if it executes the mutated code or if its file loads a module containing a module-load mutant. A static import alone does not establish coverage.
 - A survivor whose confirmation retry did not finish before the time budget expired is omitted from both the result cache and the journal, so a subsequent run tests it again.
@@ -393,21 +393,23 @@ Because parallel runner processes share the project root and can contend on file
 
 ## Result cache {#result-cache}
 
-Fallow caches every `killed` and `not_killed_by_target` result, plus every confirmed `survived` or `timeout` result, in `.fallow/mutation/results.json` under the cache directory. On later runs, matching cache keys reuse the stored result without re-executing the mutant.
+Fallow stores `killed`, `not_killed_by_target` and confirmed `survived` or `timeout` results in `.fallow/mutation/results.json`. Fallow reuses a result if its key matches.
 
-Changing any of these inputs invalidates the key and reruns the mutant:
+Use `bytes` (default) if tests read source text or line numbers. Use `code` to ignore changes to ordinary comments and spaces between tokens.
+
+Fallow runs the mutant again if any input changes.
 
 | Key part | Content |
 |:--|:--|
 | Versions | Fallow version, runner name and version, runtime version, and cache key format. |
-| Mutant | Mutant ID and full contents of the mutated source file. |
-| Tests | Covering test IDs, covering test files, and all files they reach through static imports, including non-script project files such as JSON fixtures and files resolved through `tsconfig` path aliases. Files under `node_modules` are excluded. |
+| Mutant | Mutant ID and source content according to [`mutation.cacheKey`](/reference/config-health#mutation-cachekey). |
+| Tests | Test IDs, test files and their static imports, including JSON fixtures and `tsconfig` path aliases. Fallow excludes `node_modules`. |
 | Runner setup | Runner setup files (Vitest `setupFiles`, root `bunfig.toml` `preload` files), root runner config modules (`vitest.config.*`, `vite.config.*`, `vitest.workspace.*`), and files they reach through static imports (including imported JSON files). |
 | Selected runner config | The file passed to `--runner-config` or `mutation.runnerConfig`, and projects selected by `--runner-project`. |
-| Root config files | Root `vitest.workspace.json`, `bunfig.toml`, and `tsconfig.json`. File absence is hashed too, so adding a new config file invalidates the key. |
+| Root config files | Root `vitest.workspace.json`, `bunfig.toml`, and `tsconfig.json`. A new file also changes the key. |
 | Root `package.json` | Runtime-relevant fields only: omits `keywords`, `author`, `contributors`, `maintainers`, `license`, `homepage`, `bugs`, `repository`, `funding`, `private`, `publishConfig`, `files`, `scripts`, and formatting. From `scripts`, only module-loading flags on `node --test` commands are kept. If a test file, reachable file, or setup file imports the root `package.json`, or if `imports` or `exports` maps to a `package.json`, the entire file is hashed. |
-| Package `bunfig.toml` | For each covering test file, every `bunfig.toml` in directories between the root and the test file (including absence, since adding one changes `bun test`'s working directory). |
-| Snapshot file | For each covering test file, its default snapshot at `__snapshots__/<test file name>.snap` in the same directory (including absence, since adding a snapshot can change test behavior). |
+| Package `bunfig.toml` | Each `bunfig.toml` between the root and the test file. A new file can change the directory for `bun test`. |
+| Snapshot file | The default `__snapshots__/<test file name>.snap` beside each test file. A new snapshot also changes the key. |
 | TypeScript config | All configs along the root `tsconfig.json` `extends` chain, up to 32 files. |
 | Lockfile | Lockfiles in the first directory walking up from root that contains one: `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, or `bun.lockb`. |
 | Mode | `--kill-matrix` runs use separate cache keys. |
@@ -424,7 +426,7 @@ Changing any of these inputs invalidates the key and reruns the mutant:
 - The cache stores one entry per mutant ID (up to 20,000 entries), evicting entries not stored or read in recent runs. An unparseable cache file is treated as empty.
 - If writing the cache fails, fallow adds a `cache-write-failed` entry to `errors` and keeps the run result.
 
-A repeat run on unchanged code and tests reuses every cached result:
+Run the same command to check cache reuse.
 
 ```text
 $ fallow mutation src/lib/rules.ts

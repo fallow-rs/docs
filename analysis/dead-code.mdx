@@ -93,11 +93,13 @@ The summary line also counts two dependency findings (`left-pad` and `uuid`). Se
 
 ## How fallow decides
 
-Each finding above comes from the module graph. Fallow starts at your entry points and follows the imports, also through barrel files. [Entry points and reachability](/concepts/entry-points) explains how fallow follows the imports. The subsections below cover the cases that the imports alone do not decide. By default, fallow decides from the syntax only. The opt-in [type-aware analysis](/analysis/type-aware) uses the TypeScript type checker for the cases that syntax cannot decide.
+Each finding above comes from the module graph. Fallow starts at your entry points and follows the imports, also through barrel files. [Entry points and reachability](/concepts/entry-points) explains how fallow follows the imports. By default, fallow decides from the syntax only. The opt-in [type-aware analysis](/analysis/type-aware) uses the TypeScript type checker for the cases that syntax cannot decide.
 
 ### Types and enum members
 
-A type-only import like `import type { Order } from "./orders"` counts as a use, the same as a value import. Fallow reports [`OrderStatus`](/rules/unused-type) only because no code refers to it. For each used enum, fallow checks each member separately. `Channel.Phone` is an [unused enum member](/rules/unused-enum-member) because no code reads it. A read of the whole enum, like `Object.values(Channel)`, counts every member as used.
+A type-only import like `import type { Order } from "./orders"` counts as a use, the same as a value import. Fallow reports [`OrderStatus`](/rules/unused-type) only because no code refers to it. Fallow counts references through `typeof import()` in TypeScript and JSDoc. With [`creditMergedNamespaces`](/reference/config-dead-code#creditmergednamespaces), a use of an exported value also counts for its type-only namespace in the same file. The option leaves type aliases and interfaces unchanged.
+
+For each used enum, fallow checks each member separately. `Channel.Phone` is an [unused enum member](/rules/unused-enum-member) because no code reads it. A read of the whole enum, like `Object.values(Channel)`, counts every member as used.
 
 ### Types in the signature of an export {#types-in-the-signature-of-an-export}
 
@@ -127,7 +129,7 @@ Fallow treats a `tsconfig` that it cannot parse, or that has an `extends` chain 
 - Decorated members such as `@Get()` or `@Input()`, because a decorator usually means that a framework calls the member. If a decorator is only a label, list it in [`ignoreDecorators`](/reference/config-dead-code#ignoredecorators), so that fallow still checks those members.
 - Lifecycle methods for React, Angular and custom elements (`componentDidMount`, `ngOnInit` and others). Fallow also skips methods that active [plugins](/concepts/plugins) know, like `ionViewWillEnter` of Ionic. It also skips the static properties of React class components (`defaultProps`, `displayName`, `propTypes`, `contextTypes` and `childContextTypes`). Add the names of other members that a framework calls to [`usedClassMembers`](/reference/config-dead-code#usedclassmembers).
 
-A call of a method through a parent class counts every override in a subclass as used. A read or spread of the whole object (for example `Object.keys(book)` or `{ ...book }`) counts every member as used.
+Fallow keeps members that an interface or abstract base requires. It also keeps public members that a public subclass inherits. A call of a method through a parent class counts every override in a subclass as used. A read or spread of the whole object (for example `Object.keys(book)` or `{ ...book }`) counts every member as used.
 
 ### Exports of an entry point
 
@@ -136,6 +138,16 @@ Fallow does not report the exports of an entry point, because code outside your 
 ### Imports of a whole module
 
 With `import * as m from "./m"`, fallow counts only the members that your code reads, such as `m.a`. An operation that reads every key, like `Object.keys(m)`, counts every export as used. [Entry points and reachability](/concepts/entry-points) lists the behavior of each import form.
+
+### Tests and package maps
+
+A test can keep a file [reachable](/concepts/entry-points). Use [`test-only-file`](/rules/test-only-file) to find these files without [production mode](/concepts/production-mode). Check [test integrity](/explanations/dead-code#low-signal-tests) before you rely on the tests.
+
+Use the [package checks](/cli/dead-code#package-maps) to distinguish an unused mapping from a broken path.
+
+- [`unused-package-import`](/rules/unused-package-import) checks which `#` aliases the package uses.
+- [`unconsumed-workspace-export`](/rules/unconsumed-workspace-export) checks who imports a private package subpath.
+- [`missing-package-target`](/rules/missing-package-target) checks the local files that the mappings name.
 
 ### Findings in unused files {#findings-in-unused-files}
 
@@ -204,32 +216,19 @@ npx fallow dead-code --trace-file src/utils/legacy-currency.ts
 
 Code that is unused and also duplicated is an easy fix. [`--include-duplication`](/cli/dead-code#include-duplication) lists it. `fallow fix` can remove unused exports and unused enum members for you. Run `fallow fix --dry-run` first to see the changes. [Remove unused code with fallow fix](/guides/auto-fix) explains what it changes.
 
-### Work in this order
-
 1. Delete unused files.
 2. Run `fallow dead-code` again.
 3. Remove unused exports, types, and members.
 
-The order is important, because an import in an unused file still counts as a use of an export. When you delete the unused files first, fallow can then report the exports that only those files imported. The second run shows them.
-
 ## Fail a run
 
-Unused files, unused exports and unused types have the severity `error` by default. One of these findings makes `fallow dead-code` exit with code 1, as in the demo run above. Unused enum members and unused class members have the severity `warn` by default. With [type-aware analysis](/analysis/type-aware), a confirmed unused class member has the severity `error`. A finding at `warn` severity shows in the report, and the exit code stays 0. Pass `--fail-on-findings` to make it fail the run:
+An [unused file](/rules/unused-file) alone gives a warning. The demo run exits with code 1 because it also finds unused exports and unused types. To fail on warnings too, use `--fail-on-findings`.
 
 ```bash
 npx fallow dead-code --fail-on-findings
 ```
 
-To report an issue type without a CI failure, set its [rule](/concepts/findings) to `warn` in your config file. For example, if your team plans to clean up unused types later:
-
-```jsonc
-// .fallowrc.jsonc
-{
-  "rules": {
-    "unused-type": "warn"
-  }
-}
-```
+Use [rule severities](/configuration/rules) to change which findings fail the run.
 
 To fail only on the dead code that a change adds, see [Changed code and baselines](/concepts/changed-code).
 
@@ -238,7 +237,7 @@ To fail only on the dead code that a change adds, see [Changed code and baseline
 - Dynamic import paths that code builds at runtime, such as `import(name)` with a variable. List those files under `dynamicallyLoaded`.
 - Use through reflection, such as a dependency injection container that finds classes by name.
 - Use outside the repository, such as a file that only an external deploy script runs.
-- Files that only tests import. These files stay [reachable](/concepts/entry-points) in a normal run. Use [production mode](/concepts/production-mode) to check only the code that ships.
+- A client in another language can call an API without a JavaScript import. [Connect the client to its handlers](/guides/openapi-clients) with an OpenAPI specification.
 
 [Known limits of fallow](/guides/limits) lists each known limit and its workaround.
 

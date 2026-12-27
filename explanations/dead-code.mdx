@@ -26,6 +26,8 @@ A reachable file exports a symbol that no other file imports. In the demo projec
 
 Check first: run `fallow dead-code --trace src/services/orders.ts:cancelOrder` to see its importers or why fallow found none. Then remove the export, or drop just the `export` keyword if the file uses it internally. If external code imports the symbol (for example in a published package), add `/** @public */` above the export so fallow skips it.
 
+Fallow skips exports in unreachable configuration files. Check the [unused file](/rules/unused-file) before you remove individual exports.
+
 Full reference: [Unused exports](/rules/unused-export)
 
 ### Unused types {#unused-types}
@@ -46,7 +48,7 @@ Full reference: [Namespace escapes](/rules/namespace-escape)
 
 An exported value is never used by production code, while a test, story, fixture, or test-helper file imports it. In default mode, those test imports keep the export reachable, so fallow doesn't flag it as unused. Often that export is dead code kept around only by its tests, or an internal detail exposed just so tests can bypass the module's public interface.
 
-This check is off by default; enable it with `"test-only-export": "warn"` in `rules`. It runs only without `--production`, because `--production` already flags the same export as an unused export. It checks values only, not types. Each finding lists up to five test-side importers and indicates whether every importer is next to the module (`colocated_only`).
+This check is off by default; enable it with `"test-only-export": "warn"` in `rules`. It runs only without `--production`, because `--production` already flags the same export as an unused export. It checks values by default. To include types, set [`testOnlyExports.includeTypes`](/reference/config-dead-code#testonlyexports-includetypes) to `true`. Each finding lists up to five test-side importers and indicates whether every importer is next to the module (`colocated_only`).
 
 Delete the export together with its tests, or test through the module's public API and make the helper unexported. Because removing the export alone would break tests, `fallow fix` doesn't auto-fix it.
 
@@ -54,11 +56,29 @@ Full reference: [Test-only exports](/rules/test-only-export)
 
 ### Low-signal tests {#low-signal-tests}
 
-Fallow reports test cases in test files that give weak or noisy signal across five categories. `smoke` covers tests with no assertion or only weak existence or non-throw assertions. `mock-call-mirror` covers tests with only call assertions on a spy or a mocked collaborator. `real-timer-wait` covers real-time waits without fake timers, `wall-clock-perf` covers elapsed wall-clock assertions, and `duplicate-table-case` covers repeated `.each` table rows. Each finding has a `category`, an `evidence` string, and a `title_path` with `describe` titles from the outside in, then the test title. A tool can find the test again by its title path after lines move.
+Enable `"low-signal-test": "warn"` under `rules`. For one run, use `fallow dead-code --only-rules low-signal-test`. Production mode skips these checks.
+
+| Category | What to check |
+|:--|:--|
+| `empty-test-body` | An empty callback. Fallow skips `it.skip` and `it.todo`. |
+| `discarded-test-result` | An `expect()` without a matcher or an async assertion that the test does not await or return. |
+| `no-production-reach` | No runtime import path connects the test file to a production module. |
+| `unguarded-assertion-loop` | All assertions occur inside a loop that can run zero times. Check that the input contains an item. |
+| `smoke` | The test checks only existence or the absence of an exception, or has no assertion. |
+| `mock-call-mirror` | Assertions check only calls to a spy or mock. Fallow allows a test double that the test passes to the function under test. |
+| `real-timer-wait` | The test waits for a real timer. |
+| `wall-clock-perf` | The test asserts an elapsed time. |
+| `duplicate-table-case` | A table repeats an earlier `.each` row. |
+
+If you omit [`lowSignalTests.categories`](/reference/config-health#lowsignaltests-categories), fallow checks all categories except `unguarded-assertion-loop`. To include it, list it with every other category you want. Fallow skips a test file when its static imports reach a module that matches `lowSignalTests.keep`.
+
+For a test case, `category` and `evidence` explain the result. The `title_path` lists the enclosing suites and the test title.
 
 JSON output also adds `test_id` (`<file>::<suite> > <test>`), which you can pass to [`fallow mutation`](/cli/mutation) with `--kill-matrix-for`. `test_id_exact` is `false` when the test ID can differ from the runner test ID or covers more than one test. Fallow omits `test_id` and `test_id_exact` when a title is not a literal or a template literal. For `duplicate-table-case`, `table_row` gives the 1-based duplicate row, and `test_id` matches that row in `test.each` tests.
 
-This check is off by default; turn it on with `"low-signal-test": "warn"` in `rules` or with `--low-signal-tests`. `lowSignalTests.categories` selects a subset of the categories. `lowSignalTests.keep` takes globs: a test file whose static imports reach a matching source file gives no findings. Production mode skips test files, so the rule reports nothing there. A function double that the test file makes, with `vi.fn()`, `jest.fn()` or a same-file factory, is code output only when the test hands it to the code under test. A call assertion on such a double does not trigger `mock-call-mirror`. The rule does not report fake timers.
+Fallow skips `no-production-reach` for type tests such as `*.test-d.ts` and known end-to-end test paths. It also skips tests with unresolved runtime imports, dynamic import patterns, or imports of Playwright or `child_process`.
+
+A file with `no-production-reach` can still test a remote service. Check the service call before you remove the test.
 
 Add an assertion on a returned value or on observable state. Replace a real wait with fake timers, or remove the duplicate row. To keep a test, add `// fallow-ignore-next-line low-signal-test` above the reported line. You can also add the source it protects to `lowSignalTests.keep`. `fallow fix` does not change tests.
 
@@ -114,6 +134,8 @@ Full reference: [Unused enum members](/rules/unused-enum-member)
 ### Unused class members {#unused-class-members}
 
 Nothing references this public method or property of the class (internal `this` references count as used). Check first: `fallow dead-code --trace <file>:<member>` shows the class and every file importing it. Then remove the member or narrow it to `private`. If a framework invokes the method at runtime, configure fallow to recognize it.
+
+A read such as `Store.create().value` counts as a use of `value`. Fallow also follows async factories, dynamic imports, typed React and Vue contexts, and Svelte `$store` and `$derived` expressions.
 
 Full reference: [Unused class members](/rules/unused-class-member)
 

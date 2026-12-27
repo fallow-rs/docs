@@ -18,7 +18,7 @@ With `--format json`, the output includes these top-level fields:
 | `completion` | `complete` or `partial`, plus reasons. |
 | `scope`, `runner` | Selected code and runner metadata with version. Under Vitest, `runner.worker_modes` reports `runs` and `duration_ms` per worker mode: `isolated` (fresh worker per test file), `shared` (one fresh worker for the run's test files), and `reused` (existing runner worker). |
 | `summary` | Per-status `counts`, `score` and `coverage` as 0 to 1 fractions, `sampled_out` (covered `pending` mutants omitted by `--mutants-per-line`, a subset of `counts.pending`; `--plan` reports all sampled-out mutants in `counts.sampled_out`, including uncovered mutants that become `no_coverage` after the dry run), and `ignored_static` (omitted when 0; subset of `counts.pruned`, see [Ignored static mutants](#ignored-static)). `clock_timeouts` and `killed_by_error` are in [Timeout causes](#timeout-causes) and [Kill kinds](#kill-kinds). |
-| `mutants` | Per-mutant records: `mutant_id`, `file`, `line`, `column`, `operator`, `function`, `change` (`from`, `to`), `status`, `pending_reason` (`"sampled-out"` or `"mutant-time-cap"` when applicable), `covering_tests`, `killing_tests`, `retried`, `rank`, `span`, `function_line`, `function_span`, `duration_ms`, and `cached`. `no_coverage` mutants also include `test_reach`. |
+| `mutants` | Per-mutant records: `mutant_id`, `file`, `line`, `column`, `operator`, `function`, `change` (`from`, `to`), `status`, `pending_reason` when applicable, `covering_tests`, `killing_tests`, `retried`, `rank`, `span`, `function_line`, `function_span`, `duration_ms`, and `cached`. `no_coverage` mutants also include `test_reach`. |
 | `functions` | Counts and score per function. `span` is the byte span of the function and equals the `function_span` of each of its mutants. |
 | `kill_matrix` | `--kill-matrix` evidence: `status`, `reasons`, `tests`, and `candidates` (`status: "unavailable"` when disabled). |
 | `cache` | Result cache `hits` and `stored`, dry-run cache `dry_run_*` counts, and `reach_selection` (with `source`: `flag`, `config` or `default`). |
@@ -33,6 +33,22 @@ With `--format json`, the output includes these top-level fields:
 | `skipped_files`, `unloaded_paths`, `unmatched_paths`, `no_test_files` | Selected files with no mutants, files never loaded by the runner, path arguments matching no file, and `true` if the project has no test files. |
 
 Any `change` side containing project code uses a placeholder such as `<condition>`, `<expression>`, or `<string>`. See [The change of a mutant](/reference/mutation#change). The [JSON output reference](/reference/json-output#mutation) shows a sample report.
+
+## Skipped mutants {#skipped-mutants}
+
+With `--plan --skipped`, `skipped[]` contains `mutant_id`, `operator`, `reason`, `location` and `change`. The location includes `file`, `line`, `column` and `span`. The plan groups the totals in `counts.skipped_by_reason`.
+
+For example, `identity-operand` can explain why fallow skips a change from `x * 1` to `x / 1`. [Equivalent mutants](/reference/mutation#skipped-equivalent-mutants) do not enter the score. You can still inspect or recheck a mutant from a saved report.
+
+## Type check results {#precheck}
+
+The `typecheck` object gives the `mode`, `completed`, `survivors`, `checked`, `compile_errors`, `hinted` and any `skipped` results. In `all` mode, check `prechecked`, `compile_errors_before_tests`, `unchecked_before_tests` and `precheck_ms`.
+
+A new type error sets `status: "compile_error"`. If fallow rejected the mutant before tests, `rejected_before_tests` is true. The mutant ran no tests, so its kill matrix is incomplete. The `compile_error_before_tests` count is part of `compile_error`. If the check gives no result, fallow runs the tests and checks survivors after the tests.
+
+## Cache and worker measurements {#worker-measurements}
+
+With [`mutation.cacheKey`](/reference/config-health#mutation-cachekey) set to `code`, the report includes `cache.source_key: "code"`. For Vitest, `runner.worker_modes` counts each confirmation run under its own mode. The duration of the mutant includes those runs. Vitest collects test locations in the dry run. For mutant runs, set `includeTaskLocation: true` in Vitest if you need locations.
 
 ## Timeout causes {#timeout-causes}
 
@@ -56,6 +72,12 @@ Each `killed` mutant that ran in this run has a `failure_kind` field:
 | `timeout` | A test or the run passed its time limit. |
 
 `summary.killed_by_error` counts the kills with `error`. These kills stay in `counts.killed` and in the score. The field is absent when the count is 0. A `cached` or `resumed` kill has no `failure_kind` and does not count.
+
+When an error kills a mutant, fallow runs the test without the mutant to confirm the result. Assertion failures need no control run. If the control fails, fallow retries without that test or reports `runtime_error` with `unproven-kill` in `errors[]`.
+
+The reported `summary.score` excludes unproven kills. The `mutation-min-score` gate counts them as survivors. Its `observed_adjustment` gives the `reason` and `count`. The GitHub Action shows the score that the gate used.
+
+Check `summary.unchecked_kills` when the run stops before confirmation. If no test still passes after a restart, the mutant stays `pending` with `pending_reason: "no-passing-test"`. See `summary.no_passing_test` for the total.
 
 ## Ignored static mutants {#ignored-static}
 
