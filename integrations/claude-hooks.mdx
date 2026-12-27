@@ -34,6 +34,8 @@ Before every `git commit` or `git push`, the hook runs:
 fallow audit --format json --quiet --explain --gate-marker agent
 ```
 
+For a plain `git commit`, the hook adds `--staged` when the index differs from the work tree, because Git commits the index.
+
 - On `pass` or `warn`, the command runs normally.
 - On `fail`, the hook blocks the command, whatever the exit code of the audit, and gives the agent a short list of the blocking findings.
 - When the audit cannot run (for example on an invalid ref, a directory without Git, or an invalid [config file](/configuration/overview)), the hook logs a notice and lets the command continue. Thus a new repository can still make its first commit.
@@ -88,7 +90,9 @@ For each agent, the installer writes a settings handler and the shell script tha
 
 For Codex, the installer also adds a routing block to `AGENTS.md`. The block tells agents without hooks to run the audit themselves.
 
-For Claude Code and Codex, the handler goes up from the working directory of the session to the nearest gate script. It runs the audit from that root, so the audit covers the full project also when the agent works in a package subfolder. The search stops at the first `.git` entry, so a nested worktree does not use the script of an outer checkout. When the handler finds no gate script, Claude Code uses `$CLAUDE_PROJECT_DIR`, and Codex exits with code 0 and no output. The installer does not change other handlers in your agent settings file.
+For Claude Code, the handler runs only the gate script below `$CLAUDE_PROJECT_DIR`, never the script of a nested repository. It runs the audit from that root, so the audit covers the full project also when the agent works in a package subfolder. When the agent works in a nested worktree or repository, the same script audits that tree.
+
+For Codex, the handler finds the install root from the Git top level of the session directory. It runs only the gate script of that root. In a repository nested in another work tree, or when the root has no gate script, it exits with code 0 and no output. The installer does not change other handlers in your agent settings file.
 
 For Grok Build, the hook runs `.cursor/hooks/fallow-gate.sh` from the project folder and reads `command` and `cwd` from the event. It returns `allow` for each command that is not a Git commit or push.
 
@@ -107,6 +111,20 @@ A linked worktree shares refs with the main checkout of the session. Thus a push
 - Any push without a refspec has `push.default` unset or set to `simple`, `current`, `upstream`, or `nothing`, and no remote configures `push` or `mirror`.
 
 In all other cases, or when a `git` inspection command fails, the gate also audits the session checkout. Findings there (such as untracked build output) can then block the push. After a fallow update, run `fallow setup agent install` again to get the latest gate script.
+
+### Staged content {#staged-content}
+
+A plain `git commit` records the index. When a tracked file in the index differs from the work tree, the gate audits the index with `--staged`. After a block, run `git add` for each corrected file before the next commit.
+
+- `git commit -a`, a pathspec, or a `git add` before the commit in the same command takes content from the work tree. The gate then audits the work tree.
+- When the command also pushes, or runs a program that the gate does not know (for example `npm test && git commit`), the gate audits both.
+- With a fallow version older than 3.43.0, the gate prints a notice and audits the work tree.
+
+### Limits of the gate {#limits}
+
+The gate reads the text of one shell command before the command runs. It is not a security boundary. It does not audit a commit from a script, a program such as `npm version`, a Git alias, or another subcommand such as `git merge` or `git cherry-pick`. For `git push`, it audits the work tree and not the pushed commits.
+
+Add the [Git pre-commit hook](/cli/setup-hooks) and `fallow audit` in CI for these cases.
 
 ### The routing block in `AGENTS.md` {#routing-block}
 
@@ -136,7 +154,7 @@ Prefer `fallow setup hooks install --target agent`. To create the files by hand:
            "hooks": [
              {
                "type": "command",
-               "command": "d=\"$(pwd)\"; until [ -f \"$d/.claude/hooks/fallow-gate.sh\" ] || [ -e \"$d/.git\" ] || [ \"$d\" = / ]; do d=\"$(dirname \"$d\")\"; done; if [ -f \"$d/.claude/hooks/fallow-gate.sh\" ]; then cd \"$d\" && exec ./.claude/hooks/fallow-gate.sh; fi; exec \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/fallow-gate.sh"
+               "command": "r=\"$(cd -P \"$CLAUDE_PROJECT_DIR\" 2>/dev/null && pwd -P)\" || exit 0; d=\"$(pwd -P)\"; until [ \"$d\" = \"$r\" ] || [ -e \"$d/.git\" ] || [ \"$d\" = / ]; do d=\"$(dirname \"$d\")\"; done; if [ \"$d\" = \"$r\" ]; then cd -P \"$r\"; fi; exec \"$r/.claude/hooks/fallow-gate.sh\""
              }
            ]
          }
@@ -148,11 +166,7 @@ Prefer `fallow setup hooks install --target agent`. To create the files by hand:
 2. Copy [`crates/cli/src/setup_hooks/fallow-gate.sh`](https://github.com/fallow-rs/fallow/blob/main/crates/cli/src/setup_hooks/fallow-gate.sh) from the fallow repository to `.claude/hooks/fallow-gate.sh`. Leave out the `# Installer version:` line, because only the installer writes it.
 3. Make it executable: `chmod +x .claude/hooks/fallow-gate.sh`.
 
-For Codex, configure `.codex/hooks.json` with the matcher `^Bash$` and this command:
-
-```bash
-d="$(pwd)"; until [ -f "$d/.codex/hooks/fallow-gate.sh" ] || [ -e "$d/.git" ] || [ "$d" = / ]; do d="$(dirname "$d")"; done; if [ -f "$d/.codex/hooks/fallow-gate.sh" ]; then cd "$d" && exec ./.codex/hooks/fallow-gate.sh; fi; exit 0
-```
+For Codex, let the installer write `.codex/hooks.json`. The command in that file holds the path of the install root below the Git top level.
 
 ## The block message
 
