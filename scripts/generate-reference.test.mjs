@@ -773,6 +773,9 @@ test("the contracts README says when the files come from a build of the main bra
   const main = renderContractReadme({ version: "9.9.9" }, { mainBuild: true });
   assert.match(main, /a build of the main branch of fallow, with the version 9\.9\.9\. This build can include unreleased changes\./u);
   assert.ok(isMainBuild(main));
+  const current = renderContractReadme({ version: "9.9.9", schema_version: 2 }, { mainBuild: true });
+  assert.match(current, /a build of the main branch of fallow/u);
+  assert.ok(isMainBuild("The files come from a build of the v4 branch of fallow."));
   assert.match(renderContractReadme({ version: "9.9.9" }), /The files come from fallow 9\.9\.9\./u);
   const files = buildGeneratedFiles({ contract: CONTRACT, schema: SCHEMA, inbound: INBOUND, existing: (path) => (path === "contracts/README.md" ? main : undefined) }).files;
   assert.ok(isMainBuild(files.get("contracts/README.md")));

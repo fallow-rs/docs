@@ -2022,8 +2022,8 @@ export const isMainBuild = (readme) => [MAIN_BUILD, V4_BUILD].some((build) => (r
 
 /**
  * The README of the contracts directory, with the fallow version of the
- * contract. `mainBuild` says that the files come from a build of the main or
- * v4 branch, which can still carry the last release version.
+ * contract. `mainBuild` says that the files come from a build of main. The
+ * build can have the same version as the last release.
  */
 export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
   [
@@ -2036,7 +2036,7 @@ export const renderContractReadme = (contract, { mainBuild = false } = {}) =>
       : "These files are the source of the generated reference pages. `fallow schema --cli-reference --pretty` writes `cli-reference.json`: each command, option, exit code, environment variable, issue type and MCP tool and resource. `fallow config-schema` writes `config-schema.json`: the JSON Schema of the config file.",
     "",
     mainBuild
-      ? `The files come from ${ruleVersion(contract) === "2" ? V4_BUILD : MAIN_BUILD} of fallow, with the version ${contract.version}. This build can include unreleased changes. Do not edit the files by hand.`
+      ? `The files come from ${MAIN_BUILD} of fallow, with the version ${contract.version}. This build can include unreleased changes. Do not edit the files by hand.`
       : `The files come from fallow ${contract.version}. Do not edit them by hand.`,
     "",
     "To refresh them, run `node scripts/generate-reference.mjs --update-contracts <path>`. The path is a `fallow` binary or a fallow checkout. Add `--main-build` when the binary is a build of a branch and not a release. Then run `npm run docs:reference:write`.",
@@ -2271,7 +2271,7 @@ Writes the reference that comes from the files in contracts/.
   --update-contracts <path>  Refresh contracts/ from a fallow binary or a
                              fallow checkout.
   --main-build               With --update-contracts: the binary or checkout
-                             is a build of the main or v4 branch, not a release.`;
+                             is a build of the main branch.`;
 
 /** Parses the command-line arguments. Throws on an unknown flag. */
 export const parseArguments = (args) => {
