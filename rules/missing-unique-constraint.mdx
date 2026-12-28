@@ -1,0 +1,97 @@
+---
+title: "Missing unique constraints"
+description: "Learn what a missing-unique-constraint finding from fallow dead-code means, why it matters, and how to fix it, with an example."
+keywords: ["missing-unique-constraint","fallow/missing-unique-constraint","architecture","fallow dead-code"]
+icon: "layer-group"
+---
+
+{/* generated:start rule missing-unique-constraint */}
+
+## What it reports
+
+Create checks for an existing row, but no unique constraint covers the checked fields.
+
+See [Architecture](/analysis/architecture) for how fallow detects this.
+
+## Why it matters
+
+A Prisma or Drizzle create that runs only when a read of the same table finds no row, while no primary key and no unique constraint covers the compared fields. Two requests at the same time can both find no row, and both create it.
+
+The rule reads `.prisma` files, Drizzle tables, and the unique indexes in SQL migrations. A partial unique index covers its columns. A constraint with a field that the read compares with `null` does not cover the check, because a database permits several rows with `NULL`.
+
+The rule reports nothing for a function that takes a lock or uses a serializable transaction, for an insert with `onConflict*`, for a create in a loop after a read outside the loop, for a read with `orderBy`, and for test files and seed files. Defaults to `warn`.
+
+## Example
+
+`src/subscribe.ts` calls `prisma.subscription.findFirst({ where: { userId, planId } })` and then `prisma.subscription.create(...)`, but the `Subscription` model has no `@@unique([userId, planId])`.
+
+```prisma title="prisma/schema.prisma"
+datasource db {
+  provider = "postgresql"
+}
+
+model Subscription {
+  id     Int    @id @default(autoincrement())
+  userId String
+  planId String
+}
+```
+
+```ts title="src/subscribe.ts"
+import type { PrismaClient } from "@prisma/client";
+
+export async function subscribe(prisma: PrismaClient, userId: string, planId: string) {
+  const existing = await prisma.subscription.findFirst({ where: { userId, planId } });
+  if (existing) return existing;
+  return prisma.subscription.create({ data: { userId, planId } });
+}
+```
+
+## Fix
+
+Remove the duplicate rows, then add `@@unique([userId, planId])` to the Prisma model or `unique().on(t.userId, t.planId)` to the Drizzle table. Handle the conflict: catch the Prisma error code `P2002`, or use `onConflictDoNothing()` in Drizzle. When the check compares a field with `null`, use a partial unique index. When another mechanism prevents the duplicate, add `// fallow-ignore-next-line missing-unique-constraint` above the create.
+
+## Facts
+
+| Fact | Value |
+|:--|:--|
+| Rule code | `missing-unique-constraint` |
+| Rule id in SARIF output | `fallow/missing-unique-constraint` |
+| Command | [`fallow dead-code`](/cli/dead-code) |
+| Default severity | `warn` |
+| Config key in `rules` | [`missing-unique-constraint`](/reference/config-rules#rules-missing-unique-constraint) |
+| Filter option | `--only-rules missing-unique-constraint` |
+| Suppression comment | `// fallow-ignore-next-line missing-unique-constraint` |
+| Fixable with `fallow fix` | No |
+| Opt-in | No |
+
+**Note.** Applies to projects with a Prisma schema or Drizzle tables. Skips test files and seed files.
+
+{/* generated:end */}
+
+## Unique only for active rows {#partial-index}
+
+A unique constraint does not compare `NULL`. When the check has a condition such as `deletedAt: null`, a constraint on `userId`, `planId` and `deletedAt` still permits two active rows. Add a partial unique index in a SQL migration:
+
+```sql title="prisma/migrations/20260102000000_unique_subscription/migration.sql"
+CREATE UNIQUE INDEX "Subscription_active_key"
+  ON "Subscription" ("userId", "planId")
+  WHERE "deletedAt" IS NULL;
+```
+
+Fallow reads the `.sql` files of the project, so the finding goes away. In Drizzle, you can also use `uniqueIndex("name").on(t.userId, t.planId).where(isNull(t.deletedAt))` in the table.
+
+Fallow applies the migrations of a folder in name order. An index that a later migration drops does not count. Revert scripts such as `0001_name.down.sql` are not read.
+
+## Several schemas in one repository {#several-schemas}
+
+Two packages can have a table with the same name. Fallow compares the create with the schema that is nearest to its file. When two schemas are equally near, a constraint in one of them is enough.
+
+## When to suppress the finding {#suppress}
+
+Suppress the finding when the callers of the function take a lock first, or when several rows with these fields are correct:
+
+```ts title="src/subscribe.ts"
+// fallow-ignore-next-line missing-unique-constraint -- each caller locks the user row
+return prisma.subscription.create({ data: { userId, planId } });
+```
