@@ -9,7 +9,7 @@ This page documents the detailed rules for [`fallow mutation`](/cli/mutation). S
 
 ## Operators {#operators}
 
-An operator defines one class of code mutation. By default, fallow runs the default operator set. Passing `--operators`, setting `mutation.operators`, or passing the MCP `operators` parameter replaces that default set; for example, `--operators regex-literal,regex-assertion` runs only those two. To add an opt-in operator alongside the defaults, list every default operator together with the opt-in one.
+An operator specifies one kind of mutation. `--operators`, `mutation.operators` or the MCP `operators` parameter replaces the default set. For example, `--operators regex-literal,regex-assertion` runs only those two operators. Include each default operator you want to keep.
 
 ### Default operators {#default-operators}
 
@@ -27,11 +27,11 @@ An operator defines one class of code mutation. By default, fallow runs the defa
 | `string-literal` | Replaces a non-empty string or template literal with an empty one, and an empty one with `"fallow"` or `` `fallow` ``. | Tagged templates are skipped because the tag inspects the raw parts (interpolated expressions inside them are still mutated). Templates in type positions are skipped. |
 | `optional-chaining` | Turns `a?.b` into `a.b`. | |
 | `regex-literal` | Mutates one token in a regular expression literal. See [Regex tokens](#regex-tokens). | The mutated literal fails to parse. |
-| `removed-chain-link` | Removes one link from a call chain in a module-level `const`. See [Chain links](#chain-links). | |
+| `removed-chain-link` | Removes one link from a call chain in a module-level `const`. | The link belongs to a [TanStack Start builder chain](#chain-links). |
 
 Across all operators, fallow skips `console.*` and `debug(...)` calls (including their arguments), as well as type positions, enum members, decorators, directives, assignment targets, and property keys.
 
-If two operators produce identical code at the same location (for example, the `true` constant from `a === b` and the `true` operand mutant of `a === b && c`), fallow keeps only the first one allowed by the selected operators. Existing mutants keep their IDs.
+If selected operators produce identical code at the same location, fallow keeps only the first mutant. Existing mutants keep their IDs.
 
 Fallow does not include an absolute-value operator (`x` to `-x`). Without type information, it would fire on every operand of every arithmetic and relational expression, which other operators already cover.
 
@@ -46,7 +46,7 @@ Opt-in operators generate many additional mutants, a large share of which are ei
 | `object-literal` | Turns a non-empty object literal into `{}`. | The literal is a destructuring pattern or an assignment target. |
 | `method-expression` | Swaps paired methods: `startsWith` and `endsWith`, `every` and `some`, `toLowerCase` and `toUpperCase`, `toLocaleLowerCase` and `toLocaleUpperCase`, `trimEnd` and `trimStart`, `min` and `max`. Also swaps date setters (`setDate` and `setTime`, `setFullYear` and `setMonth`, `setHours` and `setMinutes`, `setSeconds` and `setMilliseconds`) and their UTC forms, and turns `setUTCDate` into `setTime`. Removes calls to `charAt`, `filter`, `reverse`, `slice`, `sort`, `substr`, `substring`, and `trim` (`s.trim()` becomes `s`). | The callee is not a static member, is parenthesized, appears in an optional chain, or is called on `super`. |
 | `switch-case` | Empties a `case` or `default` clause so execution falls through to the next clause. | Same declaration rules as `block-statement`. |
-| `call-expression` | Replaces a call in expression position with `(void 0)` (for example, `f() + 1` becomes `(void 0) + 1`). | The call is a standalone statement, a returned call, or an arrow function body (handled by `removed-call` or `return-value`, even if those operators are disabled). Calls in optional chains, `super(...)`, `require(...)`, and logging calls are also skipped. |
+| `call-expression` | Replaces a call in an expression with `(void 0)`. | Fallow skips [TanStack Start builder calls](#chain-links), optional chains, `super(...)`, `require(...)` and logging calls. It reserves standalone calls, returned calls and arrow function bodies for `removed-call` or `return-value` even if you disable these operators. |
 | `throw-statement` | Removes `throw new X(...)`. | The `throw` operand is not a `new` expression. |
 | `regex-constructor` | Applies `regex-literal` and `regex-assertion` mutations to `RegExp("...")` patterns, with or without `new`. | The pattern or flags argument is not a string literal. |
 | `regex-assertion` | Negates lookarounds (`(?=` with `(?!`, `(?<=` with `(?<!`) and swaps `\b` with `\B`. | `\b` appears inside a character class, where it matches a backspace. |
@@ -87,18 +87,32 @@ $ fallow mutation src/lib/rules.ts
 
 ### Chain links {#chain-links}
 
-The `removed-chain-link` operator drops one link from a call chain. For `export const quantitySchema = z.number().int().positive();`, it produces one mutant without `.int()` and one without `.positive()`, so validation schemas without literals or operators still get mutated.
+Fallow can apply `removed-chain-link` to `r.m(args)` if all these conditions hold.
 
-A call `r.m(args)` qualifies as a link if it meets all of these conditions:
+- The call occurs in a `const` initializer outside any function, even inside nested arguments, objects or arrays.
+- The callee uses static access `.m` without parentheses or a type wrapper.
+- The receiver `r` is a call, with or without parentheses or a type wrapper.
+- The receiver is neither a logging call nor `require(...)`.
+- No link uses optional chaining (`?.`).
+- The call does not build a server function with TanStack Start.
 
-- It appears in the initializer of a `const` declaration, at any depth inside arguments, object literals, or array literals.
-- No function encloses the declaration.
-- The callee is a static member `.m`, without parentheses or a type wrapper.
-- The receiver `r` is a call, even inside parentheses or a type wrapper. The root call of a chain (such as `z.number()`) is not a link.
-- No link in the chain uses optional chaining (`?.`).
-- The receiver is not a logging call or a `require(...)` call.
+Fallow removes one link per mutant. It starts at the dot and keeps preceding whitespace and comments. For metadata links such as Zod's `.describe()`, [mark the mutant as equivalent](/cli/mutation#verdicts-for-equivalent-mutants).
 
-The removal starts at the dot of the link, preserving preceding whitespace and comments. `let` and `var` declarations, assignments, and standalone call statements are not mutated by this operator (call statements are handled by `removed-call`). Links that only attach metadata, such as Zod's `.describe()`, produce equivalent mutants; mark them with a [verdict](/cli/mutation#verdicts-for-equivalent-mutants).
+The TanStack Start compiler needs a static chain from `createServerFn()` through `.handler()`. Both `removed-chain-link` and `call-expression` preserve these calls.
+
+```ts
+import { createServerFn } from "@tanstack/react-start"
+import { z } from "zod"
+
+const schema = z.string().trim().min(1)
+export const echo = createServerFn({ method: "POST" })
+  .validator(schema)
+  .handler(({ data }) => data)
+```
+
+`removed-chain-link` removes `.trim()` or `.min(1)` in separate mutants. It keeps the root call `z.string()` and the builder calls `.validator(schema)` and `.handler(...)`. Fallow still checks arguments and handler bodies for mutations. For example, `return-value` can replace `data` in the handler body with `undefined`.
+
+Fallow recognizes direct imports of `createServerFn`, aliases and local builder constants. It follows static imports and re-exports of the factory or builder across project modules. The same methods on unrelated factories remain eligible.
 
 ### Arguments of compile-time calls {#compile-time-calls}
 
