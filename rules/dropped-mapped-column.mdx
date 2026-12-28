@@ -1,0 +1,111 @@
+---
+title: "Dropped mapped columns"
+description: "Learn what a dropped-mapped-column finding from fallow audit means, why it matters, and how to fix it, with an example."
+keywords: ["dropped-mapped-column","fallow/dropped-mapped-column","audit","fallow audit"]
+icon: "code-compare"
+---
+
+{/* generated:start rule dropped-mapped-column */}
+
+## What it reports
+
+The change drops or renames a column or a table that the base schema still maps.
+
+See [Changed code](/analysis/changed-code) for how fallow detects this.
+
+## Why it matters
+
+`fallow audit` reads each SQL migration that the change adds and compares it with the Prisma or Drizzle schema at the merge base. It flags a column or a table that the base schema maps and that is gone after the last added migration. During a rolling deploy, the previous version still runs that schema.
+
+Prisma and Drizzle select every mapped column by default, so its queries fail, also after a rollback. The TypeScript compiler does not see this, because it checks the new code against the new schema only. There is one finding for each table and migration file.
+
+A migration is an `.sql` file in a folder whose name contains `migration` or `drizzle`.
+
+A column that the migrations drop and add again, a column that the change itself added, a Prisma field with `@ignore` or a model with `@@ignore` at the merge base, and a dropped table that no code of the merge base queries give no finding.
+
+A table that the code reaches only through a relation of another model gives no finding either. The schema comes from the nearest package that declares a table, so a migration of one package does not report a table of another package that has its own schema.
+
+A table in another database schema is another table. The merge base stands in for the deployed version, so two merged changes that go out in one release give no finding. `prisma db push` and `drizzle-kit push` write no migration, so the rule does not see them.
+
+Without an added migration that drops or renames something, the rule reads no schema. Defaults to `warn`.
+
+## Example
+
+A change removes `legacyName` from the `User` model in `schema.prisma` and adds a migration with `ALTER TABLE "User" DROP COLUMN "legacyName"`. The version that still runs during the deploy selects `legacyName` in each query of `User`, so those queries fail.
+
+**Before the change**
+
+```prisma title="prisma/schema.prisma"
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id         Int    @id
+  email      String
+  legacyName String
+}
+```
+
+**After the change**
+
+```sql title="prisma/migrations/20260102000000_drop_legacy_name/migration.sql"
+-- AlterTable
+ALTER TABLE "User" DROP COLUMN "legacyName";
+```
+
+```prisma title="prisma/schema.prisma"
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id    Int    @id
+  email String
+}
+```
+
+## Fix
+
+Stop mapping the column in an earlier release, then drop it in a later one. In Prisma, make a required column optional or give it a default, add `@ignore` to the field, and deploy.
+
+In Drizzle, make a required column nullable or give it a default, remove it from the table definition, deploy, and hold back the generated drop migration until the next release. To rename only the property in the code, keep the database name with `@map("old_name")` or `text('old_name')`.
+
+To rename the column, add the new column, copy the data, switch the code, and drop the old column in a later release. If the project accepts downtime during a deploy, set `rules.dropped-mapped-column` to `off`.
+
+## Facts
+
+| Fact | Value |
+|:--|:--|
+| Rule code | `dropped-mapped-column` |
+| Rule id in SARIF output | `fallow/dropped-mapped-column` |
+| Command | [`fallow audit`](/cli/audit) |
+| Default severity | `warn` |
+| Config key in `rules` | [`dropped-mapped-column`](/reference/config-rules#rules-dropped-mapped-column) |
+| Suppression comment | `-- fallow-ignore-next-line dropped-mapped-column` |
+| Fixable with `fallow fix` | No |
+| Opt-in | No |
+
+{/* generated:end */}
+
+## Suppress one finding {#suppress}
+
+In a Drizzle migration, put a comment above the statement:
+
+```sql title="drizzle/0002_drop_legacy_name.sql"
+-- fallow-ignore-next-line dropped-mapped-column -- the app stops before the migration
+ALTER TABLE "users" DROP COLUMN "legacy_name";
+```
+
+Prisma reports an edit of a migration that a database already applied. For a Prisma migration, use an override in the config:
+
+```json title=".fallowrc.json"
+{
+  "overrides": [
+    {
+      "files": ["prisma/migrations/20260102000000_drop_legacy_name/**"],
+      "rules": { "dropped-mapped-column": "off" }
+    }
+  ]
+}
+```
