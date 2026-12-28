@@ -1,0 +1,73 @@
+---
+title: "Writes outside a transaction"
+description: "Learn what a write-outside-transaction finding from fallow dead-code means, why it matters, and how to fix it, with an example."
+keywords: ["write-outside-transaction","fallow/write-outside-transaction","dead code","fallow dead-code","Prisma","Drizzle"]
+icon: "skull-crossbones"
+---
+
+{/* generated:start rule write-outside-transaction */}
+
+## What it reports
+
+A database write in a transaction callback uses the outer client.
+
+See [Architecture](/analysis/architecture) for how fallow detects this.
+
+## Why it matters
+
+A direct Prisma or Drizzle write in the callback of an interactive transaction uses the client that opened the transaction, not the transaction client. The write normally runs on another connection. It stays in the database when the transaction rolls back, and it can wait for a lock or for a free connection.
+
+Defaults to `warn`. Set the rule to `off`, for the project or in an override, when the project carries the transaction through `AsyncLocalStorage`: the outer client is then in the transaction. The rule skips a callback without a parameter, so it does not report a callback that forgets the transaction client completely.
+
+It also does not report reads, `db.execute(...)`, writes in nested functions such as `items.map(...)`, writes in functions that the callback calls, synchronous Drizzle callbacks, test files, or writes in a `catch` clause or before a `throw`. No finding is not proof that all writes are in the transaction.
+
+A Drizzle instance on one `pg` `Client` shares its connection with the transaction. Use the transaction client there too.
+
+## Example
+
+`prisma.$transaction(async (tx) => { await tx.order.update(args); await prisma.payment.create({ data }); })` updates the order in the transaction, but creates the payment outside it.
+
+```ts title="src/index.ts"
+import { PrismaClient } from "@prisma/client";
+
+const prisma = new PrismaClient();
+
+export async function payOrder(id: string, amount: number) {
+  await prisma.$transaction(async (tx) => {
+    await tx.order.update({ where: { id }, data: { paid: true } });
+    await prisma.payment.create({ data: { orderId: id, amount } });
+  });
+}
+```
+
+## Fix
+
+Call the write on the callback parameter, for example `tx.payment.create({ data })`. If the write must persist after a rollback, keep the outer client and add `// fallow-ignore-next-line write-outside-transaction` above the call. If the project carries the transaction through `AsyncLocalStorage`, set `"write-outside-transaction": "off"` in `rules` or in an override.
+
+## Facts
+
+| Fact | Value |
+|:--|:--|
+| Rule code | `write-outside-transaction` |
+| Rule id in SARIF output | `fallow/write-outside-transaction` |
+| Command | [`fallow dead-code`](/cli/dead-code) |
+| Default severity | `warn` |
+| Config key in `rules` | [`write-outside-transaction`](/reference/config-rules#rules-write-outside-transaction) |
+| Filter option | `--only-rules write-outside-transaction` |
+| Suppression comment | `// fallow-ignore-next-line write-outside-transaction` |
+| Fixable with `fallow fix` | No |
+| Opt-in | No |
+
+**Note.** Checks Prisma and Drizzle transaction callbacks. Test files are skipped. Set the rule to off when the project carries the transaction through AsyncLocalStorage.
+
+{/* generated:end */}
+
+## When to keep the code
+
+Keep the outer client when the write must survive a rollback. An audit row that records a failed attempt is an example. Add the suppression comment above the call.
+
+If only a part of the project carries the transaction through `AsyncLocalStorage`, set the rule to `off` for those files in [`overrides`](/reference/config-rules).
+
+## Drizzle builders
+
+A Drizzle write runs when the code awaits or returns it, passes it to `Promise.all`, or calls a method such as `.execute()`. Fallow reports only those writes. A builder in a variable gives no finding, because the transaction client can still run it.
