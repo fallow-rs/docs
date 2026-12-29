@@ -37,6 +37,7 @@ fallow project info [OPTIONS] [PATH]
 | `--entry-weight` | Show the startup import weight of each runtime entry point in source bytes (not bundle size). Reports modules and source bytes loaded eagerly before the entry point runs, modules behind `import()` or workers, packages on the startup path, and single imports that keep the most bytes eager. |
 | `--affected-tests` | List the test files that reach a file changed since `--changed-since <REF>` (alias `--base <REF>`) through imports. A fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. |
 | `--committed-only` | With `--affected-tests`, read only the commits from the merge base of `--base` to `HEAD`. Changes in the working tree and untracked files do not count. |
+| `--workflow-paths` | List the files that a GitHub Actions `paths` filter misses although the code that it selects imports them at runtime. For the events of the filter, a change of only such a file does not start the workflow. |
 
 Shared [global options](/cli/global-flags) are grouped under [Project](/cli/global-flags#options-project), [Output](/cli/global-flags#options-output), [Scope](/cli/global-flags#options-scope), [Baselines](/cli/global-flags#options-baselines), [Gates](/cli/global-flags#options-gates), [Type-aware](/cli/global-flags#options-type-aware), [Performance](/cli/global-flags#options-performance).
 
@@ -330,6 +331,37 @@ The listing never selects type tests, bench files, or end-to-end specs. An end-t
 
 In JSON, `affected_tests` contains `base`, `workspace` (the `name` and root-relative `path` of the `--workspace` package, or `null`), `full_run_required`, `full_run_reasons` (each with `path` and `reason`), `test_count`, `tests`, `untested_changes`, and `e2e_spec_count`. Each row of `tests` has `path` (relative to the project root, also with `--workspace`), `workspace` (the name of the package that holds the test, or `null`), `source` (the entry point source, as `--entry-points` reports it), `changed_files` (every changed file that the test reaches), and `chain` (the shortest import chain from the test to one of those files, both ends included; the chain never goes through a module that the test mocks). Each row of `untested_changes` has `path` and a `reason`: `no-test-reaches` or `not-in-graph`. The list covers the tests of the whole project, also with `--workspace`. On a full run, `tests` keeps the affected tests only. `--affected-tests` requires `--base` and refuses the other section flags. The exit code is 0 also when a full run is required.
 
+### Imports that a workflow path filter misses {#workflow-paths}
+
+```bash
+fallow project info --workflow-paths
+```
+
+When an event of a GitHub Actions workflow has a `paths` filter, a change of only unselected files does not start the workflow for that event. When the selected code imports such a file, the workflow skips a change that affects it. This listing shows such files:
+
+```text
+.github/workflows/deploy-site.yml:6 (push) misses 1 of 13 files that its code imports from outside the matching pattern
+  src/lib/protocol.ts (imported by site/worker/dispatch.ts)
+```
+
+Fallow reads the `paths` and `paths-ignore` filters of `push`, `pull_request`, and `pull_request_target` in `.github/workflows`. The patterns follow the [GitHub filter pattern rules](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet).
+
+Fallow looks at each file that the selected code imports from outside the matching pattern. It reports the filter when the filter selects most of these files and misses some. A filter that misses at least as many as it selects, for example `apps/web/**` alone, is narrow on purpose. Fallow does not report it. A file that a `!` pattern or a `paths-ignore` pattern matches is not a gap.
+
+Type-only imports do not count. Imports from tests, stories, tool configs, and files in a `scripts` directory do not count either. The check does not see lockfiles, files that the code reads without an import, or imports that do not resolve. A result without gaps does not prove that a filter is complete.
+
+To close a gap, add the directory of the missed file to the filter. To accept a filter, put a comment on the line before its key. When two events have equal patterns, one comment accepts both:
+
+```yaml
+on:
+  push:
+    # fallow-ignore-next-line workflow-path-gap -- the nightly run covers the rest
+    paths:
+      - site/**
+```
+
+Stdout gets the reported filters, and stderr gets the counts. In JSON, `workflow_paths` contains `filter_count`, `gaps`, and `skipped`. Each row of `gaps` has `workflow`, `events`, `line`, `covered_count`, `missed_count`, `missed_files` (each with `path` and `imported_by`), and `transitive_missed_count`, the number of further files that load only through the missed files. Each row of `skipped` has the same two counts and a `reason`: `suppressed`, `narrow`, `excluded-by-pattern`, `unsupported-pattern`, `invalid-filter`, `tags-only` (GitHub does not read path filters for a push of a tag), or `invalid-yaml`. An `invalid-yaml` row is a file and does not count in `filter_count`. The flag conflicts with `[PATH]` and `--affected-tests`. The project root must be the root of the git repository, else the exit code is 2.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -351,6 +383,9 @@ fallow project info src/app --entry-points
 
 # List the tests that the changes since main affect
 fallow project info --affected-tests --base main
+
+# List the imports that workflow path filters miss
+fallow project info --workflow-paths
 
 # Show startup import weight as JSON
 fallow project info --entry-weight --format json
