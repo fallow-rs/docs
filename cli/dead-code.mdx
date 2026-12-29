@@ -198,12 +198,65 @@ With `--format json`, the output includes these top-level fields:
 | `type_aware` | Whether the run used type information, and the version of the type checker. |
 | `request_outcomes` | Outcome of each scope request. See [Request outcomes](/cli/global-flags#request-outcomes). |
 | `workspace_diagnostics` | Project setup problems, such as unmatched config patterns. |
+| `analysis_coverage` | Whether the analysis saw everything that it needed. See [Analysis coverage](#analysis-coverage). |
 | `next_steps` | Suggested commands to run next. |
 | `package_baselines` | Git ref used as base per [workspace](/concepts/workspaces) package. Omitted if none applies. |
 | `shared_state` | Shared-state inventory from [`fallow architecture`](/cli/architecture#shared-state-inventory). Excluded from `total_findings` and gates. Optional. |
 | `_meta` | Run metadata, such as `telemetry.analysis_run_id`. |
 
 Every finding includes `rule`, `finding_id`, `severity` (`error` or `warn`), `location` (`path`, `line`, `col`), an `actions` array, and `details` with the fields of its rule. See the [JSON output reference](/reference/json-output) for all fields.
+
+### Analysis coverage {#analysis-coverage}
+
+The optional `analysis_coverage` object tells you if the analysis saw everything that it needed. Check it before you trust an empty `findings` array.
+
+```json
+{
+  "analysis_coverage": {
+    "complete": false,
+    "blind_spots": [
+      {
+        "kind": "source-read-failure",
+        "origin": "workspace_diagnostic",
+        "count": 1,
+        "affects": [
+          "dead-code"
+        ],
+        "pointer": "/workspace_diagnostics"
+      }
+    ]
+  }
+}
+```
+
+`complete` is `true` exactly when `blind_spots` is empty. `blind_spots` has one entry for each `kind`:
+
+| Field | Content |
+|:--|:--|
+| `kind` | Name of the blind spot. |
+| `origin` | `workspace_diagnostic`, `skipped_analysis` (an analysis or a rule did not run or did not finish), or `omission` (the report leaves out data that the analysis has). |
+| `count` | Number of diagnostics of this `kind`. It is 1 for a skipped analysis. |
+| `affects` | Analyses whose result the blind spot can change, such as `dead-code`. |
+| `pointer` | JSON Pointer from the report root to the field that holds the detail. |
+
+These facts are blind spots:
+
+| `kind` | Fact | `pointer` |
+|:--|:--|:--|
+| The `kind` of the diagnostic, such as `source-read-failure` or `node-modules-missing` | Fallow did not read a source file, or a [diagnostic](/reference/json-output#workspace-diagnostics) has `degrades_analysis: true`. | `/workspace_diagnostics` |
+| `type-aware-unavailable` | [Type-aware analysis](/analysis/type-aware) gave no answer, for example because `fallow-type-aware` is not installed. | `/_meta/type_aware` |
+| `type-aware-partial` | Some type-aware queries have no complete answer. | `/_meta/type_aware` |
+| `type-aware-unresolved-types` | Each type-aware query has a complete answer, but the type checker [did not have some types](/reference/json-output#type-inputs). | `/_meta/type_aware` |
+| `unused-load-data-keys-abstained` | A file uses `page.data` or `$page.data` as a whole object, so [`unused-load-data-key`](/rules/unused-load-data-key) checked no SvelteKit route. | `/_meta/unused_load_data_keys_global_abstain` |
+
+No `kind` in this table has the origin `omission`. These facts are not blind spots:
+
+- `excluded-by-default-ignore` in `workspace_diagnostics`: the built-in ignore patterns exclude build output by design.
+- `request_outcomes`: a scope [request](/cli/global-flags#request-outcomes) that fallow did not apply makes the report wider. An output file that fallow did not write does not change the report.
+
+The object repeats facts of the same report. It does not change findings, gates or exit codes. The value sets of `kind` and `affects` are open. Treat an unknown `kind` as a limit of the analysis.
+
+Only `fallow dead-code` reports have this object, at the root, also with `--group-by`. Reports of `fallow architecture`, `fallow audit` and `fallow` without a subcommand do not have it, and neither does a report with `--summary`. Do not read an absent object as a complete analysis.
 
 ### Confidence in unused code {#confidence}
 
