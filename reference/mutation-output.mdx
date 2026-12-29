@@ -25,6 +25,7 @@ With `--format json`, the output includes these top-level fields:
 | `worktree` | Paths modified by the tests. |
 | `errors`, `baseline_failures` | Run errors, non-fatal warnings (`duplicate-test-ids` and [`skipped-tests`](#skipped-tests)), and tests that failed without a mutant. |
 | `typecheck`, `resume`, `recheck`, `verdicts` | Results of `--typecheck`, `--resume`, `--recheck`, and `--verdicts`. |
+| `compare` | Results of `--compare`: a count for each `change`, and `mutants` with only the mutants that have a `change`: `regressed`, `inconclusive` (`flaky` in one of the runs), `added`, or `removed`. With `--fail-on-regression`, `gate` has the result of the [regression gate](#regression-gate). |
 | `survivor_causes` | The observe pass of `--survivor-causes`. See [Survivor causes](#survivor-causes). |
 | `authored` | The results of `--mutants`. See [Authored mutants](#authored-mutants). |
 | `reverted_changes` | The results of the `reverted-change` operator. See [Reverted changes](#reverted-changes). |
@@ -158,6 +159,47 @@ In changed-code scope, fallow scans every runner test file modified by the diff,
 - The message lists up to 10 skipped or todo tests with file, line, and test name (when the first argument is a string literal).
 - Recognized forms: `.skip` and `.todo` on `it`, `test`, `describe`, and `suite` (including after `.concurrent`, `.sequential`, or `.shuffle`), `xit`, `xtest`, `xdescribe`, and `node:test` `{ skip: true }` or `{ todo: true }` options (including non-empty string values).
 - Fallow ignores conditional skips (such as `it.skipIf(...)` or `{ skip: process.env.CI }`) and in-test calls (such as `t.skip()`).
+
+## Regression gate {#regression-gate}
+
+`--compare <PATH> --fail-on-regression` turns the [compare with a saved report](/cli/mutation#compare-with-a-saved-report) into a gate. Use it for a change that removes or rewrites tests.
+
+```bash
+# On the base commit
+fallow mutation src/lib/pricing.ts --format json -o .fallow/before.json
+
+# After you change the tests
+fallow mutation src/lib/pricing.ts --compare .fallow/before.json --fail-on-regression
+```
+
+The gate writes `compare.gate` and `gate_outcomes["mutation-regression"]`.
+
+| `compare.gate.verdict` | Exit code | Meaning |
+|:--|:--|:--|
+| `pass` | `0` | The run detects each mutant that the saved report detects. |
+| `fail` | `1` | At least one mutant lost its detection. `compare.mutants` names it and its earlier killing tests. |
+| `incomplete` | `2` | The two runs do not support a verdict. `compare.gate.reasons` gives each reason. |
+
+`--report-only` keeps a `fail` verdict and exits with code 0. An `incomplete` verdict still exits with code 2.
+
+A `pass` does not prove that a removed test is safe to delete. A test can protect behavior that no mutant changes.
+
+### Comparable runs {#comparable-runs}
+
+Each file of the saved report must be in the run with the same content. Each mutant that the saved report detects must have a test result. Save the report of a full run, because the report of a `--recheck` can have `pending` mutants. The run can have more files and mutants, and the gate does not judge them.
+
+| `reason` | Cause |
+|:--|:--|
+| `no-detected-mutant` | The saved report detects no mutant. |
+| `production-changed` | A mutated file changed since the saved report. |
+| `file-not-in-run` | The run does not have a file of the saved report. |
+| `no-digest` | One of the reports has no digest of a file. |
+| `mutant-not-in-run` | The run does not have a mutant of the saved report, for example with other operators. |
+| `no-test-result` | A mutant has no test result in one of the reports, for example `pending` or `compile_error`. |
+| `flaky` | A mutant is `flaky`, or only flaky tests kill it. |
+| `clock-timeout` | Only a wall clock timeout detected the mutant before, and a slow machine can cause one. |
+
+Leave `--kill-matrix` out of both runs. That mode also reports a mutant as `flaky` when its set of killing tests changes between attempts.
 
 ## Related
 
