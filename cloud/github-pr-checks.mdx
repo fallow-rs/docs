@@ -1,0 +1,87 @@
+---
+title: "GitHub PR checks with fallow-cloud[bot]"
+sidebarTitle: "GitHub PR checks"
+description: "Run deterministic production guardrail checks on pull requests and merge groups with the fallow-cloud[bot] GitHub App."
+keywords: ["fallow-cloud[bot]", "GitHub PR checks", "GitHub Check Runs", "guardrail policy", "Fallow Cloud", "merge_group", "pull request guardrails", "sticky PR comment"]
+icon: "code-pull-request"
+---
+
+When a pull request touches functions that serve live traffic, static analysis alone cannot tell reviewers how hot that code is in production. Fallow Cloud evaluates each pull request and merge group against your organization's guardrail policy and reports the result through the `fallow-cloud[bot]` GitHub App.
+
+`fallow-cloud[bot]` posts a GitHub Check Run named `Fallow Cloud Guardrail (<repo>)` and maintains one sticky comment on the pull request. Because each check run includes the Fallow Cloud project slug, multiple projects linked to the same GitHub repository report independently without overwriting each other.
+
+## How it differs from the GitHub Action
+
+Fallow provides two separate GitHub integrations that solve different problems:
+
+| Integration | What it runs | Data source | Setup |
+| :-- | :-- | :-- | :-- |
+| `fallow-rs/fallow` GitHub Action | Static `fallow audit` on changed files | Source code in CI | [GitHub Actions](/integrations/ci-github) |
+| `fallow-cloud[bot]` GitHub App | Hosted production guardrail check runs | Live production coverage, errors, and test coverage | Fallow Cloud GitHub App + guardrail policy |
+
+You can run both on the same repository: the GitHub Action catches static dead code, duplication, complexity, and boundary violations on every diff, while `fallow-cloud[bot]` checks whether the diff deletes hot production paths, modifies untested hot code, or ships onto active production error spikes.
+
+## Requirements
+
+`fallow-cloud[bot]` evaluates a repository only when all four conditions are met:
+
+1. **GitHub App installed and linked.** Install the Fallow Cloud GitHub App on the repository and link the repository to a Fallow Cloud project in the dashboard.
+2. **Required permissions and events.** The GitHub App requires write access to Checks and Pull Requests, with the `pull_request` and `merge_group` webhook events enabled.
+3. **Production coverage streaming.** A [cloud beacon](/cloud/beacon) must stream production observations for the linked project. If a linked repository has no runtime data yet, the check run concludes `neutral`.
+4. **Guardrail policy enabled.** Configure and enable an organization default policy or a repository-specific guardrail policy in Fallow Cloud. Repositories that have no explicit policy configured do not receive check runs.
+
+## Guardrail policy rules
+
+Fallow Cloud evaluates deterministic rules over your production observations and test coverage. No language model runs inside the check. Each organization can set an organization-wide policy and override it per repository.
+
+| Setting | Default | What it controls |
+| :-- | :-- | :-- |
+| `enabled` | `true` | Turns policy evaluation on or off for the organization or repository. |
+| `hotPathMinCalls` | `100` | Minimum production calls before a function counts as a hot path. |
+| `blockOnHotPathDelete` | `true` | Requires human review when a pull request deletes a hot production function. |
+| `requireTestsForHotPaths` | `true` | Requires tests before merging changes to hot production functions that lack test coverage. |
+| `blockOnNewErrors` | `true` | Flags deployments or changes with newly introduced production error groups. |
+| `blockOnServerErrorSpike` | `true` | Flags active server error rate spikes against the previous deployment. |
+| `blockOnUnprovenDelete` | `false` | Requires human review when deleting functions that lack sufficient production zero-hit evidence. |
+| `minObservationCalls` | `1000` | Minimum repository calls required before production evidence meets confidence thresholds. |
+| `minObservationMinutes` | `15` | Minimum observation duration in minutes before production evidence applies. |
+| `checkRunConclusion` | `action_required` | GitHub Check Run conclusion used when a rule blocks merge (`action_required`, `failure`, or `neutral`). |
+| `failOpen` | `true` | Allows merges to proceed when evaluation cannot complete, except when a diff file list is truncated. |
+
+## Actions and check conclusions
+
+Every evaluation returns one of four closed actions:
+
+- `PROCEED`: no policy rule triggered. The check run concludes `success`.
+- `WRITE_TESTS_FIRST`: the change touches hot production code that has no recorded test coverage.
+- `REQUIRE_HUMAN_REVIEW`: the change deletes hot production code, triggers a configured deletion check, or exceeds GitHub's returned diff file list.
+- `ROLLBACK`: a post-deploy guardrail check detects a blocking error regression on a deployment.
+
+When `WRITE_TESTS_FIRST` or `REQUIRE_HUMAN_REVIEW` triggers, `fallow-cloud[bot]` uses the policy's configured `checkRunConclusion` (`action_required`, `failure`, or `neutral`) and updates the sticky PR comment with the matching functions and reason codes.
+
+Fallow Cloud evaluates changed files in 200-file chunks, prioritizing removed and renamed files first. If GitHub truncates the pull request file list, the evaluation marks the check `REQUIRE_HUMAN_REVIEW` (`diff_truncated`) regardless of `failOpen` and never reports `success`.
+
+## Re-running a check
+
+You can re-run a check from the GitHub Checks tab using GitHub's **Re-run** button (`check_run.rerequested`). `fallow-cloud[bot]` re-evaluates the pull request head commit against current production observations and updates the check run.
+
+## Public repository redaction
+
+On public GitHub repositories, `fallow-cloud[bot]` redacts raw production call counts and error counts from Check Run summaries and sticky pull request comments so internal traffic volumes stay private while the verdict remains visible to contributors.
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="Production guardrails for coding agents" icon="shield-check" href="/cloud/agent-guardrails">
+    Run the same guardrail policy before edits and after deploys over hosted MCP.
+  </Card>
+  <Card title="Hosted MCP server" icon="server" href="/cloud/hosted-mcp">
+    Connect Claude Code, Codex, and other agents to production telemetry and guardrails.
+  </Card>
+  <Card title="GitHub Actions" icon="github" href="/integrations/ci-github">
+    Run static fallow audit checks on pull requests with the open-source GitHub Action.
+  </Card>
+  <Card title="Cloud beacon setup" icon="tower-broadcast" href="/cloud/beacon">
+    Stream production function counts from Node.js, Bun, Deno, Workers, or browsers.
+  </Card>
+</CardGroup>

@@ -1,8 +1,8 @@
 ---
 title: "Framework setup guides for the cloud beacon"
 sidebarTitle: "Framework guides"
-description: "Set up production coverage and route traffic for TanStack Start, Bun, Hono, Elysia, SvelteKit, Nuxt, Astro, Express, Fastify, NestJS and Koa."
-keywords: ["fallow beacon", "TanStack Start", "Bun", "Hono", "Elysia", "SvelteKit", "Nuxt", "Nitro", "Astro", "Express", "Fastify", "NestJS", "Koa", "fallowCoveragePlugin", "route traffic"]
+description: "Set up production coverage and route traffic for TanStack Start, Bun, Deno, Hono, Elysia, SvelteKit, Nuxt, Astro, Express, Fastify, NestJS and Koa."
+keywords: ["fallow beacon", "TanStack Start", "Bun", "Deno", "Hono", "Elysia", "SvelteKit", "Nuxt", "Nitro", "Astro", "Express", "Fastify", "NestJS", "Koa", "fallowCoveragePlugin", "route traffic"]
 icon: "layer-group"
 ---
 
@@ -17,6 +17,7 @@ Do the [shared setup](#shared-setup) first, then go to the section of your frame
 | [Nuxt and Nitro](#nuxt) | `fallowCoveragePlugin` | `nitroRoutes` |
 | [Astro](#astro) | `fallowCoveragePlugin` | `trackRoute` in a middleware |
 | [Bun](#bun) with [Elysia](#elysia) | Istanbul preload | `elysiaRoutes` |
+| [Deno](#deno) | Build-time Istanbul | `honoRoutes` or `trackRoute` |
 | [Hono](#hono) on Node.js | V8 | `honoRoutes` |
 | [Hono and Elysia on Cloudflare Workers](#cloudflare-workers) | `fallowCoveragePlugin` | Not covered |
 | [Express](#express), [Fastify](#fastify), [NestJS](#nestjs), [Koa](#koa) | V8 | `expressRoutes`, `fastifyRoutes`, `nestRoutes`, `koaRoutes` |
@@ -349,6 +350,93 @@ Bun has no V8 coverage capture. A preload script adds Istanbul counters to each 
    ```bash
    FALLOW_SERVER_COVERAGE=true bun --preload ./scripts/bun-preload-coverage.ts src/index.ts
    ```
+
+## Deno {#deno}
+
+Deno does not expose Node.js `v8.takeCoverage()`, so the beacon reads Istanbul counters from `globalThis.__coverage__`. Instrument your server files at build time with `oxc-coverage-instrument` (or a bundler plugin such as `@fallow-cli/beacon/coverage-plugin` or `@fallow-cli/beacon/esbuild-plugin`), then start `createNodeBeacon` from `npm:@fallow-cli/beacon`.
+
+1. Add `@fallow-cli/beacon` and `oxc-coverage-instrument` to your project:
+
+   ```bash
+   deno add npm:@fallow-cli/beacon npm:oxc-coverage-instrument
+   ```
+
+2. Instrument your source files into a build directory during CI or container build so `globalThis.__coverage__` is populated at runtime:
+
+   ```ts scripts/instrument-deno.ts
+   import { dirname, join, relative } from "node:path";
+   import { instrument } from "npm:oxc-coverage-instrument";
+
+   const root = Deno.cwd();
+   const srcDir = join(root, "src");
+   const outDir = join(root, "dist");
+
+   async function walk(dir: string): Promise<void> {
+     for await (const entry of Deno.readDir(dir)) {
+       const full = join(dir, entry.name);
+       if (entry.isDirectory) {
+         await walk(full);
+         continue;
+       }
+       if (!/\.tsx?$/.test(entry.name) || /\.(?:d|test|spec)\.tsx?$/.test(entry.name)) continue;
+       const source = await Deno.readTextFile(full);
+       const rel = relative(root, full);
+       const { code } = instrument(source, rel, { nameCallbackArguments: true });
+       const dest = join(outDir, relative(srcDir, full));
+       await Deno.mkdir(dirname(dest), { recursive: true });
+       await Deno.writeTextFile(dest, code);
+     }
+   }
+
+   await walk(srcDir);
+   ```
+
+   Because `instrument` receives paths relative to the repository root, run `fallow coverage upload-inventory` without `--path-prefix`.
+
+3. Start the beacon in your server entry and flush on `SIGTERM`:
+
+   ```ts src/fallow.ts
+   import { createNodeBeacon } from "npm:@fallow-cli/beacon";
+   import { createRouteUsage } from "npm:@fallow-cli/beacon/routes";
+
+   const apiKey = Deno.env.get("FALLOW_INGEST_KEY");
+   const config = {
+     enabled: Boolean(apiKey),
+     apiKey,
+     endpoint: "https://api.fallow.cloud",
+     projectId: "your-org/your-repo",
+     commitSha: Deno.env.get("GIT_SHA"),
+     coverageOrigin: "production",
+     runtimeSurface: "server",
+   } as const;
+
+   export const beacon = createNodeBeacon({ ...config, coverageSource: "istanbul" });
+   export const routes = createRouteUsage(config);
+
+   export const startFallow = (): void => {
+     beacon.start();
+     routes.start();
+   };
+
+   export const stopFallow = async (): Promise<void> => {
+     await Promise.all([beacon.flush(), routes.flush()]);
+     routes.stop();
+     await beacon.stop();
+   };
+
+   Deno.addSignalListener("SIGTERM", async () => {
+     await stopFallow();
+     Deno.exit(0);
+   });
+   ```
+
+4. Run the instrumented entrypoint with network and environment permissions:
+
+   ```bash
+   deno run --allow-net=api.fallow.cloud --allow-env=FALLOW_INGEST_KEY,GIT_SHA dist/main.ts
+   ```
+
+   Pair `routes` with `honoRoutes(routes)` for Hono on Deno, or call `routes.trackRoute(pattern, request.method, response.status)` inside your `Deno.serve` handler.
 
 ## Elysia
 
