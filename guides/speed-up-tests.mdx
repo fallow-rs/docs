@@ -1,0 +1,120 @@
+---
+title: "Speed up slow tests without losing protection"
+sidebarTitle: "Speed up slow tests"
+description: "Find slow or low-signal tests, check unique mutation kills, and gate a batch test rewrite with fallow mutation comparison."
+keywords: ["test speed", "test quality", "low-signal-test", "test-cost-report", "kill-matrix", "mutation testing", "fail-on-regression"]
+icon: "gauge-high"
+---
+
+Use fallow's static rules, the [test cost report](/guides/test-cost), and [mutation testing](/analysis/mutation) to trim or rewrite slow tests in batches without losing detected mutants.
+
+## Before you start
+
+Make sure your environment meets these requirements:
+
+- Install `fallow` 4.2.0 or later in your project.
+- Start from a clean git checkout on the commit you want to optimize.
+- Use Vitest (4.1 or later, earlier than 6.0), `node:test`, or `bun test` for mutation steps.
+- If you use Fallow Cloud's test cost report, set `FALLOW_API_KEY` and save CI test timings outside the checkout.
+
+## Steps
+
+### 1. Clear low-signal tests and duplicated test setup
+
+Run [`low-signal-test`](/rules/low-signal-test) to find empty test bodies, discarded assertions, duplicate `.each` rows, real timer waits, wall-clock assertions, and test files from which no production file is [reachable](/concepts/entry-points):
+
+```bash
+npx fallow dead-code --only-rules low-signal-test
+```
+
+To inspect duplicated test setup blocks without changing production [duplication](/analysis/duplication) thresholds, run the report-only test profile:
+
+```bash
+npx fallow duplication --test-profile report-only
+```
+
+Fix or remove obvious static [findings](/concepts/findings) before running mutation tests.
+
+### 2. Rank slow, overlapping test files
+
+If you use Fallow Cloud, upload your CI timing report and fetch the slow, low-protection quadrant:
+
+```bash
+npx fallow coverage upload-test-intelligence --repo example/shop --timings ../timings.json
+npx fallow coverage test-cost-report \
+  --repo example/shop \
+  --commit-sha "$(git rev-parse HEAD)" \
+  --quadrant high_cost_low_protection
+```
+
+To preview which production files each test file imports without an API key, pass `--dry-run --format json` to `upload-test-intelligence`. See [Find slow tests with little coverage](/guides/test-cost) for timing formats and JSON fields.
+
+### 3. Check whether a slow test file has unique kills
+
+Before rewriting or deleting a slow file, run `--kill-matrix-for` on the production directory it targets:
+
+```bash
+npx fallow mutation src/billing \
+  --kill-matrix-for test/billing-summary.test.ts \
+  --format json --quiet
+```
+
+Inspect `kill_matrix.tests[]` in the JSON output:
+
+- Keep or replace coverage for every mutant in `unique_kills`, because no other test in scope catches it.
+- Review `candidates` (tests whose kill set other tests cover) and `coverage_without_kills` (tests that execute mutated source code without killing a mutant) one at a time.
+- Check `target_only_kills`. If two target tests share a kill that no other test catches, do not remove both together.
+
+### 4. Save a mutation report for one batch
+
+Work on one production folder at a time and leave production files untouched during the rewrite. Save a complete mutation report on the existing tests, without `--kill-matrix`:
+
+```bash
+npx fallow mutation src/billing --format json --quiet -o .fallow/before.json
+```
+
+### 5. Rewrite the tests and run the regression gate
+
+Trim or rewrite the tests for `src/billing`, leaving `src/billing` itself unchanged. Run the [gate](/concepts/findings) with the same paths and options as Step 4:
+
+```bash
+npx fallow mutation src/billing \
+  --compare .fallow/before.json \
+  --fail-on-regression \
+  --format json --quiet
+```
+
+After deleting test files, check for helper files and exports that only tests import:
+
+```bash
+npx fallow dead-code --only-rules test-only-file,test-only-export
+```
+
+## Check the result
+
+Inspect the exit code and the `compare.gate` object from Step 5:
+
+```json
+{
+  "compare": {
+    "regressed": 0,
+    "gate": {
+      "verdict": "pass"
+    }
+  }
+}
+```
+
+- When the command exits `0` with `compare.gate.verdict: "pass"`, every mutant detected in `.fallow/before.json` is still detected.
+- When the command exits `1`, the JSON output lists each lost mutant under `compare.mutants[]` with `change: "regressed"`, and `previous_killing_tests` names the old tests that caught it. Restore the check or add an assertion, then run Step 5 again.
+
+When `compare.gate.verdict` is `pass`, no detected mutant regressed. That result does not prove a removed test was safe to delete, because a test can protect behavior that no mutant changes.
+
+## If it fails
+
+Check these common causes when a step exits with an error or runs slowly:
+
+- **Step 5 exits `2` with `FALLOW_MUTATION_COMPARE_INCOMPLETE`.** Read `compare.gate.reasons[]`. Common causes are a modified production file (`production-changed`), a flaky killing test (`flaky`), a mutant caught only by a wall-clock timeout (`clock-timeout`), or a capped or interrupted run. Keep production files unchanged, leave `--kill-matrix` out of both runs, and rerun with matching options.
+- **`fallow mutation` rejects uncommitted edits.** Add `--allow-dirty` during local iteration, and save reports with `-o .fallow/before.json` instead of shell redirection (`>`), which dirties the worktree.
+- **Vitest runs your tests twice in CI.** Follow [Run Vitest once for mutation testing](/guides/mutation-test-run) to skip the second dry run with `fallow mutation test-run`.
+- **Too many `low-signal-test` findings appear on a large repo.** Leave `low-signal-test` at its default configuration (`empty-test-body`, `discarded-test-result`, and `duplicate-table-case`), or narrow categories in `lowSignalTests.categories`.
