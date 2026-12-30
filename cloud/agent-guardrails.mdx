@@ -1,0 +1,86 @@
+---
+title: "Production guardrails for coding agents"
+sidebarTitle: "Agent guardrails"
+description: "Give coding agents deterministic production guardrails before edits, merges, and deploys through Fallow Cloud MCP."
+keywords: ["production guardrails", "coding agents", "evaluate_guardrail", "AI coding agent guardrails", "Fallow Cloud", "hosted MCP", "Claude Code", "Codex", "Cursor", "OpenCode", "Agent Yield"]
+icon: "shield-check"
+---
+
+Coding agents can read your repository and run unit tests, yet they have no view into which functions serve live production traffic. Without runtime evidence, an agent can delete a hot function that static analysis missed, refactor a high-traffic path without tests, or ship a change without knowing whether production called it or threw new errors.
+
+Fallow Cloud provides deterministic production guardrails across three stages of an agent change: before an edit, before merge, and after a deploy. The policy engine runs over unsampled function call counts, error groups, and test coverage with no language model inside, so the same commit and evidence always produce the same decision.
+
+## Three guardrail stages
+
+### 1. Before an edit (`pre_edit`)
+
+Connect Claude Code, Codex, Cursor, OpenCode, or another MCP client to the [hosted MCP server](/cloud/hosted-mcp) at `https://api.fallow.cloud/mcp`. Before modifying, refactoring, or deleting files, the agent calls `evaluate_guardrail`:
+
+```json
+{
+  "repo": "your-org/your-repo",
+  "stage": "pre_edit",
+  "intent": "delete",
+  "files": ["src/billing/legacy-invoice.ts"]
+}
+```
+
+The tool returns one of four closed actions:
+
+| Action | Meaning |
+| :-- | :-- |
+| `PROCEED` | No policy rule blocks the change. |
+| `WRITE_TESTS_FIRST` | Target files contain hot production functions without recorded test coverage. |
+| `REQUIRE_HUMAN_REVIEW` | Target files include hot production code marked for deletion or meet a configured review rule. |
+| `ROLLBACK` | Post-deploy verification detected a blocking error regression. |
+
+Every response includes `policy_version`, `policy_source` (`repo`, `org`, or `default`), an auditable `evidence_digest`, and structured `reasons` with severity (`block`, `warn`, or `info`). For deeper inspection before writing code, agents can pair `evaluate_guardrail` with `get_file_context`, `assess_change_safety`, or `get_proven_dead`.
+
+You can also inject compact per-file production stats automatically whenever Claude Code reads or edits a file using a `PostToolUse` hook (see [File context after each read](/cloud/agent-perf-loop#file-context-after-each-read-claude-code-hook)).
+
+### 2. Before merge (`pre_merge`)
+
+When an agent or developer opens a pull request, [`fallow-cloud[bot]`](/cloud/github-pr-checks) evaluates the same guardrail policy on `pull_request` and `merge_group` events. It posts a GitHub Check Run (`Fallow Cloud Guardrail (<repo>)`) and maintains one sticky comment explaining which changed functions are hot in production, untested, or affected by active errors.
+
+### 3. After a deploy (`post_deploy`)
+
+After the pull request ships, call `verify_deployment` or `evaluate_guardrail` with `stage: "post_deploy"` and `commit_sha` to verify whether changed functions executed in production, stayed free of new error groups, and avoided CPU regressions.
+
+Fallow Cloud can also deliver signed HMAC webhooks to Slack or any HTTPS endpoint when deployment verifications, new error groups, guardrail decisions, or alerts fire.
+
+## How Fallow Cloud differs from APM and error-tracker MCPs
+
+APM and error-tracking servers answer different questions from Fallow Cloud. Teams often run both side by side:
+
+| Capability | APM and error-tracker MCPs (Datadog, Sentry, New Relic) | Fallow Cloud MCP |
+| :-- | :-- | :-- |
+| Collection model | Sampled request traces and exception events | Unsampled per-function execution counts joined to static codebase inventory |
+| Proving code never ran | Cannot prove a function had zero calls because sampling skips requests | Distinguishes `called`, `never_called`, and `untracked` across 7, 30, or 90 days |
+| Pre-edit agent guardrails | Alert and trace lookup | Deterministic `evaluate_guardrail` actions (`PROCEED`, `WRITE_TESTS_FIRST`, `REQUIRE_HUMAN_REVIEW`, `ROLLBACK`) |
+| Pull request checks | External dashboards and alerts | Hosted `fallow-cloud[bot]` Check Runs and sticky PR comments per policy |
+| Deployment diffs | Latency and error charts | Function-level diff (`heated_up`, `cooled_down`, `stopped`, `new_not_called`) plus CPU and wall-time deltas |
+
+## Agent Yield
+
+Organizations on the Factory plan can track **Agent Yield** across repositories: how often coding agents encounter guardrails and how much of the tracked codebase production actually calls.
+
+## Scope and limits
+
+Guardrail decisions rely on deterministic runtime evidence, not proof that a change is bug-free. When a repository has no runtime coverage yet or uses positive-only capture (such as [Next.js on Vercel](/cloud/vercel)), Fallow Cloud marks unobserved functions as `untracked` rather than `never_called` so agents never confuse missing telemetry with dead code.
+
+## See also
+
+<CardGroup cols={2}>
+  <Card title="Hosted MCP server" icon="server" href="/cloud/hosted-mcp">
+    Connect coding agents with OAuth 2.1 or read-only API keys and browse every MCP tool.
+  </Card>
+  <Card title="GitHub PR checks" icon="code-pull-request" href="/cloud/github-pr-checks">
+    Configure fallow-cloud[bot] Check Runs, sticky PR comments, and guardrail policies.
+  </Card>
+  <Card title="CPU feedback for agents" icon="arrows-spin" href="/cloud/agent-perf-loop">
+    Run a closed-loop production CPU optimization workflow and set up the Claude Code PostToolUse hook.
+  </Card>
+  <Card title="Cloud beacon setup" icon="tower-broadcast" href="/cloud/beacon">
+    Install @fallow-cli/beacon in Node.js, Bun, Deno, Cloudflare Workers, or browsers.
+  </Card>
+</CardGroup>
