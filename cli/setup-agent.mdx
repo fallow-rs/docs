@@ -68,6 +68,7 @@ fallow setup agent install [OPTIONS]
 |:--|:--|
 | `--strict`, `--no-strict` | Enable strict mode in the commit gate script so it blocks `git commit` and `git push` if the audit cannot run. Reinstalling without this flag keeps the script's current setting. |
 | `--local-only`, `--no-local-only` | Restrict a project-scope commit gate script to the project's own fallow install (`node_modules/.bin/fallow` or Yarn PnP) and block if it is missing instead of falling back to `PATH`. Reinstalling without this flag keeps the script's current setting |
+| `--guardrails`, `--no-guardrails` | Turn on `audit.failOnBaselineGrowth` and `audit.failOnWeakening` in the project config, so `fallow audit` fails when a change adds a finding to a baseline or weakens a check. A new setup does this without the flag. |
 
 {/* generated:end */}
 
@@ -157,6 +158,27 @@ Shared [global options](/cli/global-flags) are grouped under [Project](/cli/glob
 `fallow setup agent` has no top-level options. See each subcommand under [Subcommands](#subcommands) for its options.
 
 ## Option details
+
+### Guardrail gates {#guardrails}
+
+From fallow 4.3, a new setup also turns on two gates of [`fallow audit`](/cli/audit) in your fallow config. A coding agent can then no longer pass a check by making the check weaker.
+
+| Config key | The audit fails when a change |
+|:--|:--|
+| [`audit.failOnBaselineGrowth`](/reference/config-gates#audit-failonbaselinegrowth) | adds a [finding](/concepts/findings) to a [baseline](/concepts/changed-code) that `baselines` names in the config. |
+| [`audit.failOnWeakening`](/reference/config-gates#audit-failonweakening) | adds a suppression, raises a threshold, removes a security check or a unique constraint, or relaxes a gate in the config. |
+
+The commit gate and `fallow audit` in CI read the same config, so both can fail. The step creates `.fallowrc.json` when the project has no config. It sets `minimumVersion`, because an older fallow rejects the new key.
+
+- Pass `--no-guardrails` to skip the step.
+- An existing setup keeps its config. Run `fallow setup agent install --guardrails` to turn the gates on.
+- When your config extends an `npm:` package or a URL, the weakening gate fails the change that adds these keys, because it cannot compare the earlier value. Review that change, then run its audit with `--no-fail-on-weakening`.
+- `fallow setup agent status` shows whether each gate is on.
+- `uninstall` keeps the config keys, because CI can use them.
+
+The list leaves out `test-weakened` and `trusted-file-edited`, because many normal changes give these signals. The commit gate still prints them, and they do not block the commit. To block on them, add them to `audit.failOnWeakening`.
+
+When a gate blocks a change that you want, review the change and commit it yourself in a terminal. For a suppression that must pass in CI, put `// fallow-ignore-next-line added-suppression -- <reason>` above it. The commit gate of an agent accepts this comment only after a commit has it.
 
 Use `--local-only` for a project install that must use the [local commit gate](/cli/setup-hooks#local-only).
 
@@ -258,9 +280,12 @@ With `--format json`, `install` and `uninstall` output `kind: "agent-install"` o
 | `invalid_toml` | The file is not valid TOML. |
 | `not_an_object` | The top level of the JSON file is not an object. |
 | `managed_block_malformed` | The fallow markers in the file are not a start marker followed by an end marker. |
+| `existing_setup` | The project already has a fallow agent setup, so fallow does not change its gates. Pass `--guardrails` to turn them on. |
+| `fallow_too_old` | The fallow of the project rejects the new config key. Upgrade it first. |
+| `config_not_editable` | Fallow cannot edit the [config file](/configuration/overview), for example `fallow.config.ts`. `detail` has the keys to add by hand. |
 | `symlinked_path` | The path, or a directory on the path, is a dangling symlink or resolves outside the project root. |
 
-`fallow setup agent status --format json` outputs `kind: "agent-status"` with `surfaces` and `next_actions`. Each surface has `step`, `path` and `state`. A surface has `harness` when it belongs to one coding agent, and `detail` when fallow has a note about it.
+`fallow setup agent status --format json` outputs `kind: "agent-status"` with `surfaces`, `gates` and `next_actions`. Each entry of `gates` has `gate` (`baseline_growth` or `guardrail_weakening`), `state` (`on`, `off` or `unknown`), `config_key` and an optional `detail`. When a gate is off, `next_actions` has the entry `enable-guardrails`. Each surface has `step`, `path` and `state`. A surface has `harness` when it belongs to one coding agent, and `detail` when fallow has a note about it.
 
 The `agent-install-apply` command omits `--dry-run` and preserves every flag that affects the plan (`--harness`, `--user`, `--without`, `--force`, `--approve`, `--gitignore-claude`, and `--root`). It also passes an explicit `--harness` flag for each detected agent so running the command in another shell reproduces the exact same plan:
 
@@ -313,6 +338,9 @@ fallow setup agent install
 
 # Install for Codex only, skipping MCP registration
 fallow setup agent install --harness codex --without mcp
+
+# Turn on the guardrail gates in an existing setup
+fallow setup agent install --guardrails
 
 # Inspect managed agent files as JSON
 fallow setup agent status --format json
