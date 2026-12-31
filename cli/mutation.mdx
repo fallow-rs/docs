@@ -32,12 +32,12 @@ This command is opt-in. Bare `fallow`, the [changed-code check](/concepts/change
 | [`claims`](#claims) | Check each defect claim of a claim document against its control. |
 | [`laws`](#laws) | Check each law of a law document that the project adopts. |
 | [`verify-tests`](#verify-tests) | Check that the changed test files detect the production change against a base ref. |
-| [`export`](#export) | Write a saved report in the open `mutation-testing-report-schema` format. |
+| [`export`](#export) | Write a saved report in the open `mutation-testing-report-schema` format, or as one HTML page. |
 | [`test-run`](#test-run) | Run the test command so that it records the dry-run facts of this scope (Vitest only) |
 
 {/* generated:end */}
 
-Without `--report`, every subcommand reads the [saved report](#saved-report) from the last run. Pass the same `--root` and `--config` used during the run, since the config can relocate the cache directory. Because a `--plan` document has no test results, `tasks` and `export` reject it with exit code 2.
+Without `--report`, every subcommand reads the [saved report](#saved-report) from the last run. Pass the `--root` and `--config` of the run, since the config can move the cache directory. A `--plan` document has no test results, so `tasks` and `export` reject it with exit code 2.
 
 ### inspect {#inspect}
 
@@ -66,9 +66,9 @@ fallow mutation inspect [OPTIONS] <MUTANT_ID>
 
 {/* generated:end */}
 
-`inspect` shows one mutant's change against the current file and its covering tests. Without `--replay`, it executes no code. Because the report stores no source text, `inspect` reads the current file and locates the mutant by its ID and span.
+`inspect` shows the change of one mutant and its covering tests. Without `--replay`, it executes no code. The report stores no source text, so `inspect` finds the mutant in the current file by its ID and span.
 
-- `fresh`: the file matches the report's SHA-256 digest. Shows the original and mutated lines, covering tests, and killing test.
+- `fresh`: the file matches the report's SHA-256 digest. Shows both versions of the lines, the covering tests, and the killing test.
 - `stale`: the file changed, is missing, or has no digest in the report. Omits code. `--plan` documents include digests only for instrumented files.
 - Missing saved report exits with code 2 (`FALLOW_MUTATION_NO_REPORT`); unknown ID exits with code 2 (`FALLOW_MUTATION_UNKNOWN_MUTANT`).
 
@@ -150,23 +150,22 @@ fallow mutation export [OPTIONS]
 
 {/* generated:start cli-options mutation export */}
 
-| Option | Description |
-|:--|:--|
-| `--report <PATH>` | A saved `fallow mutation --format json` report (default: the report of the last run) |
+| Option | Default | Description |
+|:--|:--|:--|
+| `--report <PATH>` |  | A saved `fallow mutation --format json` report (default: the report of the last run) |
+| `--export-format <EXPORT_FORMAT>` | `json` | The format of the export. Use `-o <path>` to write it to a file. Values: `json`, `html`. |
 
 {/* generated:end */}
 
-`export` writes the report in the open `mutation-testing-report-schema` v2 format for mutation dashboards. It executes no code and always writes JSON regardless of `--format`.
+`export` writes the report as `mutation-testing-report-schema` v2 JSON for dashboards. It executes no code. `--format` selects only the form of an error.
 
-- Embeds full source for every mutated file; exits with code 2 naming any file modified since the run.
-- 1-based lines and UTF-16 code-unit columns. `thresholds` is `high: 80`, `low: 60`; `config.completion` records report completion.
+- Embeds the source of each mutated file; exits with code 2 and names each file that changed since the run.
+- Lines start at 1 and columns count UTF-16 units. `thresholds` is 80 and 60. `config.completion` records completion.
+- `flaky`, `pruned`, `equivalent` and `not_killed_by_target` become `Ignored`, with the cause in `statusReason`. Other statuses keep their name (`no_coverage` is `NoCoverage`).
 
-| fallow status | Schema status |
-|:--|:--|
-| `killed`, `timeout`, `survived`, `no_coverage`, `runtime_error`, `compile_error`, `pending` | `Killed`, `Timeout`, `Survived`, `NoCoverage`, `RuntimeError`, `CompileError`, `Pending` |
-| `flaky`, `pruned`, `equivalent`, `not_killed_by_target` | `Ignored`, with the cause in `statusReason` |
+In a partial run, the `statusReason` of each `Survived` and `NoCoverage` mutant says that the result is inconclusive. Dashboards include `NoCoverage` in their score and fallow does not, so their score can be lower.
 
-In a partial run, every `Survived` and `NoCoverage` mutant gets a `statusReason` noting that the result is not conclusive. Because dashboards include `NoCoverage` in their score while fallow does not, the dashboard score can be lower.
+`--export-format html -o report.html` writes one page that opens offline and shows both scores with their formulas, the reasons of a partial run, and the changed lines per file. It holds code excerpts, so share it only with readers of the code.
 
 ### test-run {#test-run}
 
@@ -410,10 +409,10 @@ See [Operators](/reference/mutation#operators) for the operator rules and [regex
 
 Before executing mutants, fallow runs your tests once without active mutants (the dry run) to map covering tests for each planned mutant, using three times your project's test timeout.
 
-- `--max-mutants <N>` counts covered mutants only; cached results count toward the limit. Because planning precedes the dry run, a run may execute a mutant that `--plan` listed as `pending`.
-- Mutants run by diff membership and operator tier first, then lowest estimated covering-test time first (static mutants last), with or without `--time-budget`. `--time-budget` stops starting new mutants early to leave time for [retries](#retries); running mutants finish or time out.
+- `--max-mutants <N>` counts covered mutants only; cached results count toward the limit. Planning precedes the dry run, so a run can execute a mutant that `--plan` lists as `pending`.
+- Mutants run by diff membership and operator tier first, then lowest estimated covering-test time first (static mutants last), with or without `--time-budget`. `--time-budget` starts no new mutant near its end, to leave time for [retries](#retries).
 - With `--record-args values`, the witness search starts a task only when one minute of the budget remains for each recorded input. A task that started replays its inputs to the end.
-- `--setup-timeout` (or [`mutation.setupTimeout`](/reference/config-health#mutation-setuptimeout)) caps runner startup, each dry-run test file, and reload duration. Multi-file dry runs reset the timer after each completed test file, while a single hung file still fails at the limit. If the initial runner process exceeds it, the run fails with `FALLOW_MUTATION_RUNNER_FAILED`. If a restarted process exceeds it, the active mutant gets `runtime_error`.
+- `--setup-timeout` (or [`mutation.setupTimeout`](/reference/config-health#mutation-setuptimeout)) caps runner startup, each dry-run test file, and reload duration. The timer restarts after each completed test file, so one hung file still fails at the limit. An initial runner process past it fails the run with `FALLOW_MUTATION_RUNNER_FAILED`; a restarted one gives the active mutant `runtime_error`.
 
 See [Dry run](/reference/mutation#dry-run) for dry-run timeouts, per-mutant time limits, and the runner self-check.
 
@@ -536,7 +535,7 @@ Compare with the saved report
 ### Safety rules {#safety-rules}
 
 - Fallow refuses to run in a git worktree with uncommitted changes and exits with code 2 unless `--allow-dirty` is set. After the run, the report lists every path modified by tests, including ignored files such as `.env`.
-- Fallow never changes project files: mutated copies stay inside the cache directory. A cache directory that contains the project or a planned file exits with code 2 and `FALLOW_MUTATION_UNSAFE_CACHE_DIR`. Any symlink at `<cache>/mutation`, `<cache>/mutation/runs`, or `<cache>/mutation/companion` (or along the path to them) that resolves outside the project, into Git metadata, or into `node_modules` exits with the same code before writing anything. Cleanup of old run directories never follows symlinks.
+- Fallow never changes project files: mutated copies stay inside the cache directory. A cache directory that contains the project or a planned file exits with code 2 and `FALLOW_MUTATION_UNSAFE_CACHE_DIR`. Any symlink at or above `<cache>/mutation`, `<cache>/mutation/runs`, or `<cache>/mutation/companion` that resolves outside the project, into Git metadata, or into `node_modules` exits with the same code before writing anything. Cleanup of old run directories never follows symlinks.
 - Every test runner gets its own temp directory, and fallow terminates all test processes when the run ends, including on signals.
 - Mutants in functions that call a file system, process, network, or database API are `pruned` with `side-effect-sink` (database writes count in modules importing a database client package). `--allow-side-effects` keeps these mutants; no config key enables this. See [Side effects](/reference/mutation#side-effects) and [Database writes](/reference/mutation#database-writes).
 - Do not redirect the report with `>`: the shell creates the output file first, so the clean-worktree check fails. Use `-o .fallow/mutation.json` instead.
@@ -639,7 +638,7 @@ The score is `(killed + timeout) / (killed + timeout + survived)` and coverage i
 
 - `test-files-not-discovered`: the runner did not list a planned test file, so its tests never ran. Specify its config with [`--runner-config`](#runner-config).
 - Tests that fail during the dry run appear in `baseline_failures` and do not determine any mutant status. See [Baseline failures](/reference/mutation#baseline-failures).
-- `errors` entries `duplicate-test-ids` (tests with the same full name) and `skipped-tests` (skipped or todo tests in changed test files; see [Skipped tests warning](/reference/mutation-output#skipped-tests)) are warnings and do not stop the run or change completion.
+- `errors` entries `duplicate-test-ids` (tests with the same full name) and `skipped-tests` (skipped or todo tests in changed test files; see [Skipped tests warning](/reference/mutation-output#skipped-tests)) are warnings: the run and its completion do not change.
 - If a restarted runner process fails, fallow suggests `--concurrency 1`, since parallel processes can interfere through shared state.
 
 ### Test reach of no-coverage mutants {#test-reach-of-no-coverage-mutants}
